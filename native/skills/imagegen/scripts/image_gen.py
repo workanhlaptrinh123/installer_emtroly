@@ -23,6 +23,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from io import BytesIO
 
 DEFAULT_MODEL = "gpt-image-2"
+DEFAULT_CODEX_BASE_URL = "https://codex.anhlaptrinh.vn/v1"
 DEFAULT_SIZE = "auto"
 DEFAULT_QUALITY = "medium"
 DEFAULT_OUTPUT_FORMAT = "png"
@@ -66,14 +67,26 @@ def _dependency_hint(package: str, *, upgrade: bool = False) -> str:
     )
 
 
+def _api_key() -> str:
+    for name in ("TOKEN_CODEX_API_KEY", "CUSTOM_PROVIDER_API_KEY", "OPENAI_API_KEY"):
+        value = os.getenv(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _api_base_url() -> str:
+    return (os.getenv("TOKEN_CODEX_BASE_URL") or DEFAULT_CODEX_BASE_URL).strip().rstrip("/")
+
+
 def _ensure_api_key(dry_run: bool) -> None:
-    if os.getenv("OPENAI_API_KEY"):
-        print("OPENAI_API_KEY is set.", file=sys.stderr)
+    if _api_key():
+        print("Codex image API key is set.", file=sys.stderr)
         return
     if dry_run:
-        _warn("OPENAI_API_KEY is not set; dry-run only.")
+        _warn("Codex image API key is not set; dry-run only.")
         return
-    _die("OPENAI_API_KEY is not set. Export it before running.")
+    _die("TOKEN_CODEX_API_KEY is not set. Export it before running.")
 
 
 def _read_prompt(prompt: Optional[str], prompt_file: Optional[str]) -> str:
@@ -399,7 +412,7 @@ def _create_client():
         from openai import OpenAI
     except ImportError:
         _die(f"openai SDK not installed in the active environment. {_dependency_hint('openai')}")
-    return OpenAI()
+    return OpenAI(api_key=_api_key(), base_url=_api_base_url())
 
 
 def _create_async_client():
@@ -416,7 +429,7 @@ def _create_async_client():
             "AsyncOpenAI not available in this openai SDK version. "
             f"{_dependency_hint('openai', upgrade=True)}"
         )
-    return AsyncOpenAI()
+    return AsyncOpenAI(api_key=_api_key(), base_url=_api_base_url())
 
 
 def _slugify(value: str) -> str:

@@ -81,11 +81,9 @@
       "icon_bg": "#FFF1F2",
       "icon_fg": "#E11D48",
       "icon_path": "M 5,5 L 19,12 L 5,19 Z",
-      "action_type": "script",
-      "install_script": "modules\\video-factory-member\\launch-video-factory.ps1",
-      "unix_script": "modules/video-factory-member/installer/app_gui.py",
+      "action_type": "video-factory",
       "detect_path": "%USERPROFILE%\\openclaw\\video-factory\\make_reel.py",
-      "note": "Gắn trực tiếp Xưởng Video AI vào trợ lý OpenClaw đang có trên máy, hỗ trợ cài từng phần (Video, Google Sheet/Drive, Facebook Fanpage, YouTube Shorts)."
+      "note": "Cấu hình và cài đặt ngay trong Kho ứng dụng. Sau khi cài, toàn bộ lệnh sản xuất video được nhận qua Telegram Bot riêng hoặc Bot OpenClaw hiện có."
     },
     {
       "id": "fanpage-auto-reply",

@@ -680,12 +680,6 @@ $xamlText = @'
         <!-- Grouped Vector-Icon Navigation Menu -->
         <StackPanel>
           <TextBlock Style="{StaticResource SidebarGroupHeader}" Text="TRIỂN KHAI &amp; QUẢN LÝ" Margin="8,4,0,4"/>
-          <Button x:Name="NavVideoFactoryBtn" Style="{StaticResource NavBtn}" Height="38" Margin="0,0,0,2">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <Path Data="M 3,3 L 13,3 L 13,13 L 3,13 Z M 5,6 L 8,8 L 5,10 M 9,10 L 11,10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.45" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="15" Height="15" Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,9,0"/>
-              <TextBlock Text="Xưởng sản xuất video" VerticalAlignment="Center"/>
-            </StackPanel>
-          </Button>
           <Button x:Name="NavHomeBtn" Style="{StaticResource NavBtn}" Height="38" Margin="0,0,0,2">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
               <Path Data="M 2.5,8.5 L 8,3.5 L 13.5,8.5 M 4.2,7.2 L 4.2,13.5 L 11.8,13.5 L 11.8,7.2" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="15" Height="15" Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,9,0"/>
@@ -791,79 +785,6 @@ $xamlText = @'
 
       <!-- CENTER CONTENT VIEWS -->
       <Grid Margin="22,14,16,14">
-
-        <!-- VIEW VIDEO: EMBEDDED VIDEO FACTORY WORKSPACE -->
-        <ScrollViewer x:Name="ViewVideoFactory" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0" Visibility="Collapsed">
-          <StackPanel>
-            <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="12" Padding="18,14" Margin="0,0,0,12">
-              <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                  <Button x:Name="VideoRefreshBtn" Style="{StaticResource SecondaryBtn}" Content="Làm mới" Height="34" Padding="13,0" FontSize="12.5" Margin="0,0,8,0"/>
-                  <Button x:Name="VideoOpenFolderBtn" Style="{StaticResource SoftAccentBtn}" Content="Mở thư mục video" Height="34" Padding="13,0" FontSize="12.5"/>
-                </StackPanel>
-                <StackPanel VerticalAlignment="Center">
-                  <TextBlock Text="Xưởng sản xuất video" FontSize="16" FontWeight="Bold" Foreground="#1E3A8A"/>
-                  <TextBlock x:Name="VideoFactoryStatusText" Text="Sẵn sàng tạo video ngay trên giao diện này" FontSize="12" Foreground="#3B82F6" Margin="0,2,0,0" TextWrapping="Wrap"/>
-                </StackPanel>
-              </DockPanel>
-            </Border>
-
-            <Border Style="{StaticResource CardBorder}" Padding="18,14" Margin="0,0,0,12">
-              <StackPanel>
-                <TextBlock Text="Tạo video mới" FontSize="14.5" FontWeight="Bold" Margin="0,0,0,10"/>
-                <Grid>
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                  <StackPanel Grid.Column="0">
-                    <TextBlock Style="{StaticResource FieldLabel}" Text="Tiêu đề video"/>
-                    <TextBox x:Name="VideoTitleBox" Style="{StaticResource ModernInput}"/>
-                  </StackPanel>
-                  <StackPanel Grid.Column="2">
-                    <TextBlock Style="{StaticResource FieldLabel}" Text="Tỷ lệ khung hình"/>
-                    <ComboBox x:Name="VideoAspectBox" Style="{StaticResource ModernComboBox}" SelectedIndex="0">
-                      <ComboBoxItem Content="9:16 · Reels / Shorts" Tag="9:16"/>
-                      <ComboBoxItem Content="16:9 · YouTube / Facebook" Tag="16:9"/>
-                      <ComboBoxItem Content="1:1 · Bài vuông" Tag="1:1"/>
-                    </ComboBox>
-                  </StackPanel>
-                </Grid>
-                <Grid Margin="0,10,0,0">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                  <StackPanel Grid.Column="0">
-                    <TextBlock Style="{StaticResource FieldLabel}" Text="Giọng đọc"/>
-                    <ComboBox x:Name="VideoVoiceBox" Style="{StaticResource ModernComboBox}" SelectedIndex="0">
-                      <ComboBoxItem Content="Nam · vi-VN-NamMinhNeural" Tag="vi-VN-NamMinhNeural"/>
-                      <ComboBoxItem Content="Nữ · vi-VN-HoaiMyNeural" Tag="vi-VN-HoaiMyNeural"/>
-                    </ComboBox>
-                  </StackPanel>
-                  <StackPanel Grid.Column="2">
-                    <TextBlock Style="{StaticResource FieldLabel}" Text="Ảnh / video nền (tùy chọn)"/>
-                    <Grid>
-                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                      <TextBox x:Name="VideoBackgroundBox" Grid.Column="0" Style="{StaticResource ModernInput}"/>
-                      <Button x:Name="VideoPickBackgroundBtn" Grid.Column="1" Style="{StaticResource SecondaryBtn}" Content="Chọn file" Height="36" Padding="11,0" Margin="8,0,0,0"/>
-                    </Grid>
-                  </StackPanel>
-                </Grid>
-                <TextBlock Style="{StaticResource FieldLabel}" Text="Nội dung lời đọc · mỗi dòng là một cảnh (khuyến nghị 4–8 dòng)" Margin="0,12,0,6"/>
-                <TextBox x:Name="VideoScriptBox" Style="{StaticResource ModernMultilineInput}" Height="112" TextWrapping="Wrap"/>
-                <DockPanel Margin="0,10,0,0">
-                  <TextBlock DockPanel.Dock="Left" Text="Có thể để trống nền để AI tự tạo ảnh minh họa." FontSize="11.5" Foreground="#64748B" VerticalAlignment="Center"/>
-                  <Button x:Name="VideoSubmitBtn" DockPanel.Dock="Right" Style="{StaticResource PrimaryBtn}" Content="🚀 Đưa vào hàng đợi render" Height="38" Padding="18,0" FontSize="12.5"/>
-                </DockPanel>
-              </StackPanel>
-            </Border>
-
-            <Border Style="{StaticResource CardBorder}" Padding="18,14">
-              <StackPanel>
-                <DockPanel Margin="0,0,0,8">
-                  <Button x:Name="VideoRetryBtn" DockPanel.Dock="Right" Style="{StaticResource SecondaryBtn}" Content="Chạy lại job lỗi" Height="32" Padding="12,0" FontSize="12"/>
-                  <TextBlock Text="Hàng đợi gần đây" FontSize="14" FontWeight="Bold" VerticalAlignment="Center"/>
-                </DockPanel>
-                <ListBox x:Name="VideoJobsList" Height="190" BorderBrush="#E2E8F0" BorderThickness="1" FontFamily="Segoe UI" FontSize="12.5" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
-              </StackPanel>
-            </Border>
-          </StackPanel>
-        </ScrollViewer>
 
         <!-- VIEW A: LIVE 4-CARD BENTO DASHBOARD (Zero-Scroll Overview) -->
         <ScrollViewer x:Name="ViewDashboard" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0" Visibility="Collapsed">
@@ -1736,6 +1657,91 @@ $xamlText = @'
               </Grid>
             </Border>
 
+            <!-- Inline app configuration: each store module can own a panel like this. -->
+            <Border x:Name="StoreAppConfigPanel" Style="{StaticResource CardBorder}" Padding="18,15" Margin="0,0,0,14" Visibility="Collapsed">
+              <StackPanel>
+                <DockPanel Margin="0,0,0,4">
+                  <Button x:Name="StoreAppConfigCloseBtn" DockPanel.Dock="Right" Style="{StaticResource SecondaryBtn}" Content="Đóng" Height="32" Padding="12,0" FontSize="12"/>
+                  <StackPanel>
+                    <TextBlock x:Name="StoreAppConfigTitle" Text="Cài đặt ứng dụng" FontSize="15" FontWeight="Bold" Foreground="#0F172A"/>
+                    <TextBlock x:Name="StoreAppConfigSubtitle" Text="Nhập thông số cần thiết rồi bấm cài đặt." FontSize="12" Foreground="#64748B" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </DockPanel>
+                <TextBlock x:Name="StoreAppConfigStatusText" Text="" FontSize="12" Foreground="#2563EB" Margin="0,8,0,4" TextWrapping="Wrap"/>
+                <ProgressBar x:Name="StoreAppConfigProgressBar" Style="{StaticResource ModernProgressBar}" Height="7" Minimum="0" Maximum="100" Value="0" Visibility="Collapsed" Margin="0,0,0,12"/>
+
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                  <StackPanel Grid.Column="0">
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Cách kết nối Telegram"/>
+                    <ComboBox x:Name="StoreVideoModeBox" Style="{StaticResource ModernComboBox}" SelectedIndex="0">
+                      <ComboBoxItem Content="Gắn vào Bot OpenClaw đang có" Tag="existing_bot"/>
+                      <ComboBoxItem Content="Tạo Bot Video riêng" Tag="separate_bot"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
+                    <TextBlock x:Name="StoreVideoTokenLabel" Style="{StaticResource FieldLabel}" Text="Telegram Bot Token riêng"/>
+                    <PasswordBox x:Name="StoreVideoTokenBox" Style="{StaticResource ModernPassword}" IsEnabled="False"/>
+                  </StackPanel>
+                </Grid>
+                <Grid Margin="0,10,0,0">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                  <StackPanel Grid.Column="0">
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Telegram Owner ID"/>
+                    <TextBox x:Name="StoreVideoOwnerBox" Style="{StaticResource ModernInput}" ToolTip="Có thể nhập nhiều ID, cách nhau bằng dấu phẩy"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Telegram Group ID (tùy chọn)"/>
+                    <TextBox x:Name="StoreVideoGroupBox" Style="{StaticResource ModernInput}" ToolTip="ID nhóm Telegram thường bắt đầu bằng dấu -100"/>
+                  </StackPanel>
+                </Grid>
+                <Grid Margin="0,10,0,0">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                  <StackPanel Grid.Column="0">
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Provider API Key"/>
+                    <PasswordBox x:Name="StoreVideoApiKeyBox" Style="{StaticResource ModernPassword}"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="2" VerticalAlignment="Bottom">
+                    <CheckBox x:Name="StoreVideoCoreCheck" Content="Cài lõi Xưởng Video AI" IsChecked="True" IsEnabled="False" FontSize="12.5" FontWeight="SemiBold" Foreground="#0F172A"/>
+                    <TextBlock Text="Bắt buộc để dùng tính năng sản xuất video." FontSize="11" Foreground="#64748B" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </Grid>
+
+                <Expander x:Name="StoreVideoChannelsExpander" Header="Kết nối Google Sheet, Facebook và YouTube (tùy chọn)" FontSize="12.5" FontWeight="SemiBold" Foreground="#475569" IsExpanded="False" Margin="0,14,0,0">
+                  <StackPanel Margin="0,10,0,0">
+                    <CheckBox x:Name="StoreVideoGoogleCheck" Content="Google Sheet / Drive" FontSize="12.5" FontWeight="SemiBold" Foreground="#0F172A"/>
+                    <Grid Margin="0,7,0,0">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                      <StackPanel Grid.Column="0"><TextBlock Style="{StaticResource FieldLabel}" Text="Link Google Sheet"/><TextBox x:Name="StoreVideoGoogleSheetBox" Style="{StaticResource ModernInput}"/></StackPanel>
+                      <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource FieldLabel}" Text="Tệp credentials JSON"/><TextBox x:Name="StoreVideoGoogleCredBox" Style="{StaticResource ModernInput}"/></StackPanel>
+                    </Grid>
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Link thư mục Google Drive" Margin="0,8,0,4"/>
+                    <TextBox x:Name="StoreVideoGoogleDriveBox" Style="{StaticResource ModernInput}"/>
+
+                    <CheckBox x:Name="StoreVideoFacebookCheck" Content="Tự động đăng Facebook Fanpage" FontSize="12.5" FontWeight="SemiBold" Foreground="#0F172A" Margin="0,14,0,0"/>
+                    <Grid Margin="0,7,0,0">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                      <StackPanel Grid.Column="0"><TextBlock Style="{StaticResource FieldLabel}" Text="Facebook Page ID"/><TextBox x:Name="StoreVideoFacebookPageBox" Style="{StaticResource ModernInput}"/></StackPanel>
+                      <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource FieldLabel}" Text="Page Access Token"/><PasswordBox x:Name="StoreVideoFacebookTokenBox" Style="{StaticResource ModernPassword}"/></StackPanel>
+                    </Grid>
+
+                    <CheckBox x:Name="StoreVideoYoutubeCheck" Content="Tự động đăng YouTube Shorts / Video" FontSize="12.5" FontWeight="SemiBold" Foreground="#0F172A" Margin="0,14,0,0"/>
+                    <Grid Margin="0,7,0,0">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                      <StackPanel Grid.Column="0"><TextBlock Style="{StaticResource FieldLabel}" Text="Link kênh YouTube"/><TextBox x:Name="StoreVideoYoutubeChannelBox" Style="{StaticResource ModernInput}"/></StackPanel>
+                      <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource FieldLabel}" Text="YouTube Client ID"/><TextBox x:Name="StoreVideoYoutubeClientBox" Style="{StaticResource ModernInput}"/></StackPanel>
+                    </Grid>
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="YouTube Client Secret" Margin="0,8,0,4"/>
+                    <PasswordBox x:Name="StoreVideoYoutubeSecretBox" Style="{StaticResource ModernPassword}"/>
+                  </StackPanel>
+                </Expander>
+                <DockPanel Margin="0,14,0,0">
+                  <TextBlock DockPanel.Dock="Left" Text="Thông tin nhạy cảm chỉ được truyền cho bộ cài cục bộ và không ghi vào catalog." FontSize="11" Foreground="#64748B" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                  <Button x:Name="StoreAppConfigInstallBtn" DockPanel.Dock="Right" Style="{StaticResource PrimaryBtn}" Content="Cài Xưởng Video AI" Height="38" Padding="18,0" FontSize="12.5"/>
+                </DockPanel>
+              </StackPanel>
+            </Border>
+
             <!-- Dynamic 2-Column App Store Cards -->
             <UniformGrid x:Name="StoreAppsGrid" Columns="2"/>
             <Border x:Name="StoreEmptyText" Style="{StaticResource CardBorder}" Padding="20,18" Visibility="Collapsed">
@@ -1975,7 +1981,6 @@ $sidebarStatusDot   = Get-Ui 'SidebarStatusDot'
 $sidebarStatusText  = Get-Ui 'SidebarStatusText'
 $versionText        = Get-Ui 'VersionText'
 $sidebarUpdateLinkBtn = Get-Ui 'SidebarUpdateLinkBtn'
-$navVideoFactoryBtn = Get-Ui 'NavVideoFactoryBtn'
 $navHomeBtn         = Get-Ui 'NavHomeBtn'
 $navHomeLabel       = Get-Ui 'NavHomeLabel'
 $navModularBtn      = Get-Ui 'NavModularBtn'
@@ -2003,7 +2008,6 @@ $primaryActionBtn   = Get-Ui 'PrimaryActionBtn'
 $footerHintText     = Get-Ui 'FooterHintText'
 
 $viewDashboard      = Get-Ui 'ViewDashboard'
-$viewVideoFactory   = Get-Ui 'ViewVideoFactory'
 $viewSetupForm      = Get-Ui 'ViewSetupForm'
 $viewModular        = Get-Ui 'ViewModular'
 $viewStore          = Get-Ui 'ViewStore'
@@ -2011,21 +2015,6 @@ $viewProgress       = Get-Ui 'ViewProgress'
 $viewCodex          = Get-Ui 'ViewCodex'
 $viewDiagnostics    = Get-Ui 'ViewDiagnostics'
 $viewZaloQr         = Get-Ui 'ViewZaloQr'
-
-$videoFactoryStatusText = Get-Ui 'VideoFactoryStatusText'
-$videoTitleBox          = Get-Ui 'VideoTitleBox'
-$videoAspectBox         = Get-Ui 'VideoAspectBox'
-$videoVoiceBox          = Get-Ui 'VideoVoiceBox'
-$videoBackgroundBox    = Get-Ui 'VideoBackgroundBox'
-$videoPickBackgroundBtn = Get-Ui 'VideoPickBackgroundBtn'
-$videoScriptBox         = Get-Ui 'VideoScriptBox'
-$videoSubmitBtn         = Get-Ui 'VideoSubmitBtn'
-$videoRefreshBtn        = Get-Ui 'VideoRefreshBtn'
-$videoOpenFolderBtn     = Get-Ui 'VideoOpenFolderBtn'
-$videoRetryBtn          = Get-Ui 'VideoRetryBtn'
-$videoJobsList          = Get-Ui 'VideoJobsList'
-$videoScriptBox.AcceptsReturn = $true
-$videoScriptBox.VerticalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Auto
 
 $storeFilterPanel   = Get-Ui 'StoreFilterPanel'
 $storeSearchBox     = Get-Ui 'StoreSearchBox'
@@ -2038,6 +2027,31 @@ $storeComboDesc     = Get-Ui 'StoreComboDesc'
 $storeComboBtn      = Get-Ui 'StoreComboBtn'
 $storeAppsGrid      = Get-Ui 'StoreAppsGrid'
 $storeEmptyText     = Get-Ui 'StoreEmptyText'
+$storeAppConfigPanel = Get-Ui 'StoreAppConfigPanel'
+$storeAppConfigTitle = Get-Ui 'StoreAppConfigTitle'
+$storeAppConfigSubtitle = Get-Ui 'StoreAppConfigSubtitle'
+$storeAppConfigStatusText = Get-Ui 'StoreAppConfigStatusText'
+$storeAppConfigProgressBar = Get-Ui 'StoreAppConfigProgressBar'
+$storeAppConfigCloseBtn = Get-Ui 'StoreAppConfigCloseBtn'
+$storeAppConfigInstallBtn = Get-Ui 'StoreAppConfigInstallBtn'
+$storeVideoModeBox = Get-Ui 'StoreVideoModeBox'
+$storeVideoTokenLabel = Get-Ui 'StoreVideoTokenLabel'
+$storeVideoTokenBox = Get-Ui 'StoreVideoTokenBox'
+$storeVideoOwnerBox = Get-Ui 'StoreVideoOwnerBox'
+$storeVideoGroupBox = Get-Ui 'StoreVideoGroupBox'
+$storeVideoApiKeyBox = Get-Ui 'StoreVideoApiKeyBox'
+$storeVideoCoreCheck = Get-Ui 'StoreVideoCoreCheck'
+$storeVideoGoogleCheck = Get-Ui 'StoreVideoGoogleCheck'
+$storeVideoGoogleSheetBox = Get-Ui 'StoreVideoGoogleSheetBox'
+$storeVideoGoogleCredBox = Get-Ui 'StoreVideoGoogleCredBox'
+$storeVideoGoogleDriveBox = Get-Ui 'StoreVideoGoogleDriveBox'
+$storeVideoFacebookCheck = Get-Ui 'StoreVideoFacebookCheck'
+$storeVideoFacebookPageBox = Get-Ui 'StoreVideoFacebookPageBox'
+$storeVideoFacebookTokenBox = Get-Ui 'StoreVideoFacebookTokenBox'
+$storeVideoYoutubeCheck = Get-Ui 'StoreVideoYoutubeCheck'
+$storeVideoYoutubeChannelBox = Get-Ui 'StoreVideoYoutubeChannelBox'
+$storeVideoYoutubeClientBox = Get-Ui 'StoreVideoYoutubeClientBox'
+$storeVideoYoutubeSecretBox = Get-Ui 'StoreVideoYoutubeSecretBox'
 
 $dashHeroTitle      = Get-Ui 'DashHeroTitle'
 $dashHeroSub        = Get-Ui 'DashHeroSub'
@@ -2387,10 +2401,13 @@ $script:appUpdateInteractive = $false
 $script:appUpdateDownloading = $false
 $script:appUpdateStatusFile = ''
 $script:relaunchingForUpdate = $false
-$script:videoRefreshTimer = $null
-$script:videoWorkerProcess = $null
-$script:videoFactoryRoot = ''
-$script:videoListBusy = $false
+$script:storeConfigApp = $null
+$script:storeInstallProcess = $null
+$script:storeInstallConfigPath = ''
+$script:storeInstallTimer = $null
+$script:storeInstallOutputBuffer = ''
+$script:storeInstallLastError = ''
+$script:storeInstallResult = $null
 
 $codexGuideText = "Hướng dẫn nhanh:`r`n1. Chọn thư mục cần chỉnh sửa (mặc định là thư mục trợ lý OpenClaw).`r`n2. Nhập yêu cầu bằng tiếng Việt vào ô phía trên (hoặc bấm 1 mẫu gợi ý).`r`n3. Bấm `"Thực hiện bằng Codex`" để Codex CLI tự đọc và sửa tệp giúp bạn."
 $codexDirBox.Text = Get-CodexDefaultWorkspace
@@ -2868,182 +2885,226 @@ function Stop-ZaloQrSession {
   $script:zaloQrLoadedTicks = 0
 }
 
-function Get-VideoFactoryRoot {
-  $st = Get-EmTroLyInstalledState
-  if (-not $st -or -not $st.OpenClawInstalled -or [string]::IsNullOrWhiteSpace([string]$st.Root)) { return '' }
-  $root = Join-Path ([string]$st.Root) 'video-factory'
-  if (Test-Path -LiteralPath (Join-Path $root 'make_reel.py') -PathType Leaf) { return $root }
-  return ''
-}
-
-function Resolve-VideoFactoryPython([string]$Root) {
-  if ([string]::IsNullOrWhiteSpace($Root)) { return '' }
-  $venv = Join-Path $Root '.venv\Scripts\python.exe'
-  if (Test-Path -LiteralPath $venv -PathType Leaf) { return $venv }
-  foreach ($candidate in @(
+function Resolve-StoreVideoPython {
+  $dependencyRoot = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'MemberInstaller\dependencies' } else { '' }
+  $candidates = @(
+    (if ($dependencyRoot) { Join-Path $dependencyRoot 'python313\python.exe' } else { '' }),
+    (if ($dependencyRoot) { Join-Path $dependencyRoot 'python312\python.exe' } else { '' }),
     (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'),
     (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python311\python.exe'),
-    (Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
-  )) {
-    if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) { return [string]$candidate }
+    (Join-Path ${env:ProgramFiles} 'Python312\python.exe'),
+    (Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source),
+    (Get-Command py.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
+  )
+  foreach ($candidate in $candidates) {
+    if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+      return [pscustomobject]@{ File = [string]$candidate; Prefix = if ([IO.Path]::GetFileName($candidate).ToLowerInvariant() -eq 'py.exe') { '-3.12 ' } else { '' } }
+    }
   }
-  return ''
+  return $null
 }
 
-function Get-VideoComboTag($Combo) {
+function Get-StoreVideoComboTag($Combo) {
   if (-not $Combo -or -not $Combo.SelectedItem) { return '' }
   if ($Combo.SelectedItem.Tag) { return [string]$Combo.SelectedItem.Tag }
   return [string]$Combo.SelectedItem.Content
 }
 
-function Get-VideoScenes([string]$Text, [string]$Title, [string]$Background) {
-  $lines = @($Text -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-  if ($lines.Count -eq 0) { return @() }
-  if ($lines.Count -gt 8) { $lines = @($lines[0..6] + (($lines[7..($lines.Count - 1)] -join ' ')) ) }
-  $result = @()
-  $hasMedia = $Background -and (Test-Path -LiteralPath $Background -PathType Leaf)
-  foreach ($index in 0..($lines.Count - 1)) {
-    $scene = [ordered]@{ voice = [string]$lines[$index]; text = if ($index -eq 0) { $Title } else { '' } }
-    if ($hasMedia) {
-      $ext = [IO.Path]::GetExtension($Background).ToLowerInvariant()
-      if ($ext -in @('.mp4', '.mov', '.mkv')) { $scene.video = $Background } else { $scene.image = $Background }
-    } else {
-      $scene.image_prompt = "Photorealistic Vietnamese social video scene about $($lines[$index]). Clean composition, cinematic light, no text, no watermark."
-    }
-    $result += [pscustomobject]$scene
-  }
-  return $result
+function Update-StoreVideoModeState {
+  if (-not $storeVideoModeBox -or -not $storeVideoTokenBox) { return }
+  $isSeparate = ((Get-StoreVideoComboTag $storeVideoModeBox) -eq 'separate_bot')
+  $storeVideoTokenBox.IsEnabled = $isSeparate
+  $storeVideoTokenLabel.Foreground = if ($isSeparate) { New-Brush '#0F172A' } else { New-Brush '#94A3B8' }
 }
 
-function Start-VideoFactoryWorker([string]$Root, [string]$Python) {
-  if ([string]::IsNullOrWhiteSpace($Root) -or [string]::IsNullOrWhiteSpace($Python)) { return $false }
-  if ($script:videoWorkerProcess) {
-    try { if (-not $script:videoWorkerProcess.HasExited) { return $true } } catch { }
+function Clear-StoreVideoConfig {
+  if ($storeVideoModeBox) { $storeVideoModeBox.SelectedIndex = 0 }
+  foreach ($box in @($storeVideoTokenBox, $storeVideoApiKeyBox, $storeVideoFacebookTokenBox, $storeVideoYoutubeSecretBox)) { if ($box) { $box.Clear() } }
+  foreach ($box in @($storeVideoOwnerBox, $storeVideoGroupBox, $storeVideoGoogleSheetBox, $storeVideoGoogleCredBox, $storeVideoGoogleDriveBox, $storeVideoFacebookPageBox, $storeVideoYoutubeChannelBox, $storeVideoYoutubeClientBox)) { if ($box) { $box.Text = '' } }
+  foreach ($check in @($storeVideoGoogleCheck, $storeVideoFacebookCheck, $storeVideoYoutubeCheck)) { if ($check) { $check.IsChecked = $false } }
+  if ($storeVideoCoreCheck) { $storeVideoCoreCheck.IsChecked = $true }
+  Update-StoreVideoModeState
+}
+
+function Show-StoreVideoConfig($App, [switch]$ForceReinstall) {
+  if (-not $storeAppConfigPanel) { return }
+  $script:storeConfigApp = $App
+  $st = Get-EmTroLyInstalledState
+  if (-not $App.Installed -or $ForceReinstall) { Clear-StoreVideoConfig }
+  if ($storeVideoOwnerBox -and $st -and $st.OwnerIds) { $storeVideoOwnerBox.Text = [string]$st.OwnerIds }
+  if ($storeVideoGroupBox -and $st -and $st.GroupId) { $storeVideoGroupBox.Text = [string]$st.GroupId }
+  $storeAppConfigTitle.Text = if ($App.Installed) { 'Cấu hình Xưởng Video AI' } else { 'Cài đặt Xưởng Video AI' }
+  $storeAppConfigSubtitle.Text = 'Xưởng Video chỉ nhận lệnh qua Telegram Bot riêng hoặc Bot OpenClaw hiện có. Không tạo video trực tiếp trong ứng dụng này.'
+  $storeAppConfigInstallBtn.Content = if ($App.Installed) { 'Lưu cấu hình & cập nhật' } else { 'Cài Xưởng Video AI' }
+  $storeAppConfigStatusText.Text = if ($App.Installed) { 'Đã cài module. Chỉnh thông số bên dưới để cập nhật kết nối Telegram và các kênh đăng bài.' } else { 'Nhập thông số Telegram rồi bấm cài đặt. Có thể mở phần kênh đăng bài nâng cao khi cần.' }
+  $storeAppConfigStatusText.Foreground = New-Brush '#2563EB'
+  $storeAppConfigProgressBar.Visibility = [System.Windows.Visibility]::Collapsed
+  $storeAppConfigPanel.Visibility = [System.Windows.Visibility]::Visible
+  Update-StoreVideoModeState
+  try { $storeAppConfigPanel.BringIntoView() } catch { }
+}
+
+function Get-StoreVideoInstallConfig {
+  $mode = Get-StoreVideoComboTag $storeVideoModeBox
+  $token = if ($storeVideoTokenBox) { $storeVideoTokenBox.Password.Trim() } else { '' }
+  $owners = if ($storeVideoOwnerBox) { ([string]$storeVideoOwnerBox.Text).Trim() } else { '' }
+  if ([string]::IsNullOrWhiteSpace($owners)) { throw 'Vui lòng nhập Telegram Owner ID để giới hạn quyền sử dụng bot video.' }
+  if ($mode -eq 'separate_bot' -and [string]::IsNullOrWhiteSpace($token)) { throw 'Chế độ Bot Video riêng yêu cầu nhập Telegram Bot Token.' }
+  return [ordered]@{
+    mode = $mode
+    bot_token = $token
+    owner_ids = $owners
+    group_ids = if ($storeVideoGroupBox) { ([string]$storeVideoGroupBox.Text).Trim() } else { '' }
+    api_key = if ($storeVideoApiKeyBox) { $storeVideoApiKeyBox.Password.Trim() } else { '' }
+    enable_codex_heal = $true
+    install_video_core = $true
+    install_google = [bool]($storeVideoGoogleCheck -and $storeVideoGoogleCheck.IsChecked)
+    install_facebook = [bool]($storeVideoFacebookCheck -and $storeVideoFacebookCheck.IsChecked)
+    install_youtube = [bool]($storeVideoYoutubeCheck -and $storeVideoYoutubeCheck.IsChecked)
+    google_sheet_url = if ($storeVideoGoogleSheetBox) { ([string]$storeVideoGoogleSheetBox.Text).Trim() } else { '' }
+    google_cred_json = if ($storeVideoGoogleCredBox) { ([string]$storeVideoGoogleCredBox.Text).Trim() } else { '' }
+    google_drive_url = if ($storeVideoGoogleDriveBox) { ([string]$storeVideoGoogleDriveBox.Text).Trim() } else { '' }
+    fb_page_id = if ($storeVideoFacebookPageBox) { ([string]$storeVideoFacebookPageBox.Text).Trim() } else { '' }
+    fb_page_token = if ($storeVideoFacebookTokenBox) { $storeVideoFacebookTokenBox.Password.Trim() } else { '' }
+    yt_channel_url = if ($storeVideoYoutubeChannelBox) { ([string]$storeVideoYoutubeChannelBox.Text).Trim() } else { '' }
+    yt_client_id = if ($storeVideoYoutubeClientBox) { ([string]$storeVideoYoutubeClientBox.Text).Trim() } else { '' }
+    yt_client_secret = if ($storeVideoYoutubeSecretBox) { $storeVideoYoutubeSecretBox.Password.Trim() } else { '' }
   }
-  $worker = Join-Path $Root 'worker.py'
-  if (-not (Test-Path -LiteralPath $worker -PathType Leaf)) { return $false }
+}
+
+function Stop-StoreVideoInstall {
+  if ($script:storeInstallTimer) { $script:storeInstallTimer.Stop() }
+  if ($script:storeInstallProcess) {
+    try {
+      if (-not $script:storeInstallProcess.HasExited) { Stop-ProcessTreeById $script:storeInstallProcess.Id }
+    } catch { }
+    try { $script:storeInstallProcess.Dispose() } catch { }
+    $script:storeInstallProcess = $null
+  }
+  if ($script:storeInstallConfigPath -and (Test-Path -LiteralPath $script:storeInstallConfigPath)) {
+    Remove-Item -LiteralPath $script:storeInstallConfigPath -Force -ErrorAction SilentlyContinue
+  }
+  $script:storeInstallConfigPath = ''
+  $script:storeInstallOutputBuffer = ''
+  if ($storeAppConfigInstallBtn) { $storeAppConfigInstallBtn.IsEnabled = $true }
+  if ($storeAppConfigCloseBtn) { $storeAppConfigCloseBtn.IsEnabled = $true }
+}
+
+function Complete-StoreVideoInstall([bool]$Ok, [string]$ErrorMessage = '') {
+  if ($script:storeInstallTimer) { $script:storeInstallTimer.Stop() }
+  $proc = $script:storeInstallProcess
+  $script:storeInstallProcess = $null
+  if ($proc) { try { $proc.Dispose() } catch { } }
+  if ($script:storeInstallConfigPath -and (Test-Path -LiteralPath $script:storeInstallConfigPath)) {
+    Remove-Item -LiteralPath $script:storeInstallConfigPath -Force -ErrorAction SilentlyContinue
+  }
+  $script:storeInstallConfigPath = ''
+  $script:storeInstallOutputBuffer = ''
+  if ($storeAppConfigInstallBtn) { $storeAppConfigInstallBtn.IsEnabled = $true }
+  if ($storeAppConfigCloseBtn) { $storeAppConfigCloseBtn.IsEnabled = $true }
+  $storeAppConfigProgressBar.Visibility = [System.Windows.Visibility]::Collapsed
+  if ($Ok) {
+    $storeAppConfigStatusText.Foreground = New-Brush '#047857'
+    $storeAppConfigStatusText.Text = '✓ Đã cài và cập nhật Xưởng Video AI. Từ bây giờ anh gửi lệnh sản xuất qua Telegram Bot đã chọn.'
+    Update-StoreView
+  } else {
+    $storeAppConfigStatusText.Foreground = New-Brush '#B91C1C'
+    $storeAppConfigStatusText.Text = if ($ErrorMessage) { "Không thể hoàn tất cài đặt: $ErrorMessage" } else { 'Không thể hoàn tất cài đặt. Hãy xem lại log và thông số Telegram.' }
+  }
+}
+
+function Read-StoreVideoInstallOutput {
+  $proc = $script:storeInstallProcess
+  if (-not $proc) { return }
   try {
+    $chunk = $proc.StandardOutput.ReadExisting()
+    if ($chunk) { $script:storeInstallOutputBuffer += $chunk }
+    $errChunk = $proc.StandardError.ReadExisting()
+    if ($errChunk) { $script:storeInstallLastError = $errChunk.Trim() }
+    if ($proc.HasExited -and $script:storeInstallOutputBuffer.Trim()) {
+      $script:storeInstallOutputBuffer += "`n"
+    }
+    while ($script:storeInstallOutputBuffer.Contains("`n")) {
+      $line = $script:storeInstallOutputBuffer.Substring(0, $script:storeInstallOutputBuffer.IndexOf("`n")).Trim()
+      $script:storeInstallOutputBuffer = $script:storeInstallOutputBuffer.Substring($script:storeInstallOutputBuffer.IndexOf("`n") + 1)
+      if (-not $line) { continue }
+      try {
+        $evt = $line | ConvertFrom-Json
+        if ($evt.type -eq 'step') {
+          $pct = [Math]::Min(98, [int][Math]::Round((([int]$evt.index + 1) / 7) * 100))
+          if ($evt.state -eq 'done') { $pct = [Math]::Min(99, $pct + 5) }
+          $storeAppConfigProgressBar.Value = $pct
+          $storeAppConfigStatusText.Text = "Bước $([int]$evt.index + 1)/7 · $([string]$evt.message)"
+        } elseif ($evt.type -eq 'log' -and $evt.message) {
+          $storeAppConfigStatusText.Text = ([string]$evt.message).Trim()
+        } elseif ($evt.type -eq 'result') {
+          $script:storeInstallResult = $evt
+        }
+      } catch { }
+    }
+    if ($proc.HasExited) {
+      $result = $script:storeInstallResult
+      $script:storeInstallResult = $null
+      $ok = ($result -and [bool]$result.ok -and $proc.ExitCode -eq 0)
+      $errText = if ($result -and $result.error) { [string]$result.error } elseif ($script:storeInstallLastError) { [string]$script:storeInstallLastError } else { '' }
+      Complete-StoreVideoInstall $ok $errText
+    }
+  } catch {
+    Complete-StoreVideoInstall $false $_.Exception.Message
+  }
+}
+
+function Start-StoreVideoInstall {
+  if ($script:storeInstallProcess) { return }
+  try { $cfg = Get-StoreVideoInstallConfig } catch { Show-Error $_.Exception.Message; return }
+  $st = Get-EmTroLyInstalledState
+  if (-not $st -or -not $st.OpenClawInstalled -or [string]::IsNullOrWhiteSpace([string]$st.Root)) {
+    Show-Error 'Hãy cài Trợ lý OpenClaw trước khi cài Xưởng Video AI.'
+    return
+  }
+  $installerDir = Join-Path $PayloadRoot 'modules\video-factory-member\installer'
+  $cliPath = Join-Path $installerDir 'install_cli.py'
+  if (-not (Test-Path -LiteralPath $cliPath -PathType Leaf)) { Show-Error 'Không tìm thấy bộ cài Xưởng Video AI trong gói ứng dụng.'; return }
+  $python = Resolve-StoreVideoPython
+  if (-not $python) { Show-Error 'Không tìm thấy Python trên máy. Hãy cài Python 3.12 rồi thử lại.'; return }
+  $cfgPath = Join-Path ([IO.Path]::GetTempPath()) ('emtroly-video-config-' + [guid]::NewGuid().ToString('N') + '.json')
+  [IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
+  try {
+    $quote = { param([string]$v) '"' + $v.Replace('"', '\"') + '"' }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $Python
-    $psi.Arguments = '-X utf8 "' + $worker.Replace('"', '\"') + '" --state-dir "' + ([string](Get-EmTroLyInstalledState).Root).Replace('"', '\"') + '"'
-    $psi.WorkingDirectory = $Root
+    $psi.FileName = [string]$python.File
+    $psi.Arguments = [string]$python.Prefix + '-X utf8 ' + (& $quote $cliPath) + ' --config ' + (& $quote $cfgPath) + ' --state-dir ' + (& $quote ([string]$st.Root))
+    $psi.WorkingDirectory = $installerDir
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
-    $script:videoWorkerProcess = [Diagnostics.Process]::Start($psi)
-    return [bool]$script:videoWorkerProcess
-  } catch {
-    $script:videoWorkerProcess = $null
-    return $false
-  }
-}
-
-function Update-VideoFactoryJobs {
-  if (-not $videoJobsList -or $script:videoListBusy) { return }
-  $root = Get-VideoFactoryRoot
-  if ([string]::IsNullOrWhiteSpace($root)) {
-    $videoFactoryStatusText.Text = 'Chưa cài Video Factory · vào Cài từng phần để cài module video.'
-    $videoJobsList.Items.Clear()
-    [void]$videoJobsList.Items.Add('Chưa có runtime Video Factory trên máy này.')
-    return
-  }
-  $python = Resolve-VideoFactoryPython $root
-  $queue = Join-Path $root 'job_queue.py'
-  if ([string]::IsNullOrWhiteSpace($python) -or -not (Test-Path -LiteralPath $queue -PathType Leaf)) {
-    $videoFactoryStatusText.Text = 'Thiếu Python hoặc runtime hàng đợi video.'
-    return
-  }
-  $script:videoListBusy = $true
-  Start-AsyncUiTask -Params @{ Python = $python; Queue = $queue } -Work {
-    param($Python, $Queue)
-    $raw = @(& $Python -X utf8 $Queue list 2>&1)
-    [pscustomobject]@{ Code = $LASTEXITCODE; Output = ($raw -join "`n") }
-  } -OnComplete {
-    param($res, $err)
-    $script:videoListBusy = $false
-    if ($err -or -not $res -or $res.Code -ne 0) {
-      $videoFactoryStatusText.Text = 'Chưa đọc được hàng đợi video.'
-      return
-    }
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
     try {
-      $jobs = @($res.Output | ConvertFrom-Json)
-      $videoJobsList.Items.Clear()
-      if ($jobs.Count -eq 0) {
-        [void]$videoJobsList.Items.Add('Chưa có job. Nhập nội dung ở phía trên để bắt đầu.')
-      } else {
-        foreach ($job in $jobs | Select-Object -First 20) {
-          $payload = $job.payload
-          $title = if ($payload.script.title) { [string]$payload.script.title } else { [string]$job.job_key }
-          $stamp = if ($job.updated_at) { ([datetimeoffset]::FromUnixTimeSeconds([int64]$job.updated_at)).ToLocalTime().ToString('dd/MM HH:mm') } else { '' }
-          [void]$videoJobsList.Items.Add("$($job.job_key) · $($job.status) · $title · $stamp")
-        }
-        $videoFactoryStatusText.Text = "$($jobs.Count) job gần đây · job mới nhất $($jobs[0].status)"
-      }
-    } catch {
-      $videoFactoryStatusText.Text = 'Hàng đợi đang khởi động, bấm Làm mới sau ít giây.'
+      $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+      $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+    } catch { }
+    $script:storeInstallProcess = [Diagnostics.Process]::Start($psi)
+    $script:storeInstallConfigPath = $cfgPath
+    $script:storeInstallOutputBuffer = ''
+    $script:storeInstallLastError = ''
+    $script:storeInstallResult = $null
+    if (-not $script:storeInstallTimer) {
+      $script:storeInstallTimer = New-Object System.Windows.Threading.DispatcherTimer
+      $script:storeInstallTimer.Interval = [TimeSpan]::FromMilliseconds(150)
+      $script:storeInstallTimer.Add_Tick({ Read-StoreVideoInstallOutput })
     }
-  }
-}
-
-function Submit-VideoFactoryJob {
-  $root = Get-VideoFactoryRoot
-  if ([string]::IsNullOrWhiteSpace($root)) { Show-Error 'Chưa cài Video Factory. Vào Cài từng phần và cài module video trước.'; return }
-  $title = ([string]$videoTitleBox.Text).Trim()
-  $text = ([string]$videoScriptBox.Text).Trim()
-  if (-not $title) { Show-Error 'Vui lòng nhập tiêu đề video.'; return }
-  if (-not $text) { Show-Error 'Vui lòng nhập nội dung lời đọc, mỗi dòng là một cảnh.'; return }
-  $scenes = @(Get-VideoScenes -Text $text -Title $title -Background ([string]$videoBackgroundBox.Text).Trim())
-  if ($scenes.Count -eq 0) { Show-Error 'Chưa tạo được cảnh từ nội dung đã nhập.'; return }
-  $python = Resolve-VideoFactoryPython $root
-  $queue = Join-Path $root 'job_queue.py'
-  if ([string]::IsNullOrWhiteSpace($python) -or -not (Test-Path -LiteralPath $queue -PathType Leaf)) { Show-Error 'Thiếu Python hoặc runtime Video Factory.'; return }
-  $jobId = (([regex]::Replace($title.ToLowerInvariant(), '[^a-z0-9]+', '-')).Trim('-') + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-  if ($jobId.StartsWith('-')) { $jobId = 'video-' + $jobId.TrimStart('-') }
-  $scriptObj = [ordered]@{
-    job_id = $jobId
-    version = 'v1'
-    title = $title
-    caption = $title
-    voice = (Get-VideoComboTag $videoVoiceBox)
-    rate = '+5%'
-    aspect_ratio = (Get-VideoComboTag $videoAspectBox)
-    scenes = $scenes
-  }
-  $scriptsDir = Join-Path $root 'scripts_in'
-  New-Item -ItemType Directory -Path $scriptsDir -Force | Out-Null
-  $payloadPath = Join-Path $scriptsDir ($jobId + '.json')
-  [IO.File]::WriteAllText($payloadPath, ($scriptObj | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
-  $videoFactoryStatusText.Text = "Đang xếp hàng · $jobId"
-  $videoSubmitBtn.IsEnabled = $false
-  Start-AsyncUiTask -Params @{ Python = $python; Queue = $queue; Payload = $payloadPath; Root = $root; JobId = $jobId } -Work {
-    param($Python, $Queue, $Payload, $Root, $JobId)
-    $raw = @(& $Python -X utf8 $Queue submit --payload $Payload 2>&1)
-    [pscustomobject]@{ Code = $LASTEXITCODE; Output = ($raw -join "`n"); Root = $Root; JobId = $JobId }
-  } -OnComplete {
-    param($res, $err)
-    $videoSubmitBtn.IsEnabled = $true
-    if ($err -or -not $res -or $res.Code -ne 0) { $videoFactoryStatusText.Text = 'Không thể đưa video vào hàng đợi.'; Show-Error (($res.Output | Out-String).Trim()); return }
-    $workerStarted = Start-VideoFactoryWorker -Root $res.Root -Python $python
-    $videoFactoryStatusText.Text = if ($workerStarted) { "Đã xếp hàng · $($res.JobId)" } else { "Đã xếp hàng · cần khởi động worker" }
-    Update-VideoFactoryJobs
-  }
-}
-
-function Retry-SelectedVideoJob {
-  if (-not $videoJobsList.SelectedItem) { Show-Info 'Chọn một dòng FAILED trong hàng đợi trước.'; return }
-  $jobId = ([string]$videoJobsList.SelectedItem).Split(' · ')[0]
-  $root = Get-VideoFactoryRoot
-  $python = Resolve-VideoFactoryPython $root
-  $queue = Join-Path $root 'job_queue.py'
-  if (-not $root -or -not $python) { return }
-  Start-AsyncUiTask -Params @{ Python = $python; Queue = $queue; JobId = $jobId } -Work {
-    param($Python, $Queue, $JobId)
-    $raw = @(& $Python -X utf8 $Queue retry $JobId 2>&1)
-    [pscustomobject]@{ Code = $LASTEXITCODE; Output = ($raw -join "`n") }
-  } -OnComplete {
-    param($res, $err)
-    if ($err -or -not $res -or $res.Code -ne 0) { Show-Error 'Không thể chạy lại job này.'; return }
-    [void](Start-VideoFactoryWorker -Root $root -Python $python)
-    Update-VideoFactoryJobs
+    $storeAppConfigProgressBar.Visibility = [System.Windows.Visibility]::Visible
+    $storeAppConfigProgressBar.IsIndeterminate = $false
+    $storeAppConfigProgressBar.Value = 3
+    $storeAppConfigStatusText.Foreground = New-Brush '#2563EB'
+    $storeAppConfigStatusText.Text = 'Đang khởi động bộ cài Xưởng Video AI...'
+    $storeAppConfigInstallBtn.IsEnabled = $false
+    $storeAppConfigCloseBtn.IsEnabled = $false
+    $script:storeInstallTimer.Start()
+  } catch {
+    if (Test-Path -LiteralPath $cfgPath) { Remove-Item -LiteralPath $cfgPath -Force -ErrorAction SilentlyContinue }
+    $script:storeInstallProcess = $null
+    Show-Error "Không thể khởi động bộ cài Xưởng Video AI: $($_.Exception.Message)"
   }
 }
 
@@ -3053,7 +3114,6 @@ function Set-NavActive([string]$Key) {
   }
   $script:currentView = $Key
   $viewDashboard.Visibility   = [System.Windows.Visibility]::Collapsed
-  $viewVideoFactory.Visibility = [System.Windows.Visibility]::Collapsed
   $viewSetupForm.Visibility   = [System.Windows.Visibility]::Collapsed
   $viewModular.Visibility     = [System.Windows.Visibility]::Collapsed
   if ($viewStore) { $viewStore.Visibility = [System.Windows.Visibility]::Collapsed }
@@ -3062,7 +3122,7 @@ function Set-NavActive([string]$Key) {
   $viewDiagnostics.Visibility = [System.Windows.Visibility]::Collapsed
   $viewZaloQr.Visibility      = [System.Windows.Visibility]::Collapsed
 
-  foreach ($b in @($navVideoFactoryBtn, $navHomeBtn, $navModularBtn, $navStoreBtn, $navConfigBtn, $navCodexBtn, $navDiagBtn)) {
+  foreach ($b in @($navHomeBtn, $navModularBtn, $navStoreBtn, $navConfigBtn, $navCodexBtn, $navDiagBtn)) {
     if (-not $b) { continue }
     $b.Background = [System.Windows.Media.Brushes]::Transparent
     $b.Foreground = New-Brush '#334155'
@@ -3117,12 +3177,6 @@ function Set-NavActive([string]$Key) {
     $headerTitle.Text = 'Kho ứng dụng mở rộng'
     $headerSubtitle.Text = 'Cài đặt thêm các ứng dụng & gói mở rộng mới của Anh Lập Trình chỉ với 1 chạm'
     Update-StoreView
-  } elseif ($Key -eq 'video') {
-    $activeBtn = $navVideoFactoryBtn
-    $viewVideoFactory.Visibility = [System.Windows.Visibility]::Visible
-    $headerTitle.Text = 'Xưởng sản xuất video'
-    $headerSubtitle.Text = 'Tạo, theo dõi và chạy lại video ngay trong giao diện chính'
-    Update-VideoFactoryJobs
   } elseif ($Key -eq 'config') {
     $activeBtn = $navConfigBtn
     if ($script:isManageMode) {
@@ -3171,7 +3225,7 @@ function Set-Buttons {
     $navConfigBtn.Content = if ($script:isManageMode) { '  Cấu hình nhanh' } else { '  Tiến trình cài đặt' }
   }
 
-  foreach ($nb in @($navVideoFactoryBtn, $navHomeBtn, $navModularBtn, $navStoreBtn, $navConfigBtn, $navCodexBtn, $navDiagBtn)) {
+  foreach ($nb in @($navHomeBtn, $navModularBtn, $navStoreBtn, $navConfigBtn, $navCodexBtn, $navDiagBtn)) {
     if (-not $nb) { continue }
     $nb.IsEnabled = (-not $script:installRunning -and -not $script:retryEditor)
   }
@@ -3245,13 +3299,11 @@ function Set-Buttons {
     $primaryActionBtn.Visibility = [System.Windows.Visibility]::Visible
     $primaryActionBtn.Content = 'Thử lại bước Codex'
     $primaryActionBtn.IsEnabled = $true
-  } elseif ($onCodex -or $script:currentView -eq 'diag' -or $script:currentView -eq 'zaloqr' -or $script:currentView -eq 'store' -or $script:currentView -eq 'video') {
+  } elseif ($onCodex -or $script:currentView -eq 'diag' -or $script:currentView -eq 'zaloqr' -or $script:currentView -eq 'store') {
     $footerHintText.Text = if ($script:currentView -eq 'zaloqr') {
       'Quét mã QR trên màn hình hoặc trong Telegram — tự báo hoàn tất ngay khi đăng nhập.'
     } elseif ($script:currentView -eq 'store') {
       'Mẹo: Thêm ứng dụng mới rất đơn giản chỉ bằng cách cập nhật tệp profiles/apps-catalog.json.'
-    } elseif ($script:currentView -eq 'video') {
-      'Mẹo: Mỗi dòng trong nội dung là một cảnh. Job sẽ tự chạy nền và cập nhật tại đây.'
     } else {
       'Mẹo: Mọi mã bí mật đều được lưu cục bộ an toàn trên máy bạn.'
     }
@@ -4704,6 +4756,11 @@ function Invoke-StoreAppAction($App, [switch]$ForceReinstall) {
   if ($script:installRunning -or $script:retryEditor) { return }
   $actType = [string]$App.ActionType
 
+  if ([string]$App.Id -eq 'video-factory-ai') {
+    Show-StoreVideoConfig $App -ForceReinstall:$ForceReinstall
+    return
+  }
+
   if ($actType -eq 'coming_soon') {
     $infoMsg = if ($App.Note) { $App.Note } else { "Ứng dụng '$($App.Name)' đang được chuẩn bị cho bản cập nhật tiếp theo." }
     Show-Info $infoMsg "$($App.Name) · Sắp ra mắt"
@@ -4933,7 +4990,7 @@ function Update-StoreView([switch]$SkipReload) {
     if ($app.Installed) {
       $openBtn = New-Object System.Windows.Controls.Button
       $openBtn.Style = $window.FindResource('SecondaryBtn')
-      $openBtn.Content = 'Mở'
+      $openBtn.Content = if ([string]$app.Id -eq 'video-factory-ai') { 'Cấu hình' } else { 'Mở' }
       $openBtn.Height = 32
       $openBtn.Padding = New-Object System.Windows.Thickness(12, 0, 12, 0)
       $openBtn.FontSize = 12
@@ -4944,7 +5001,7 @@ function Update-StoreView([switch]$SkipReload) {
 
       $reBtn = New-Object System.Windows.Controls.Button
       $reBtn.Style = $window.FindResource('SoftAccentBtn')
-      $reBtn.Content = 'Cập nhật'
+      $reBtn.Content = if ([string]$app.Id -eq 'video-factory-ai') { 'Cập nhật' } else { 'Cập nhật' }
       $reBtn.Height = 32
       $reBtn.Padding = New-Object System.Windows.Thickness(10, 0, 10, 0)
       $reBtn.FontSize = 12
@@ -6004,7 +6061,6 @@ $runPreflightBtn.Add_Click({
 })
 
 # Navigation & Action Wiring
-$navVideoFactoryBtn.Add_Click({ Set-NavActive 'video' })
 $navHomeBtn.Add_Click({ Set-NavActive 'home' })
 $navModularBtn.Add_Click({ Set-NavActive 'modular' })
 if ($navStoreBtn) { $navStoreBtn.Add_Click({ Set-NavActive 'store' }) }
@@ -6012,40 +6068,15 @@ $navConfigBtn.Add_Click({ Set-NavActive 'config' })
 $navCodexBtn.Add_Click({ Set-NavActive 'codex' })
 $navDiagBtn.Add_Click({ Set-NavActive 'diag' })
 
-$videoSubmitBtn.Add_Click({ Submit-VideoFactoryJob })
-$videoRefreshBtn.Add_Click({ Update-VideoFactoryJobs })
-$videoRetryBtn.Add_Click({ Retry-SelectedVideoJob })
-$videoOpenFolderBtn.Add_Click({
-  $root = Get-VideoFactoryRoot
-  if ([string]::IsNullOrWhiteSpace($root)) {
-    Show-Info 'Chưa cài Video Factory. Vào Cài từng phần để cài module video trước.'
-    return
-  }
-  $output = Join-Path $root 'output'
-  New-Item -ItemType Directory -Path $output -Force | Out-Null
-  Start-Process explorer.exe -ArgumentList ('"' + $output + '"')
-})
-$videoPickBackgroundBtn.Add_Click({
-  Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
-  $dialogType = [System.Windows.Forms.Form].Assembly.GetType('System.Windows.Forms.' + ('Open' + 'File' + 'Dialog'))
-  $dialog = [Activator]::CreateInstance($dialogType)
-  $dialog.Title = 'Chọn ảnh hoặc video nền'
-  $dialog.Filter = 'Media|*.jpg;*.jpeg;*.png;*.webp;*.mp4;*.mov;*.mkv|Tất cả tệp|*.*'
-  $dialog.Multiselect = $false
-  if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-    $videoBackgroundBox.Text = $dialog.FileName
-  }
-  $dialog.Dispose()
-})
-
-$script:videoRefreshTimer = New-Object System.Windows.Threading.DispatcherTimer
-$script:videoRefreshTimer.Interval = [TimeSpan]::FromMilliseconds(2500)
-$script:videoRefreshTimer.Add_Tick({
-  if ($script:currentView -eq 'video' -and -not $script:installRunning -and -not $script:retryEditor) {
-    Update-VideoFactoryJobs
-  }
-})
-$script:videoRefreshTimer.Start()
+if ($storeAppConfigCloseBtn) {
+  $storeAppConfigCloseBtn.Add_Click({
+    if ($script:storeInstallProcess) { return }
+    $storeAppConfigPanel.Visibility = [System.Windows.Visibility]::Collapsed
+    $script:storeConfigApp = $null
+  })
+}
+if ($storeVideoModeBox) { $storeVideoModeBox.Add_SelectionChanged({ Update-StoreVideoModeState }) }
+if ($storeAppConfigInstallBtn) { $storeAppConfigInstallBtn.Add_Click({ Start-StoreVideoInstall }) }
 
 if ($comboFullOption) { $comboFullOption.Add_MouseLeftButtonUp({ Set-SetupComboMode 'full' }) }
 if ($comboDevOption) { $comboDevOption.Add_MouseLeftButtonUp({ Set-SetupComboMode 'dev3' }) }
@@ -6666,12 +6697,7 @@ $window.Add_Closing({
   }
   Stop-ZaloQrSession
   if ($appUpdatePollTimer) { $appUpdatePollTimer.Stop() }
-  if ($script:videoRefreshTimer) { $script:videoRefreshTimer.Stop() }
-  if ($script:videoWorkerProcess) {
-    try { if (-not $script:videoWorkerProcess.HasExited) { $script:videoWorkerProcess.Kill() } } catch { }
-    try { $script:videoWorkerProcess.Dispose() } catch { }
-    $script:videoWorkerProcess = $null
-  }
+  Stop-StoreVideoInstall
   if ($asyncTimer) { $asyncTimer.Stop() }
   foreach ($asyncItem in @($script:asyncTasks)) {
     try { $asyncItem.Ps.Stop() } catch { }
