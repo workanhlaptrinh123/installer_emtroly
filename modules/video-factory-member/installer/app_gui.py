@@ -84,6 +84,7 @@ class InstallerApp(tk.Tk):
         self.mode_var = tk.StringVar(value="existing_bot")
         self.token_var = tk.StringVar()
         self.owner_var = tk.StringVar()
+        self.group_var = tk.StringVar()
         self.api_var = tk.StringVar()
         self.pixabay_var = tk.StringVar()
         self.logo_en_var = tk.BooleanVar(value=False)
@@ -311,33 +312,38 @@ class InstallerApp(tk.Tk):
         own_wrap, _ = self._entry(c, self.owner_var)
         own_wrap.grid(row=2, column=1, columnspan=2, sticky="ew", padx=(10, 0), pady=8)
 
+        tk.Label(c, text="Telegram Group ID (tuỳ chọn):", bg=BG_CARD, fg=TEXT_MAIN, font=("Segoe UI", 10, "bold")).grid(row=3, column=0, sticky="w", pady=8)
+        group_wrap, _ = self._entry(c, self.group_var)
+        group_wrap.grid(row=3, column=1, columnspan=2, sticky="ew", padx=(10, 0), pady=8)
+        tk.Label(c, text="Dùng ID âm, nhiều group cách nhau bằng dấu phẩy. Để trống nếu chỉ dùng DM.", bg=BG_CARD, fg=TEXT_SUB, font=("Segoe UI", 8)).grid(row=4, column=1, columnspan=2, sticky="w", padx=(10, 0), pady=(0, 8))
+
         # Personal API Key
-        tk.Label(c, text="API Key cá nhân:", bg=BG_CARD, fg=TEXT_MAIN, font=("Segoe UI", 10, "bold")).grid(row=3, column=0, sticky="w", pady=(8, 2))
+        tk.Label(c, text="API Key cá nhân:", bg=BG_CARD, fg=TEXT_MAIN, font=("Segoe UI", 10, "bold")).grid(row=5, column=0, sticky="w", pady=(8, 2))
         api_wrap, self.api_entry = self._entry(c, self.api_var, show="*")
-        api_wrap.grid(row=3, column=1, sticky="ew", padx=10, pady=(8, 2))
+        api_wrap.grid(row=5, column=1, sticky="ew", padx=10, pady=(8, 2))
         api_btns = tk.Frame(c, bg=BG_CARD)
-        api_btns.grid(row=3, column=2, pady=(8, 2))
+        api_btns.grid(row=5, column=2, pady=(8, 2))
         self.toggle_api_btn = self._btn(api_btns, "Hiện", self._toggle_api_vis, kind="secondary", pad_x=8, pad_y=5)
         self.toggle_api_btn.pack(side="left", padx=(0, 6))
         self._btn(api_btns, "Kiểm tra Key", self._check_api, kind="info", pad_x=10, pad_y=5).pack(side="left")
 
         hint_r = tk.Frame(c, bg=BG_CARD)
-        hint_r.grid(row=4, column=1, columnspan=2, sticky="ew", padx=(10, 0), pady=(0, 8))
+        hint_r.grid(row=6, column=1, columnspan=2, sticky="ew", padx=(10, 0), pady=(0, 8))
         tk.Label(hint_r, text="Dùng tạo ảnh AI & gọi Codex tự sửa lỗi.", font=("Segoe UI", 8), bg=BG_CARD, fg=TEXT_SUB).pack(side="left")
         self.use_existing_api_btn = tk.Button(hint_r, text="Lấy key sẵn từ OpenClaw", command=self._load_existing_api,
                                               bg=BG_INFO, fg=PRIMARY, relief="flat", font=("Segoe UI", 8, "bold"), padx=8, pady=2, cursor="hand2")
 
         # Pixabay API Key
-        tk.Label(c, text="Pixabay API Key (tuỳ chọn):", bg=BG_CARD, fg=TEXT_SUB, font=("Segoe UI", 10)).grid(row=5, column=0, sticky="w", pady=(8, 2))
+        tk.Label(c, text="Pixabay API Key (tuỳ chọn):", bg=BG_CARD, fg=TEXT_SUB, font=("Segoe UI", 10)).grid(row=7, column=0, sticky="w", pady=(8, 2))
         px_wrap, _ = self._entry(c, self.pixabay_var)
-        px_wrap.grid(row=5, column=1, columnspan=2, sticky="ew", padx=(10, 0), pady=(8, 2))
+        px_wrap.grid(row=7, column=1, columnspan=2, sticky="ew", padx=(10, 0), pady=(8, 2))
         tk.Label(c, text="Kho video/ảnh nền miễn phí 100% — lấy nhanh tại pixabay.com/api/docs", font=("Segoe UI", 8), bg=BG_CARD, fg=TEXT_SUB).grid(
-            row=6, column=1, columnspan=2, sticky="w", padx=(10, 0), pady=(0, 10)
+            row=8, column=1, columnspan=2, sticky="w", padx=(10, 0), pady=(0, 10)
         )
 
         # Optional Brand Logo Row (tích hoặc không tích)
         logo_chk_row = tk.Frame(c, bg=BG_CARD)
-        logo_chk_row.grid(row=7, column=0, columnspan=3, sticky="ew", pady=(4, 2))
+        logo_chk_row.grid(row=9, column=0, columnspan=3, sticky="ew", pady=(4, 2))
         tk.Checkbutton(
             logo_chk_row, text="Gắn logo thương hiệu lên mọi video (tuỳ chọn)",
             variable=self.logo_en_var, bg=BG_CARD, fg=TEXT_MAIN, activebackground=BG_CARD,
@@ -350,7 +356,7 @@ class InstallerApp(tk.Tk):
 
         # Codex Self-Heal card
         heal_box = tk.Frame(c, bg=BG_WARN, padx=12, pady=10)
-        heal_box.grid(row=9, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        heal_box.grid(row=11, column=0, columnspan=3, sticky="ew", pady=(8, 0))
         tk.Checkbutton(
             heal_box,
             text="Bật Codex AI Tự Sửa Lỗi (tự dùng Codex CLI hoặc API Key ở trên để tự sửa nếu gặp lỗi cài đặt)",
@@ -578,9 +584,9 @@ class InstallerApp(tk.Tk):
 
     def _toggle_logo_row(self):
         if self.logo_en_var.get():
-            self.logo_lbl.grid(row=8, column=0, sticky="w", pady=4)
-            self.logo_wrap.grid(row=8, column=1, sticky="ew", padx=10, pady=4)
-            self.logo_pick_btn.grid(row=8, column=2, pady=4)
+            self.logo_lbl.grid(row=10, column=0, sticky="w", pady=4)
+            self.logo_wrap.grid(row=10, column=1, sticky="ew", padx=10, pady=4)
+            self.logo_pick_btn.grid(row=10, column=2, pady=4)
         else:
             self.logo_lbl.grid_remove()
             self.logo_wrap.grid_remove()
@@ -729,11 +735,13 @@ class InstallerApp(tk.Tk):
             self._set_step(i, "pending", "Chờ thực hiện")
 
         owners = [x.strip() for x in self.owner_var.get().replace(";", ",").split(",") if x.strip()]
+        groups = [x.strip() for x in self.group_var.get().replace(";", ",").split(",") if x.strip()]
         opts = InstallOptions(
             env=self.env,
             mode=mode,
             bot_token=self.token_var.get().strip(),
             owner_ids=owners,
+            group_ids=groups,
             api_key=self.api_var.get().strip(),
             pixabay_key=self.pixabay_var.get().strip(),
             enable_codex_heal=self.heal_var.get(),

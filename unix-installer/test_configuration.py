@@ -20,11 +20,12 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(config["commands"]["ownerAllowFrom"], ["telegram:12345", "telegram:67890"])
         self.assertEqual(config["gateway"]["bind"], "loopback")
 
-    def test_gateway_token_is_unique_and_port_is_validated(self):
+    def test_gateway_secret_defaults_to_emtroly_and_port_is_validated(self):
         data = settings.validate(sample())
         first = configuration.create_config(data, "/home/user/.openclaw-member-member01", 18789)
         second = configuration.create_config(data, "/home/user/.openclaw-member-member01", 18789)
-        self.assertNotEqual(first["gateway"]["auth"]["token"], second["gateway"]["auth"]["token"])
+        self.assertEqual(first["gateway"]["auth"]["token"], "emtroly")
+        self.assertEqual(second["gateway"]["auth"]["token"], "emtroly")
         with self.assertRaises(ValueError):
             configuration.create_config(data, "/home/user/.openclaw-member-member01", 0)
 

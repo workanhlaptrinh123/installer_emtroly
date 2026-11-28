@@ -1,5 +1,5 @@
 ﻿param(
-  [string]$Token = "chatbot",
+  [string]$Token = "emtroly",
   [int]$Port = 18789,
   [string]$Bind = "loopback",
   [switch]$SkipPythonPip,

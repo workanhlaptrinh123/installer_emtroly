@@ -8,5 +8,26 @@
   "platforms": ["windows", "macos", "linux", "docker"],
   "restart": ["openclaw-gateway"],
   "healthcheck": "builtin",
-  "requires_external_credentials": true
+  "requires_external_credentials": true,
+  "runtime": {
+    "state_subdir": "video-factory",
+    "queue": "sqlite",
+    "worker": "video_factory.worker",
+    "commands": ["submit", "status", "list", "cancel", "retry"]
+  },
+  "telegram": {
+    "account_id": "trolyvideo",
+    "agent_id": "video-creator",
+    "group_policy": "allowlist"
+  },
+  "source_bundle": {
+    "origin": "PhongBanAI-20261125-1432",
+    "integrated_components": [
+      "production workflow",
+      "render watchdog",
+      "Google Sheet handoff",
+      "Facebook and YouTube uploaders",
+      "HyperFrames video-factory rules"
+    ]
+  }
 }

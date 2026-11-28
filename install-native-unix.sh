@@ -52,7 +52,7 @@ owners=[item.strip() for item in os.environ['OWNER_IDS'].split(',') if item.stri
 json.dump({'member': os.environ['NAME'], 'assistant_name': os.environ['ASSISTANT_NAME'], 'owner_ids': owners, 'group_id': os.environ['GROUP_ID'], 'telegram_token': os.environ['TG'], 'base_url': os.environ['BASE_URL'], 'api_key': os.environ['KEY'], 'api': 'openai-completions', 'model': os.environ['MODEL']}, open(sys.argv[1], 'w'), ensure_ascii=False)
 PY
 chmod 600 "$BASE/settings.json"
-openclaw onboard --non-interactive --accept-risk --mode local --auth-choice skip --skip-channels --skip-search --skip-skills --install-daemon --skip-health --workspace "$WORKSPACE" --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token chatbot >/dev/null
+openclaw onboard --non-interactive --accept-risk --mode local --auth-choice skip --skip-channels --skip-search --skip-skills --install-daemon --skip-health --workspace "$WORKSPACE" --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token emtroly >/dev/null
 python3 "$BASE/configure.py" --settings "$BASE/settings.json" --root "$ROOT" --workspace "$WORKSPACE" --overwrite
 rm -f "$BASE/settings.json"
 "$BASE/native/install-module-manager-unix.sh"

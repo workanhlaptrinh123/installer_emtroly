@@ -1,7 +1,6 @@
 """Build an isolated OpenClaw configuration without embedding provider secrets."""
 
 from pathlib import Path
-import secrets
 
 
 def create_config(settings, root, port):
@@ -21,7 +20,7 @@ def create_config(settings, root, port):
     )
     return {
         "gateway": {"mode": "local", "bind": "loopback", "port": port,
-                    "auth": {"mode": "token", "token": secrets.token_hex(32)}},
+                    "auth": {"mode": "token", "token": "emtroly"}},
         "secrets": {"providers": {"customer": {"source": "file", "path": secret_file, "mode": "singleValue"}}},
         "models": {"providers": {
             "customer": {"baseUrl": settings["base_url"],

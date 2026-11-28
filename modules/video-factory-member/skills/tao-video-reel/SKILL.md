@@ -29,20 +29,25 @@ Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, v
 2. **Báo tiến độ ngắn trước khi render**:
    - Gửi đúng 1 tin nhắn tiến độ bằng công cụ `message` trước khi chạy lệnh render.
 
-3. **Chạy lệnh tạo video (1 lệnh duy nhất)**:
+3. **Đưa job vào hàng đợi render**:
    ```powershell
-   & "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 "{{VIDEO_FACTORY_DIR}}\make_reel.py" --script "{{VIDEO_FACTORY_DIR}}\scripts_in\<job_id>-<version>.json"
+   & "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 "{{VIDEO_FACTORY_DIR}}\job_queue.py" submit --payload "{{VIDEO_FACTORY_DIR}}\scripts_in\<job_id>-<version>.json"
    ```
+   Worker riêng xử lý từng job, lưu trạng thái bền vững và ghi log vào `{{VIDEO_FACTORY_DIR}}\logs`.
 
-4. **Gửi video kết quả qua Telegram**:
-   - Đọc JSON kết quả từ stdout. Nếu `"ok": true`, gửi file tại đường dẫn `outbound_video` (`{{OPENCLAW_STATE_DIR}}\media\outbound\...`) kèm `caption` bằng công cụ `message`.
-   - Sau khi gửi thành công (có `messageId`), kết thúc lượt bằng `NO_REPLY`.
+4. **Theo dõi job và gửi video kết quả qua Telegram**:
+   - Dùng `job_queue.py status <job_id>` hoặc `job_queue.py list` để kiểm tra trạng thái.
+   - Khi job `SUCCEEDED`, gửi file `outbound_video` trong JSON receipt qua Telegram.
+   - Nếu job `FAILED`, dùng `job_queue.py retry <job_id>` sau khi đã xử lý nguyên nhân.
 
-5. **Tự động lưu Google Sheet / Đăng Facebook / Đăng YouTube (khi người dùng yêu cầu hoặc đã bật trong cấu hình)**:
+   Sau khi gửi thành công (có `messageId`), kết thúc lượt bằng `NO_REPLY`.
+
+5. **Lưu Google Sheet hoặc đăng Facebook/YouTube sau khi được duyệt**:
    ```powershell
-   & "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 "{{VIDEO_FACTORY_DIR}}\publish_social.py" --channel sheet|facebook|youtube --video "<duong_dan_mp4>" --title "<tieu_de>" --caption "<caption>"
+   & "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 -m social.orchestrator --root "{{VIDEO_FACTORY_DIR}}" --platform facebook|youtube --video "<duong_dan_mp4>" --title "<tieu_de>" --caption "<caption>"
    ```
-   - Cấu hình kênh đăng nằm tại `{{VIDEO_FACTORY_DIR}}\social_config.json`. Chỉ đăng lên Facebook/YouTube khi người dùng yêu cầu hoặc đồng ý duyệt.
+   - Cấu hình kênh đăng nằm tại `{{VIDEO_FACTORY_DIR}}\social_config.json`.
+   - Chỉ đăng lên Facebook/YouTube sau khi người dùng yêu cầu hoặc đồng ý duyệt.
 
 ## Quy tắc bắt buộc
 - **TUYỆT ĐỐI CẤM** dùng FFmpeg `drawtext`, `drawbox` hoặc `-vf subtitles` để dán chữ/sub đè lên MP4 cũ.

@@ -1,6 +1,6 @@
 ---
 name: cai-dat-openclaw-windows-mac-linux
-description: "Cai dat, sua loi, hoac chuan hoa OpenClaw tren Windows, macOS/MacBook, hoac Linux cho lop hoc/giang vien: kiem tra va cai Node.js LTS, Python/pip, OpenClaw CLI, tao config local, dat gateway token mac dinh la chatbot, dashboard mac dinh http://127.0.0.1:18789/, uu tien Token Codex voi Base URL https://codex.anhlaptrinh.vn/v1 va model GPT-5.6-sol khi nguoi dung cung cap API key, chuan bi Codex CLI account login thu cong, tu enable DeepSeek khi co DEEPSEEK_API_KEY, restart va kiem tra trang thai. Use when the user asks to install OpenClaw, setup OpenClaw on many Windows, MacBook, or Linux computers, configure Token Codex as the default OpenClaw model, add pip/Python for teaching machines, prepare Codex ChatGPT account login without running it automatically, enable DeepSeek, reset the local dashboard/token standard, or make a repeatable OpenClaw installer."
+description: "Cai dat, sua loi, hoac chuan hoa OpenClaw tren Windows, macOS/MacBook, hoac Linux cho lop hoc/giang vien: kiem tra va cai Node.js LTS, Python/pip, OpenClaw CLI, tao config local, dat gateway token mac dinh la emtroly, dashboard mac dinh http://127.0.0.1:18789/, uu tien Token Codex voi Base URL https://codex.anhlaptrinh.vn/v1 va model GPT-5.6-sol khi nguoi dung cung cap API key, chuan bi Codex CLI account login thu cong, tu enable DeepSeek khi co DEEPSEEK_API_KEY, restart va kiem tra trang thai. Use when the user asks to install OpenClaw, setup OpenClaw on many Windows, MacBook, or Linux computers, configure Token Codex as the default OpenClaw model, add pip/Python for teaching machines, prepare Codex ChatGPT account login without running it automatically, enable DeepSeek, reset the local dashboard/token standard, or make a repeatable OpenClaw installer."
 ---
 
 # Cai Dat OpenClaw Windows, macOS, Linux
@@ -14,7 +14,7 @@ description: "Cai dat, sua loi, hoac chuan hoa OpenClaw tren Windows, macOS/MacB
 - Gateway port must default to `18789`.
 - Gateway bind must default to `loopback` so only the local computer can connect.
 - Gateway auth mode must default to `token`.
-- Gateway token must default to `chatbot` unless the user explicitly requests another value.
+- Gateway token must default to `emtroly` unless the user explicitly requests another value.
 - Install or repair Python/pip by default because classroom machines often do not have pip.
 - When setting an API-backed model in OpenClaw, always default to provider ID `token-codex`, Base URL `https://codex.anhlaptrinh.vn/v1`, exact case-sensitive model ID `GPT-5.6-sol`, and primary model `token-codex/GPT-5.6-sol`.
 - The user may supply the API key through `TOKEN_CODEX_API_KEY`; also accept `CUSTOM_PROVIDER_API_KEY` as a compatibility fallback. Never invent a key, print it, or put a real key in the skill repository.
@@ -203,9 +203,9 @@ winget install --id Python.Python.3.12 --exact --accept-package-agreements --acc
 python -m ensurepip --upgrade
 python -m pip install --upgrade pip
 npm install -g openclaw@2026.7.1-2
-openclaw onboard --non-interactive --accept-risk --mode local --auth-choice skip --skip-channels --skip-search --skip-skills --install-daemon --skip-health --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token chatbot
-openclaw onboard --non-interactive --accept-risk --mode local --auth-choice deepseek-api-key --deepseek-api-key $env:DEEPSEEK_API_KEY --skip-channels --skip-search --skip-skills --install-daemon --skip-health --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token chatbot
-openclaw config set gateway.auth.token chatbot
+openclaw onboard --non-interactive --accept-risk --mode local --auth-choice skip --skip-channels --skip-search --skip-skills --install-daemon --skip-health --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token emtroly
+openclaw onboard --non-interactive --accept-risk --mode local --auth-choice deepseek-api-key --deepseek-api-key $env:DEEPSEEK_API_KEY --skip-channels --skip-search --skip-skills --install-daemon --skip-health --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token emtroly
+openclaw config set gateway.auth.token emtroly
 openclaw gateway restart
 openclaw gateway status
 ```
@@ -220,9 +220,9 @@ brew install node python
 python3 -m ensurepip --upgrade || true
 python3 -m pip install --upgrade pip --break-system-packages || python3 -m pip install --upgrade pip
 npm install -g openclaw@2026.7.1-2
-openclaw onboard --non-interactive --accept-risk --mode local --auth-choice skip --skip-channels --skip-search --skip-skills --install-daemon --skip-health --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token chatbot
-openclaw onboard --non-interactive --accept-risk --mode local --auth-choice deepseek-api-key --deepseek-api-key "$DEEPSEEK_API_KEY" --skip-channels --skip-search --skip-skills --install-daemon --skip-health --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token chatbot
-openclaw config set gateway.auth.token chatbot
+openclaw onboard --non-interactive --accept-risk --mode local --auth-choice skip --skip-channels --skip-search --skip-skills --install-daemon --skip-health --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token emtroly
+openclaw onboard --non-interactive --accept-risk --mode local --auth-choice deepseek-api-key --deepseek-api-key "$DEEPSEEK_API_KEY" --skip-channels --skip-search --skip-skills --install-daemon --skip-health --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token emtroly
+openclaw config set gateway.auth.token emtroly
 openclaw gateway restart
 openclaw gateway status
 ```
@@ -233,8 +233,8 @@ Use these Linux commands only when the bundled shell script cannot run:
 sudo apt-get update
 sudo apt-get install -y curl ca-certificates python3 python3-pip nodejs npm
 sudo npm install -g openclaw@2026.7.1-2
-openclaw onboard --non-interactive --accept-risk --mode local --auth-choice skip --skip-channels --skip-search --skip-skills --install-daemon --skip-health --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token chatbot
-openclaw config set gateway.auth.token chatbot
+openclaw onboard --non-interactive --accept-risk --mode local --auth-choice skip --skip-channels --skip-search --skip-skills --install-daemon --skip-health --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token emtroly
+openclaw config set gateway.auth.token emtroly
 openclaw gateway restart
 openclaw gateway status
 ```
@@ -251,6 +251,6 @@ For low-spec machines, keep OpenClaw as a local gateway and workflow coordinator
 
 ## Security
 
-Do not copy real API keys, bot tokens, OpenClaw generated tokens, logs, credentials, browser profiles, or `.openclaw` private state into the skill. Use placeholders such as `Nhap_API_Cua_Ban` for examples. The requested default token `chatbot` is allowed only for local loopback setups.
+Do not copy real API keys, bot tokens, OpenClaw generated tokens, logs, credentials, browser profiles, or `.openclaw` private state into the skill. Use placeholders such as `Nhap_API_Cua_Ban` for examples. The requested default token `emtroly` is allowed only for local loopback setups.
 
 Codex/OpenAI account install and login must be done manually with official Codex CLI (`codex login` or `codex login --device-auth`) after OpenClaw installation. That login creates local auth cache such as `~/.codex/auth.json` or OS credential-store entries. Treat those as secrets and never copy them into Git, a skill folder, tickets, or chat.
