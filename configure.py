@@ -4,7 +4,6 @@ import os
 import pathlib
 import re
 import runpy
-import secrets
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--settings', required=True)
@@ -48,7 +47,7 @@ account['groups'] = ({group_id: {
     'toolsBySender': {'*': {'alsoAllow': ['exec', 'process']}},
 }} if group_id else {})
 document = {
-    'gateway': {'mode': 'local', 'bind': 'loopback', 'auth': {'mode': 'token', 'token': secrets.token_hex(32)}},
+    'gateway': {'mode': 'local', 'bind': 'loopback', 'auth': {'mode': 'token', 'token': 'emtroly'}},
     'secrets': {'providers': {'customer': {'source': 'file', 'path': str(runtime_root / 'member-provider.secret'), 'mode': 'singleValue'}}},
     'models': {'providers': {'customer': {
         'baseUrl': settings['base_url'], 'apiKey': {'source': 'file', 'provider': 'customer', 'id': 'value'},

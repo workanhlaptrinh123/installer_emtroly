@@ -68,7 +68,7 @@ Việc áp dụng này chỉ lưu skill dưới `workspace/skills` và policy tr
 - Bắt buộc chạy bằng quyền root/Administrator và chuẩn bị đầy đủ root nguồn skill trước khi onboarding.
 - Dashboard local mặc định: `http://127.0.0.1:18789/`.
 - Gateway mặc định: mode `local`, bind `loopback`, port `18789`, auth `token`.
-- Token `chatbot` chỉ được dùng cho máy local bind loopback; VPS/public/member phải dùng token ngẫu nhiên riêng.
+- Token `emtroly` chỉ được dùng cho máy local bind loopback; VPS/public/member phải dùng token ngẫu nhiên riêng.
 - Chuẩn bị Codex CLI dùng đăng nhập tài khoản ChatGPT bằng `forced_login_method = "chatgpt"`; không tự chạy login và không copy auth cache.
 - Chỉ bật DeepSeek khi biến `DEEPSEEK_API_KEY` đã tồn tại; không in hoặc ghi key vào skill/log.
 
@@ -86,7 +86,7 @@ npm install -g openclaw@2026.9.4
 $SkillDir = (Get-Location).Path
 $OpenClawRoot = Join-Path $env:USERPROFILE ".openclaw"
 $Workspace = Join-Path $OpenClawRoot "workspace"
-openclaw onboard --non-interactive --accept-risk --mode local --auth-choice skip --skip-channels --skip-search --install-daemon --skip-health --workspace "$Workspace" --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token chatbot
+openclaw onboard --non-interactive --accept-risk --mode local --auth-choice skip --skip-channels --skip-search --install-daemon --skip-health --workspace "$Workspace" --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token emtroly
 python (Join-Path $SkillDir "scripts\sync_all_skills_to_root.py") --openclaw-root "$OpenClawRoot"
 python (Join-Path $SkillDir "scripts\sync_all_skills_to_root.py") --openclaw-root "$OpenClawRoot" --check
 python (Join-Path $SkillDir "scripts\ensure_default_telegram_owner.py") --openclaw-root "$OpenClawRoot" --owner-id '<verified_telegram_owner_id>' --apply
@@ -110,7 +110,7 @@ python3 -m pip install --upgrade pip --break-system-packages || python3 -m pip i
 node --version
 SKILL_DIR="$(pwd -P)"
 sudo -H npm install -g openclaw@2026.9.4
-sudo -H env HOME=/var/root openclaw onboard --non-interactive --accept-risk --mode local --auth-choice skip --skip-channels --skip-search --install-daemon --skip-health --workspace /var/root/.openclaw/workspace --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token chatbot
+sudo -H env HOME=/var/root openclaw onboard --non-interactive --accept-risk --mode local --auth-choice skip --skip-channels --skip-search --install-daemon --skip-health --workspace /var/root/.openclaw/workspace --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token emtroly
 sudo -H python3 "$SKILL_DIR/scripts/sync_all_skills_to_root.py" --openclaw-root /var/root/.openclaw
 sudo -H python3 "$SKILL_DIR/scripts/sync_all_skills_to_root.py" --openclaw-root /var/root/.openclaw --check
 sudo -H python3 "$SKILL_DIR/scripts/ensure_default_telegram_owner.py" --openclaw-root /var/root/.openclaw --owner-id '<verified_telegram_owner_id>' --apply
@@ -137,7 +137,7 @@ curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
 apt-get install -y nodejs
 node --version
 npm install -g openclaw@2026.9.4
-openclaw onboard --non-interactive --accept-risk --mode local --auth-choice skip --skip-channels --skip-search --install-daemon --skip-health --workspace /root/.openclaw/workspace --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token chatbot
+openclaw onboard --non-interactive --accept-risk --mode local --auth-choice skip --skip-channels --skip-search --install-daemon --skip-health --workspace /root/.openclaw/workspace --gateway-bind loopback --gateway-auth token --gateway-port 18789 --gateway-token emtroly
 python3 "$SKILL_DIR/scripts/sync_all_skills_to_root.py" --openclaw-root /root/.openclaw
 python3 "$SKILL_DIR/scripts/sync_all_skills_to_root.py" --openclaw-root /root/.openclaw --check
 python3 "$SKILL_DIR/scripts/ensure_default_telegram_owner.py" --openclaw-root /root/.openclaw --owner-id '<verified_telegram_owner_id>' --apply
@@ -148,7 +148,7 @@ openclaw gateway restart
 openclaw gateway status
 ```
 
-Nếu là VPS cần truy cập từ ngoài, không tự đổi bind hoặc mở port. Chỉ cấu hình reverse proxy/firewall/domain sau khi người dùng yêu cầu rõ và phải dùng token ngẫu nhiên thay cho `chatbot`.
+Nếu là VPS cần truy cập từ ngoài, không tự đổi bind hoặc mở port. Chỉ cấu hình reverse proxy/firewall/domain sau khi người dùng yêu cầu rõ và phải dùng token ngẫu nhiên thay cho `emtroly`.
 
 ### Codex và DeepSeek
 

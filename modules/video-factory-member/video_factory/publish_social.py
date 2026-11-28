@@ -17,6 +17,16 @@ def load_cfg() -> dict:
     return json.loads(CFG_FILE.read_text(encoding="utf-8-sig"))
 
 
+def _secret_value(cfg: dict, key: str, file_key: str) -> str:
+    value = str(cfg.get(key) or "").strip()
+    if value:
+        return value
+    secret_file = cfg.get(file_key)
+    if secret_file and Path(secret_file).is_file():
+        return Path(secret_file).read_text(encoding="utf-8-sig").strip()
+    return ""
+
+
 def log_to_sheet(cfg: dict, title: str, caption: str, video_path: str, fb_status: str = "PA", yt_status: str = "PA", post_link: str = "", note: str = "") -> dict:
     gs = cfg.get("google_sheet") or {}
     sheet_id = (gs.get("sheet_id") or "").strip()
@@ -47,7 +57,7 @@ def post_facebook(cfg: dict, title: str, caption: str, video_path: Path) -> dict
     if not fb.get("enabled"):
         return {"ok": False, "error": "Tự động đăng Facebook đang tắt trong cấu hình."}
     page_id = (fb.get("page_id") or "").strip()
-    token = (fb.get("page_access_token") or "").strip()
+    token = _secret_value(fb, "page_access_token", "page_access_token_file")
     if not page_id or not token:
         return {"ok": False, "error": "Thiếu Facebook PAGE_ID hoặc PAGE_ACCESS_TOKEN."}
     if not video_path.is_file():
@@ -76,6 +86,11 @@ def post_youtube(cfg: dict, title: str, caption: str, video_path: Path, privacy:
         return {"ok": False, "error": "Tự động đăng YouTube đang tắt trong cấu hình."}
     client_id = (yt.get("client_id") or "").strip()
     client_secret = (yt.get("client_secret") or "").strip()
+    client_cfg = yt.get("client_config_file")
+    if client_cfg and Path(client_cfg).is_file():
+        saved = json.loads(Path(client_cfg).read_text(encoding="utf-8-sig"))
+        client_id = client_id or str(saved.get("client_id") or "").strip()
+        client_secret = client_secret or str(saved.get("client_secret") or "").strip()
     token_file = ROOT / "secrets" / "token_google_oauth.json"
     if not token_file.is_file():
         token_file = ROOT / "secrets" / "token_youtube_oauth.json"

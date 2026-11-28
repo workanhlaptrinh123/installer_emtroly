@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "projects": [
+    {
+      "name": "facebook_auto_uploader",
+      "source": "D:/facebook_auto_uploader",
+      "integrated": ["Graph API upload", "media validation", "feature flag"],
+      "runtime_data": "OpenClaw state/video-factory/secrets/facebook-page.token"
+    },
+    {
+      "name": "youtube_auto_uploader",
+      "source": "D:/youtube_auto_uploader",
+      "integrated": ["OAuth token refresh", "resumable upload", "privacy settings"],
+      "runtime_data": "OpenClaw state/video-factory/secrets/token_youtube_oauth.json"
+    },
+    {
+      "name": "social_publish_orchestrator",
+      "source": "D:/social_publish_orchestrator",
+      "integrated": ["channel routing", "per-channel result", "approval-gated publishing"],
+      "runtime_data": "OpenClaw state/video-factory/social_config.json"
+    }
+  ]
+}

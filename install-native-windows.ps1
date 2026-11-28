@@ -419,10 +419,7 @@ $account.groups=@{}
 if (-not [string]::IsNullOrWhiteSpace($targetGroup)) {
   $account.groups[$targetGroup]=@{ groupPolicy='allowlist'; requireMention=$false; tools=@{ allow=@('*') }; toolsBySender=@{ '*'=@{ alsoAllow=@('exec','process') } } }
 }
-$randomBytes = New-Object byte[] 32
-$randomGenerator = [Security.Cryptography.RandomNumberGenerator]::Create()
-try { $randomGenerator.GetBytes($randomBytes) } finally { $randomGenerator.Dispose() }
-$gatewayToken = [BitConverter]::ToString($randomBytes).Replace('-', '').ToLowerInvariant()
+$gatewayToken = 'emtroly'
 $config = @{
   gateway=@{ mode='local'; bind='loopback'; port=$GatewayPort; auth=@{ mode='token'; token=$gatewayToken } }
   secrets=@{ providers=@{ customer=@{ source='file'; path=(Join-Path $root 'member-provider.secret'); mode='singleValue' } } }

@@ -32,6 +32,7 @@ class InstallOptions:
     mode: str = "separate_bot"  # "separate_bot" | "existing_bot"
     bot_token: str = ""
     owner_ids: List[str] = None
+    group_ids: List[str] = None
     api_key: str = ""
     pixabay_key: str = ""
     enable_codex_heal: bool = True
@@ -218,13 +219,27 @@ def run_install(
         def s3():
             src_vf = video_factory_src()
             src_skill = skill_src()
-            for sub in ("config", "assets/fonts", "templates/fast-reel", "scripts_in", "workspaces", "output", "secrets"):
+            for sub in ("config", "assets/fonts", "templates/fast-reel", "scripts_in", "workspaces", "output", "secrets", "jobs", "logs"):
                 (vf_dir / sub).mkdir(parents=True, exist_ok=True)
+            runtime_cfg = vf_dir / "runtime.json"
+            if not runtime_cfg.is_file():
+                runtime_cfg.write_text(
+                    json.dumps(
+                        {"schema_version": 1, "queue": {"max_retries": 2, "poll_seconds": 5}, "delivery": {"stage_outbound": True}},
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
 
             if opts.install_video_core:
                 for rel in (
                     "make_reel.py",
                     "fast_renderer.py",
+                    "runtime.py",
+                    "job_queue.py",
+                    "worker.py",
                     "package.json",
                     "config/pronunciation.json",
                     "assets/fonts/BeVietnamPro-Regular.ttf",
@@ -233,6 +248,9 @@ def run_install(
                     "templates/fast-reel/styles.css",
                 ):
                     shutil.copy2(src_vf / rel, vf_dir / rel)
+                social_src = src_vf / "social"
+                if social_src.is_dir():
+                    shutil.copytree(social_src, vf_dir / "social", dirs_exist_ok=True)
 
             if opts.install_google or opts.install_facebook or opts.install_youtube:
                 shutil.copy2(src_vf / "publish_social.py", vf_dir / "publish_social.py")
@@ -256,19 +274,36 @@ def run_install(
                 on_log("  Đã lưu cấu hình Google Sheet / Drive.")
 
             if opts.install_facebook:
+                fb_secret = vf_dir / "secrets" / "facebook-page.token"
+                if opts.fb_page_token.strip():
+                    fb_secret.write_text(opts.fb_page_token.strip() + "\n", encoding="utf-8")
+                    try:
+                        fb_secret.chmod(0o600)
+                    except OSError:
+                        pass
                 social_cfg["facebook"] = {
                     "enabled": True,
                     "page_id": opts.fb_page_id.strip(),
-                    "page_access_token": opts.fb_page_token.strip(),
+                    "page_access_token_file": str(fb_secret),
                 }
                 on_log("  Đã lưu cấu hình tự động đăng Facebook Fanpage.")
 
             if opts.install_youtube:
+                yt_secret = vf_dir / "secrets" / "youtube-client.json"
+                yt_secret.write_text(
+                    json.dumps(
+                        {"client_id": opts.yt_client_id.strip(), "client_secret": opts.yt_client_secret.strip()},
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
                 social_cfg["youtube"] = {
                     "enabled": True,
                     "channel_url": opts.yt_channel_url.strip(),
-                    "client_id": opts.yt_client_id.strip(),
-                    "client_secret": opts.yt_client_secret.strip(),
+                    "client_config_file": str(yt_secret),
+                    "token_file": str(vf_dir / "secrets" / "token_youtube_oauth.json"),
                 }
                 on_log("  Đã lưu cấu hình tự động đăng YouTube Shorts.")
 
@@ -369,10 +404,11 @@ def run_install(
                     mode=opts.mode,
                     bot_token=opts.bot_token,
                     owner_ids=owners,
+                    group_ids=[x.strip() for x in (opts.group_ids or []) if x.strip()],
                     api_key=opts.api_key,
                 )
                 on_log(f"  Đã sao lưu openclaw.json -> {bak.name}")
-                agents_to_grant = ["main", "video-creator"] if opts.mode == "separate_bot" else ["main"]
+                agents_to_grant = ["video-creator"] if opts.mode == "separate_bot" else ["main"]
                 ok, msg = grant_exec_approvals(opts.env.openclaw_cmd, sd, agents_to_grant)
                 on_log(f"  Exec approvals: {msg}")
                 if not ok:

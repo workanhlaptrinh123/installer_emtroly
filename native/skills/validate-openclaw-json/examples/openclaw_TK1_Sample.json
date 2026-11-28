@@ -66,7 +66,7 @@
     "mode": "local",
     "auth": {
       "mode": "token",
-      "token": "chatbot"
+      "token": "emtroly"
     },
     "port": 18789,
     "bind": "loopback",

@@ -41,6 +41,7 @@ def merge_openclaw_config(
     bot_token: str,
     owner_ids: List[str],
     api_key: str,
+    group_ids: List[str] = None,
     account_id: str = "trolyvideo",
     agent_id: str = "video-creator",
 ) -> Path:
@@ -72,8 +73,16 @@ def merge_openclaw_config(
 
     # 3. Separate bot mode: add telegram account + video-creator agent + binding
     if mode == "separate_bot":
+        group_ids = [str(value).strip() for value in (group_ids or []) if str(value).strip()]
+        invalid_groups = [value for value in group_ids if not value.startswith("-") or not value[1:].isdigit()]
+        if invalid_groups:
+            raise ValueError("Telegram group IDs must be explicit negative numeric IDs")
         token_file = state_dir / "telegram-video.token"
         token_file.write_text(bot_token.strip() + "\n", encoding="utf-8")
+        try:
+            token_file.chmod(0o600)
+        except OSError:
+            pass
 
         tg = cfg.setdefault("channels", {}).setdefault("telegram", {})
         tg["enabled"] = True
@@ -85,10 +94,10 @@ def merge_openclaw_config(
 
         accounts = tg.setdefault("accounts", {})
         accounts[account_id] = {
-            "allowFrom": list(owner_ids) if owner_ids else ["*"],
+            "allowFrom": list(owner_ids),
             "groupPolicy": "allowlist",
-            "dmPolicy": "pairing",
-            "groupAllowFrom": ["*"],
+            "dmPolicy": "allowlist",
+            "groupAllowFrom": group_ids,
             "tokenFile": str(token_file),
             "enabled": True,
             "mediaMaxMb": 50,
