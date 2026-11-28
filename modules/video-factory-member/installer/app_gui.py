@@ -1,8 +1,14 @@
 # -*- coding: utf-8 -*-
 """Executive Sidebar Multi-Page Windows Installer for OpenClaw Video Factory (modeled after installer_emtroly)."""
 import ctypes
+import datetime as dt
+import importlib
+import os
+import re
+import subprocess
 import sys
 import threading
+import uuid
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
@@ -91,6 +97,15 @@ class InstallerApp(tk.Tk):
         self.logo_path_var = tk.StringVar()
         self.heal_var = tk.BooleanVar(value=True)
 
+        # Production dashboard state stays in this window after installation.
+        self.prod_title_var = tk.StringVar(value="")
+        self.prod_aspect_var = tk.StringVar(value="9:16")
+        self.prod_voice_var = tk.StringVar(value="vi-VN-NamMinhNeural")
+        self.prod_bg_var = tk.StringVar(value="")
+        self.prod_status_var = tk.StringVar(value="Sẵn sàng tạo video")
+        self.worker_process = None
+        self.production_refresh_id = None
+
         self.gs_url_var = tk.StringVar()
         self.gs_cred_var = tk.StringVar()
         self.gd_url_var = tk.StringVar()
@@ -103,7 +118,8 @@ class InstallerApp(tk.Tk):
 
         self._build_ui()
         self._populate_detected()
-        self._show_page("overview")
+        default_page = "production" if self._video_factory_dir().joinpath("make_reel.py").is_file() else "overview"
+        self._show_page(default_page)
 
     # ---- Reusable clean widgets ----
     def _card(self, parent, pad=18):
@@ -176,9 +192,10 @@ class InstallerApp(tk.Tk):
         tk.Label(b_bot, text="9:16 · 16:9 · 1:1 · Auto-Post", font=("Segoe UI", 9), bg=BG_SUBTLE, fg=TEXT_SUB).pack(anchor="w")
 
         # Navigation Group
-        tk.Label(sidebar, text="CÁC BƯỚC CÀI ĐẶT", font=("Segoe UI", 8, "bold"), bg=BG_CARD, fg="#94A3B8").pack(anchor="w", padx=8, pady=(0, 6))
+        tk.Label(sidebar, text="ĐIỀU KHIỂN", font=("Segoe UI", 8, "bold"), bg=BG_CARD, fg="#94A3B8").pack(anchor="w", padx=8, pady=(0, 6))
 
         nav_items = [
+            ("production", "🎬 Xưởng sản xuất video"),
             ("overview", "1. Tổng quan & Chọn phần"),
             ("video",    "2. Kết nối Bot & API Key"),
             ("social",   "3. Tự động đăng bài"),
@@ -217,7 +234,8 @@ class InstallerApp(tk.Tk):
         self.page_host.rowconfigure(0, weight=1)
         self.page_host.columnconfigure(0, weight=1)
 
-        # Build all 4 clean separate screens
+        # Build all screens in one window. Production is available after install.
+        self._build_page_production()
         self._build_page_overview()
         self._build_page_video()
         self._build_page_social()
@@ -236,6 +254,69 @@ class InstallerApp(tk.Tk):
         self.start_btn.pack(side="right")
         self.next_btn = self._btn(footer, "Tiếp tục →", self._next_page, kind="info", pad_x=16, pad_y=8)
         self.next_btn.pack(side="right", padx=(0, 10))
+
+    # ---- PRODUCTION DASHBOARD: create and monitor jobs in this window ----
+    def _build_page_production(self):
+        p = tk.Frame(self.page_host, bg=BG_CANVAS)
+        self.pages["production"] = p
+        p.rowconfigure(3, weight=1)
+        p.columnconfigure(0, weight=1)
+
+        header = tk.Frame(p, bg=BG_CANVAS)
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        tk.Label(header, text="Xưởng sản xuất video", font=("Segoe UI", 19, "bold"), bg=BG_CANVAS, fg=TEXT_MAIN).pack(anchor="w")
+        tk.Label(header, text="Tạo video ngay tại đây. Nhập nội dung theo từng dòng, hệ thống tự xếp hàng và render nền.",
+                 font=("Segoe UI", 10), bg=BG_CANVAS, fg=TEXT_SUB).pack(anchor="w", pady=(3, 0))
+
+        status_out, status = self._card(p, pad=12)
+        status_out.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+        status.columnconfigure(0, weight=1)
+        tk.Label(status, textvariable=self.prod_status_var, font=("Segoe UI", 10, "bold"), bg=BG_CARD, fg=SUCCESS, anchor="w").grid(row=0, column=0, sticky="w")
+        self._btn(status, "Làm mới hàng đợi", self._refresh_production_jobs, kind="secondary", pad_x=10, pad_y=4).grid(row=0, column=1, padx=(8, 0))
+        self._btn(status, "Mở thư mục video", self._open_video_folder, kind="info", pad_x=10, pad_y=4).grid(row=0, column=2, padx=(8, 0))
+
+        form_out, form = self._card(p, pad=14)
+        form_out.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+        form.columnconfigure(1, weight=1)
+        form.columnconfigure(3, weight=1)
+        tk.Label(form, text="Tạo video mới", font=("Segoe UI", 11, "bold"), bg=BG_CARD, fg=TEXT_MAIN).grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 9))
+        tk.Label(form, text="Tiêu đề", font=("Segoe UI", 9, "bold"), bg=BG_CARD, fg=TEXT_MAIN).grid(row=1, column=0, sticky="w", pady=4)
+        title_wrap, _ = self._entry(form, self.prod_title_var, width=30)
+        title_wrap.grid(row=1, column=1, sticky="ew", padx=(8, 18), pady=4)
+        tk.Label(form, text="Tỷ lệ", font=("Segoe UI", 9, "bold"), bg=BG_CARD, fg=TEXT_MAIN).grid(row=1, column=2, sticky="w", pady=4)
+        ttk.Combobox(form, textvariable=self.prod_aspect_var, values=("9:16", "16:9", "1:1"), state="readonly", width=10).grid(row=1, column=3, sticky="w", padx=(8, 0), pady=4)
+        tk.Label(form, text="Giọng đọc", font=("Segoe UI", 9, "bold"), bg=BG_CARD, fg=TEXT_MAIN).grid(row=2, column=0, sticky="w", pady=4)
+        ttk.Combobox(form, textvariable=self.prod_voice_var, values=("vi-VN-NamMinhNeural", "vi-VN-HoaiMyNeural"), state="readonly", width=28).grid(row=2, column=1, sticky="w", padx=(8, 18), pady=4)
+        tk.Label(form, text="Ảnh/video nền", font=("Segoe UI", 9, "bold"), bg=BG_CARD, fg=TEXT_SUB).grid(row=2, column=2, sticky="w", pady=4)
+        bg_wrap, _ = self._entry(form, self.prod_bg_var, width=24)
+        bg_wrap.grid(row=2, column=3, sticky="ew", padx=(8, 0), pady=4)
+        self._btn(form, "Chọn file", self._pick_production_background, kind="secondary", pad_x=8, pad_y=3).grid(row=2, column=4, padx=(8, 0), pady=4)
+        tk.Label(form, text="Nội dung lời đọc · mỗi dòng là một cảnh (4–8 dòng cho video đẹp)", font=("Segoe UI", 9, "bold"), bg=BG_CARD, fg=TEXT_MAIN).grid(row=3, column=0, columnspan=5, sticky="w", pady=(8, 4))
+        self.prod_script_box = scrolledtext.ScrolledText(form, height=5, wrap="word", bg="#FFFFFF", fg=TEXT_MAIN, relief="solid", bd=1, font=("Segoe UI", 10))
+        self.prod_script_box.grid(row=4, column=0, columnspan=5, sticky="ew", pady=(0, 8))
+        tk.Label(form, text="Có thể để trống ảnh/video nền để hệ thống tự tạo ảnh minh họa bằng AI.", font=("Segoe UI", 8), bg=BG_CARD, fg=TEXT_SUB).grid(row=5, column=0, columnspan=3, sticky="w")
+        self._btn(form, "🚀 Đưa vào hàng đợi render", self._submit_production_job, kind="primary", pad_x=16, pad_y=7).grid(row=5, column=4, sticky="e")
+
+        jobs_out, jobs = self._card(p, pad=12)
+        jobs_out.grid(row=3, column=0, sticky="nsew")
+        jobs.rowconfigure(1, weight=1)
+        jobs.columnconfigure(0, weight=1)
+        jobs_head = tk.Frame(jobs, bg=BG_CARD)
+        jobs_head.grid(row=0, column=0, sticky="ew", pady=(0, 7))
+        tk.Label(jobs_head, text="Hàng đợi gần đây", font=("Segoe UI", 10, "bold"), bg=BG_CARD, fg=TEXT_MAIN).pack(side="left")
+        self._btn(jobs_head, "Chạy lại job lỗi", self._retry_selected_job, kind="secondary", pad_x=9, pad_y=3).pack(side="right")
+        tree_wrap = tk.Frame(jobs, bg=BG_CARD)
+        tree_wrap.grid(row=1, column=0, sticky="nsew")
+        tree_wrap.rowconfigure(0, weight=1)
+        tree_wrap.columnconfigure(0, weight=1)
+        self.production_tree = ttk.Treeview(tree_wrap, columns=("job", "title", "status", "updated"), show="headings", height=7)
+        for col, label, width in (("job", "Mã job", 180), ("title", "Tiêu đề", 260), ("status", "Trạng thái", 110), ("updated", "Cập nhật", 145)):
+            self.production_tree.heading(col, text=label)
+            self.production_tree.column(col, width=width, anchor="w")
+        self.production_tree.grid(row=0, column=0, sticky="nsew")
+        tree_scroll = ttk.Scrollbar(tree_wrap, orient="vertical", command=self.production_tree.yview)
+        tree_scroll.grid(row=0, column=1, sticky="ns")
+        self.production_tree.configure(yscrollcommand=tree_scroll.set)
 
     # ---- PAGE 1: Overview & Modular Selection ----
     def _build_page_overview(self):
@@ -476,6 +557,10 @@ class InstallerApp(tk.Tk):
         self.log_box.pack(fill="both", expand=True)
 
     # ---- Navigation & State Helpers ----
+    @property
+    def _page_order(self):
+        return ["production", "overview", "video", "social", "install"]
+
     def _show_page(self, key: str):
         self.current_page = key
         for k, frame in self.pages.items():
@@ -488,22 +573,183 @@ class InstallerApp(tk.Tk):
                 btn.config(bg=BG_INFO, fg=PRIMARY, font=("Segoe UI", 10, "bold"))
             else:
                 btn.config(bg=BG_CARD, fg=TEXT_MAIN, font=("Segoe UI", 10))
-        order = ["overview", "video", "social", "install"]
+        order = self._page_order
         idx = order.index(key)
         self.back_btn.config(state="normal" if idx > 0 else "disabled")
         self.next_btn.config(state="normal" if idx < len(order) - 1 else "disabled")
+        if key == "production":
+            self._refresh_production_jobs()
 
     def _next_page(self):
-        order = ["overview", "video", "social", "install"]
+        order = self._page_order
         idx = order.index(self.current_page)
         if idx < len(order) - 1:
             self._show_page(order[idx + 1])
 
     def _prev_page(self):
-        order = ["overview", "video", "social", "install"]
+        order = self._page_order
         idx = order.index(self.current_page)
         if idx > 0:
             self._show_page(order[idx - 1])
+
+    def _video_factory_dir(self) -> Path:
+        return Path(self.env.state_dir) / "video-factory"
+
+    def _load_video_queue(self):
+        root = self._video_factory_dir()
+        queue_file = root / "job_queue.py"
+        if not queue_file.is_file():
+            return None
+        root_text = str(root)
+        if root_text not in sys.path:
+            sys.path.insert(0, root_text)
+        module = importlib.import_module("job_queue")
+        return module.JobQueue(root / "jobs" / "queue.sqlite3")
+
+    def _pick_production_background(self):
+        selected = filedialog.askopenfilename(
+            title="Chọn ảnh hoặc video nền",
+            filetypes=[("Media", "*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.mov;*.mkv"), ("All files", "*.*")],
+        )
+        if selected:
+            self.prod_bg_var.set(selected)
+
+    def _open_video_folder(self):
+        folder = self._video_factory_dir() / "output"
+        folder.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "win32":
+            os.startfile(str(folder))
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(folder)])
+        else:
+            subprocess.Popen(["xdg-open", str(folder)])
+
+    def _ensure_video_worker(self):
+        root = self._video_factory_dir()
+        worker = root / "worker.py"
+        if not worker.is_file():
+            raise RuntimeError("Chưa cài Video Factory. Hãy chạy cài đặt module trước.")
+        if self.worker_process and self.worker_process.poll() is None:
+            return
+        python = root / ".venv" / "Scripts" / "python.exe"
+        if not python.is_file():
+            python = Path(sys.executable)
+        env = os.environ.copy()
+        env["OPENCLAW_STATE_DIR"] = str(self.env.state_dir)
+        kwargs = {
+            "cwd": str(root),
+            "env": env,
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
+        if sys.platform == "win32":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        self.worker_process = subprocess.Popen(
+            [str(python), "-X", "utf8", str(worker), "--state-dir", str(self.env.state_dir)],
+            **kwargs,
+        )
+
+    @staticmethod
+    def _production_scenes(text: str, title: str, background: str) -> list[dict]:
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if not lines:
+            lines = [part.strip() for part in re.split(r"(?<=[.!?])\s+", text) if part.strip()]
+        if len(lines) > 8:
+            lines = lines[:7] + [" ".join(lines[7:])]
+        if not lines:
+            return []
+        scenes = []
+        media = Path(background) if background else None
+        for index, line in enumerate(lines):
+            scene = {"voice": line, "text": title if index == 0 else ""}
+            if media and media.is_file():
+                scene["video" if media.suffix.lower() in {".mp4", ".mov", ".mkv"} else "image"] = str(media)
+            else:
+                scene["image_prompt"] = (
+                    f"Photorealistic Vietnamese social video scene about {line}. "
+                    "Clean composition, cinematic light, no text, no watermark."
+                )
+            scenes.append(scene)
+        return scenes
+
+    def _submit_production_job(self):
+        if not self.env.found:
+            messagebox.showerror("Chưa có OpenClaw", "Hãy cài OpenClaw trước khi tạo video.")
+            return
+        title = self.prod_title_var.get().strip()
+        content = self.prod_script_box.get("1.0", "end").strip()
+        if not title:
+            messagebox.showwarning("Thiếu tiêu đề", "Nhập tiêu đề video trước.")
+            return
+        if not content:
+            messagebox.showwarning("Thiếu nội dung", "Nhập lời đọc, mỗi dòng là một cảnh.")
+            return
+        scenes = self._production_scenes(content, title, self.prod_bg_var.get().strip())
+        if not scenes:
+            messagebox.showwarning("Thiếu cảnh", "Chưa tạo được cảnh từ nội dung đã nhập.")
+            return
+        try:
+            queue = self._load_video_queue()
+            if queue is None:
+                raise RuntimeError("Chưa tìm thấy runtime Video Factory. Hãy cài module trước.")
+            slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "video"
+            job_id = f"{slug}-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}"
+            script = {
+                "job_id": job_id,
+                "version": "v1",
+                "title": title,
+                "caption": title,
+                "voice": self.prod_voice_var.get().strip() or "vi-VN-NamMinhNeural",
+                "rate": "+5%",
+                "aspect_ratio": self.prod_aspect_var.get().strip() or "9:16",
+                "scenes": scenes,
+            }
+            queue.submit({"job_id": job_id, "script": script, "timeout_seconds": 1800}, job_key=job_id)
+            self._ensure_video_worker()
+            self.prod_status_var.set(f"Đã xếp hàng · {job_id}")
+            self._refresh_production_jobs()
+            self._append_log(f"🎬 Đã đưa video vào hàng đợi: {job_id}")
+        except Exception as exc:
+            messagebox.showerror("Không thể tạo job", str(exc))
+
+    def _retry_selected_job(self):
+        selected = self.production_tree.selection()
+        if not selected:
+            messagebox.showinfo("Chọn job", "Chọn một job FAILED trong danh sách trước.")
+            return
+        job_id = self.production_tree.item(selected[0], "values")[0]
+        try:
+            queue = self._load_video_queue()
+            job = queue.retry(job_id)
+            self._ensure_video_worker()
+            self.prod_status_var.set(f"Đã chạy lại · {job['job_key']}")
+            self._refresh_production_jobs()
+        except Exception as exc:
+            messagebox.showerror("Không thể chạy lại", str(exc))
+
+    def _refresh_production_jobs(self):
+        if not hasattr(self, "production_tree"):
+            return
+        try:
+            queue = self._load_video_queue()
+            jobs = queue.list() if queue else []
+            self.production_tree.delete(*self.production_tree.get_children())
+            for job in jobs[:20]:
+                payload = job.get("payload") or {}
+                script = payload.get("script") if isinstance(payload, dict) else {}
+                title = (script or {}).get("title") or payload.get("title") or job.get("job_key", "")
+                stamp = dt.datetime.fromtimestamp(job["updated_at"]).strftime("%d/%m %H:%M") if job.get("updated_at") else ""
+                self.production_tree.insert("", "end", values=(job.get("job_key", job.get("id", "")), title, job.get("status", ""), stamp))
+            if jobs:
+                current = jobs[0]["status"]
+                self.prod_status_var.set(f"{len(jobs)} job gần đây · job mới nhất {current}")
+        except Exception as exc:
+            self.prod_status_var.set(f"Chưa sẵn sàng · {exc}")
+        if self.production_refresh_id:
+            self.after_cancel(self.production_refresh_id)
+        if self.current_page == "production":
+            self.production_refresh_id = self.after(2500, self._refresh_production_jobs)
 
     def _populate_detected(self):
         if self.env.found:
@@ -770,6 +1016,7 @@ class InstallerApp(tk.Tk):
                 self.start_btn.config(state="normal", text="🚀 Bắt đầu cài đặt ngay")
                 self._refresh_installed_badges(prefill=False)
                 if ok:
+                    self._show_page("production")
                     messagebox.showinfo("Hoàn tất!", "Đã cài xong OpenClaw Video Factory!\n\nMở Telegram nhắn cho bot để tạo video 9:16, 16:9 hoặc 1:1 ngay.")
                 else:
                     messagebox.showerror("Có lỗi xảy ra", "Cài đặt gặp lỗi. Xem Nhật ký hoặc bấm 'Gọi Codex tự sửa lỗi'.")
