@@ -8,7 +8,7 @@ Pipeline:
    SentenceBoundary SRT cues. Scene durations automatically fit actual speech so
    voiceover is never truncated or out of sync.
 3. Generate scene visuals in parallel:
-   - "image_prompt": AI image via codex.anhlaptrinh.vn/v1/images/generations (cx/gpt-image-2, 1024x1536)
+   - "image_prompt": AI image via the Codex image API (gpt-image-2, 1024x1536)
    - "pexels_query": HD portrait stock video via Pexels API (requires PEXELS_API_KEY in .env)
    - "image": local image file (.jpg/.jpeg/.png/.webp)
    Still images are encoded to smooth 1080x1920 30fps H.264 scene clips via ffmpeg.
@@ -46,7 +46,8 @@ CACHE_DIR = ROOT / ".cache"
 PRONUNCIATION_FILE = ROOT / "config" / "pronunciation.json"
 
 IMAGE_URL = "https://codex.anhlaptrinh.vn/v1/images/generations"
-IMAGE_MODEL = "cx/gpt-image-2"
+IMAGE_MODEL = "gpt-image-2"
+IMAGE_API_MODEL = "cx/" + IMAGE_MODEL
 AI_CREDIT = "Ảnh minh họa tạo bằng AI"
 
 ASPECT_PRESETS = {
@@ -307,7 +308,7 @@ def generate_ai_image(prompt: str, dest_png: Path, api_key: str, preset: dict) -
         return dest_png
 
     body = json.dumps({
-        "model": IMAGE_MODEL,
+        "model": IMAGE_API_MODEL,
         "prompt": prompt + style_suffix,
         "size": img_size,
         "n": 1,
