@@ -152,7 +152,7 @@ jobs:
           }
           $downloadUrls = @($url)
           if ($url -match '^https://open-vsx\.org/api/(.+)/file/(.+)$') {
-            $downloadUrls += "https://openvsx.eclipsecontent.org/$($Matches[1])/$($Matches[2])"
+            $downloadUrls = @("https://openvsx.eclipsecontent.org/$($Matches[1])/$($Matches[2])", $url)
           }
           $downloaded = $false
           $errors = @()
