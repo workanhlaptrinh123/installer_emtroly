@@ -2889,8 +2889,8 @@ function Stop-ZaloQrSession {
 function Resolve-StoreVideoPython {
   $dependencyRoot = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'MemberInstaller\dependencies' } else { '' }
   $candidates = @(
-    (if ($dependencyRoot) { Join-Path $dependencyRoot 'python313\python.exe' } else { '' }),
-    (if ($dependencyRoot) { Join-Path $dependencyRoot 'python312\python.exe' } else { '' }),
+    $(if ($dependencyRoot) { Join-Path $dependencyRoot 'python313\python.exe' } else { '' }),
+    $(if ($dependencyRoot) { Join-Path $dependencyRoot 'python312\python.exe' } else { '' }),
     (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'),
     (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python311\python.exe'),
     (Join-Path ${env:ProgramFiles} 'Python312\python.exe'),
