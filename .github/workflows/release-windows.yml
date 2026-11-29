@@ -156,11 +156,17 @@ jobs:
           }
           $downloaded = $false
           $errors = @()
+          $curlCommand = Get-Command curl.exe -ErrorAction SilentlyContinue
           foreach ($downloadUrl in $downloadUrls) {
             try {
               if (Test-Path -LiteralPath $asset -PathType Leaf) { Remove-Item -LiteralPath $asset -Force }
               Write-Host "Downloading Codex Extension from $downloadUrl"
-              Invoke-WebRequest -UseBasicParsing -Uri $downloadUrl -Headers $headers -MaximumRedirection 10 -OutFile $asset -TimeoutSec 1800
+              if ($curlCommand) {
+                & $curlCommand.Source --silent --show-error --fail --location --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 30 --max-time 1800 -A $headers['User-Agent'] -H "Accept: $($headers['Accept'])" -o $asset $downloadUrl
+                if ($LASTEXITCODE -ne 0) { throw "curl.exe exited with code $LASTEXITCODE" }
+              } else {
+                Invoke-WebRequest -UseBasicParsing -Uri $downloadUrl -Headers $headers -MaximumRedirection 10 -OutFile $asset -TimeoutSec 1800
+              }
               $actual = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
               if ($actual -eq $hash) {
                 $downloaded = $true
