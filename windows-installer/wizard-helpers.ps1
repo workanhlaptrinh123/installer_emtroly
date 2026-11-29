@@ -139,9 +139,15 @@ if (-not (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore)) {
           $accProps = @($cfg.channels.telegram.accounts.PSObject.Properties | Select-Object -First 1)
           if ($accProps.Count -gt 0) { $accountName = [string]$accProps[0].Name }
         }
-        if ($cfg.channels.telegram.accounts -and $cfg.channels.telegram.accounts.$accountName -and $cfg.channels.telegram.accounts.$accountName.groups) {
-          $grpProps = @($cfg.channels.telegram.accounts.$accountName.groups.PSObject.Properties | Where-Object { $_.Name -match '^-[1-9][0-9]*$' } | Select-Object -First 1)
-          if ($grpProps.Count -gt 0) { $groupId = [string]$grpProps[0].Name }
+        if ($cfg.channels.telegram.accounts -and $cfg.channels.telegram.accounts.$accountName) {
+          $account = $cfg.channels.telegram.accounts.$accountName
+          if ($account.groups) {
+            $grpProps = @($account.groups.PSObject.Properties | Where-Object { $_.Name -match '^-[1-9][0-9]*$' } | Select-Object -First 1)
+            if ($grpProps.Count -gt 0) { $groupId = [string]$grpProps[0].Name }
+          }
+          if ([string]::IsNullOrWhiteSpace($groupId) -and $account.groupAllowFrom) {
+            $groupId = [string]@($account.groupAllowFrom | Where-Object { [string]$_ -match '^-[1-9][0-9]*$' } | Select-Object -First 1)
+          }
         }
       }
       $ownersList = @()
@@ -783,6 +789,7 @@ function Install-EmTroLyAppShortcut {
 
   $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $wscriptExe = Join-Path $env:SystemRoot 'System32\wscript.exe'
+  $nativeHost = Join-Path $emUiDir 'EmTroLyHost.exe'
   $wizardDst = Join-Path $emWinDir 'wizard.ps1'
   $icoDst = Join-Path $emWinDir 'alt.ico'
   $vbsPath = Join-Path $emUiDir 'launch-emtroly-ui.vbs'
@@ -801,9 +808,10 @@ function Install-EmTroLyAppShortcut {
     } catch { }
   }
 
-  if ((Test-Path -LiteralPath $wizardDst -PathType Leaf) -and ((Test-Path -LiteralPath $wscriptExe -PathType Leaf) -or (Test-Path -LiteralPath $psExe -PathType Leaf)) -and $hasAnyTargetDir) {
+  if ((Test-Path -LiteralPath $wizardDst -PathType Leaf) -and ((Test-Path -LiteralPath $nativeHost -PathType Leaf) -or (Test-Path -LiteralPath $wscriptExe -PathType Leaf) -or (Test-Path -LiteralPath $psExe -PathType Leaf)) -and $hasAnyTargetDir) {
     try {
-      $useVbsLauncher = (-not $wshDisabled) -and (Test-Path -LiteralPath $wscriptExe -PathType Leaf)
+      $useNativeHost = Test-Path -LiteralPath $nativeHost -PathType Leaf
+      $useVbsLauncher = (-not $useNativeHost) -and (-not $wshDisabled) -and (Test-Path -LiteralPath $wscriptExe -PathType Leaf)
       if ($useVbsLauncher) {
         $vbsBody = @"
 Option Explicit
@@ -830,7 +838,10 @@ Set shell = Nothing
         for ($scTry = 1; $scTry -le 3; $scTry++) {
           try {
             $sc = $wsh.CreateShortcut($lnkPath)
-            if ($useVbsLauncher) {
+            if ($useNativeHost) {
+              $sc.TargetPath = $nativeHost
+              $sc.Arguments = '-PayloadRoot "' + $emUiDir + '"'
+            } elseif ($useVbsLauncher) {
               $sc.TargetPath = $wscriptExe
               $sc.Arguments = '//B //Nologo "' + $vbsPath + '"'
             } else {

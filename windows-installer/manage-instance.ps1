@@ -115,9 +115,15 @@ function Get-EmTroLyInstalledState {
         $accProps = @($cfg.channels.telegram.accounts.PSObject.Properties | Select-Object -First 1)
         if ($accProps.Count -gt 0) { $accountName = [string]$accProps[0].Name }
       }
-      if ($cfg.channels.telegram.accounts -and $cfg.channels.telegram.accounts.$accountName -and $cfg.channels.telegram.accounts.$accountName.groups) {
-        $grpProps = @($cfg.channels.telegram.accounts.$accountName.groups.PSObject.Properties | Where-Object { $_.Name -match '^-[1-9][0-9]*$' } | Select-Object -First 1)
-        if ($grpProps.Count -gt 0) { $groupId = [string]$grpProps[0].Name }
+        if ($cfg.channels.telegram.accounts -and $cfg.channels.telegram.accounts.$accountName) {
+          $account = $cfg.channels.telegram.accounts.$accountName
+          if ($account.groups) {
+            $grpProps = @($account.groups.PSObject.Properties | Where-Object { $_.Name -match '^-[1-9][0-9]*$' } | Select-Object -First 1)
+            if ($grpProps.Count -gt 0) { $groupId = [string]$grpProps[0].Name }
+          }
+          if ([string]::IsNullOrWhiteSpace($groupId) -and $account.groupAllowFrom) {
+            $groupId = [string]@($account.groupAllowFrom | Where-Object { [string]$_ -match '^-[1-9][0-9]*$' } | Select-Object -First 1)
+          }
       }
     }
     $ownersList = @()

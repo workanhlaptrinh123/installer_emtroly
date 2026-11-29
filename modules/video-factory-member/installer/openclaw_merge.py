@@ -2,6 +2,8 @@
 """Safe OpenClaw config merger, exec-approvals updater, and rollback helper."""
 import copy
 import json
+import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -16,6 +18,97 @@ def _merge_unique(lst: list, items: List[str]) -> list:
         if x and x not in out:
             out.append(x)
     return out
+
+
+def _normalize_owner_ids(values: List[str]) -> list[str]:
+    owners = []
+    for value in values or []:
+        owner = str(value).strip()
+        if not owner:
+            continue
+        if not re.fullmatch(r"[1-9][0-9]*", owner):
+            raise ValueError(f"Telegram Owner ID không hợp lệ: {owner}")
+        if owner not in owners:
+            owners.append(owner)
+    if not owners:
+        raise ValueError("Cần ít nhất một Telegram Owner ID.")
+    return owners
+
+
+def _agent_objects(cfg: dict) -> list[dict]:
+    agents = cfg.setdefault("agents", {})
+    result = []
+    entries = agents.get("entries")
+    if isinstance(entries, dict):
+        result.extend(value for value in entries.values() if isinstance(value, dict))
+    listed = agents.get("list")
+    if isinstance(listed, list):
+        result.extend(value for value in listed if isinstance(value, dict))
+    return result
+
+
+def _apply_global_owner_access(cfg: dict, owner_ids: list[str], group_ids: list[str]) -> None:
+    """Apply the configured Telegram owners to every OpenClaw agent/account."""
+    owners = _normalize_owner_ids(owner_ids)
+    telegram = cfg.setdefault("channels", {}).setdefault("telegram", {})
+    telegram["allowFrom"] = list(owners)
+    telegram_exec = telegram.setdefault("execApprovals", {"enabled": "auto", "target": "dm"})
+    telegram_exec["approvers"] = list(owners)
+    telegram_exec.setdefault("enabled", "auto")
+    telegram_exec["target"] = "dm"
+
+    commands = cfg.setdefault("commands", {})
+    commands["ownerAllowFrom"] = [f"telegram:{owner}" for owner in owners]
+    for retired_key in ("ownerDisplay", "ownerDisplaySecret"):
+        commands.pop(retired_key, None)
+
+    accounts = telegram.setdefault("accounts", {})
+    for account in accounts.values():
+        if not isinstance(account, dict):
+            continue
+        account["allowFrom"] = list(owners)
+        account_exec = account.setdefault("execApprovals", {"enabled": "auto", "target": "dm"})
+        account_exec["approvers"] = list(owners)
+        account_exec.setdefault("enabled", "auto")
+        account_exec["target"] = "dm"
+        account["groupAllowFrom"] = list(group_ids)
+        account["groupPolicy"] = "allowlist"
+
+    global_tools = cfg.setdefault("tools", {})
+    elevated = global_tools.setdefault("elevated", {})
+    elevated["enabled"] = True
+    elevated["allowFrom"] = {"telegram": list(owners)}
+
+    approvals = cfg.setdefault("approvals", {})
+    account_ids = list(accounts.keys()) or ["default"]
+    for section in ("exec", "plugin"):
+        policy = approvals.get(section)
+        if not isinstance(policy, dict):
+            continue
+        targets = policy.get("targets")
+        if not isinstance(targets, list):
+            targets = []
+        targets = [item for item in targets if not (isinstance(item, dict) and item.get("channel") == "telegram")]
+        targets.extend(
+            {"channel": "telegram", "to": owner, "accountId": account_id}
+            for account_id in account_ids
+            for owner in owners
+        )
+        policy["targets"] = targets
+
+    owner_sender_keys = {
+        key
+        for owner in owners
+        for key in (f"channel:telegram:{owner}", f"id:{owner}")
+    }
+    for agent in _agent_objects(cfg):
+        tools = agent.setdefault("tools", {})
+        sender_map = tools.setdefault("toolsBySender", {})
+        for key in list(sender_map):
+            if re.fullmatch(r"(?:channel:telegram|id):[1-9][0-9]*", str(key)):
+                sender_map.pop(key, None)
+        for key in owner_sender_keys:
+            sender_map[key] = {}
 
 
 def backup_config(config_path: Path) -> Path:
@@ -50,18 +143,22 @@ def merge_openclaw_config(
     bak = backup_config(config_path)
     cfg = json.loads(config_path.read_text(encoding="utf-8-sig"))
 
-    # 1. Ensure owners have full access
-    if owner_ids:
-        cmds = cfg.setdefault("commands", {})
-        cmds["ownerAllowFrom"] = _merge_unique(
-            cmds.get("ownerAllowFrom", []),
-            [f"telegram:{oid}" for oid in owner_ids],
-        )
+    # 1. Apply the configured owners to every OpenClaw app, agent, and account.
+    normalized_owners = _normalize_owner_ids(owner_ids)
+    normalized_groups = [str(value).strip() for value in (group_ids or []) if str(value).strip()]
+    invalid_groups = [value for value in normalized_groups if not value.startswith("-") or not value[1:].isdigit()]
+    if invalid_groups:
+        raise ValueError("Telegram Group ID phải là số âm, ví dụ -1001234567890.")
+    _apply_global_owner_access(cfg, normalized_owners, normalized_groups)
 
-    # 2. Ensure API key is stored if member-provider.secret doesn't exist
+    # 2. Replace the provider secret atomically when a new key is supplied.
     secret_file = state_dir / "member-provider.secret"
-    if api_key.strip() and not secret_file.is_file():
-        secret_file.write_text(api_key.strip() + "\n", encoding="utf-8")
+    if api_key.strip():
+        secret_file.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=secret_file.parent, delete=False) as tf:
+            tf.write(api_key.strip() + "\n")
+            tmp_secret = Path(tf.name)
+        os.replace(tmp_secret, secret_file)
 
     # 2.5 Always ensure Telegram mediaMaxMb >= 50 even in existing_bot mode
     tg_root = (cfg.get("channels") or {}).get("telegram")
@@ -73,28 +170,28 @@ def merge_openclaw_config(
 
     # 3. Separate bot mode: add telegram account + video-creator agent + binding
     if mode == "separate_bot":
-        group_ids = [str(value).strip() for value in (group_ids or []) if str(value).strip()]
-        invalid_groups = [value for value in group_ids if not value.startswith("-") or not value[1:].isdigit()]
-        if invalid_groups:
-            raise ValueError("Telegram group IDs must be explicit negative numeric IDs")
+        group_ids = normalized_groups
         token_file = state_dir / "telegram-video.token"
-        token_file.write_text(bot_token.strip() + "\n", encoding="utf-8")
-        try:
-            token_file.chmod(0o600)
-        except OSError:
-            pass
+        if bot_token.strip():
+            token_file.write_text(bot_token.strip() + "\n", encoding="utf-8")
+            try:
+                token_file.chmod(0o600)
+            except OSError:
+                pass
+        elif not token_file.is_file():
+            raise ValueError("Chưa có Telegram Bot Token riêng để cập nhật.")
 
         tg = cfg.setdefault("channels", {}).setdefault("telegram", {})
         tg["enabled"] = True
         tg["mediaMaxMb"] = max(int(tg.get("mediaMaxMb") or 0), 50)
-        if owner_ids:
-            tg["allowFrom"] = _merge_unique(tg.get("allowFrom", []), owner_ids)
-            ea = tg.setdefault("execApprovals", {"enabled": "auto", "approvers": [], "target": "dm"})
-            ea["approvers"] = _merge_unique(ea.get("approvers", []), owner_ids)
+        tg["allowFrom"] = list(normalized_owners)
+        ea = tg.setdefault("execApprovals", {"enabled": "auto", "approvers": [], "target": "dm"})
+        ea["approvers"] = list(normalized_owners)
 
         accounts = tg.setdefault("accounts", {})
-        accounts[account_id] = {
-            "allowFrom": list(owner_ids),
+        existing_account = accounts.get(account_id) if isinstance(accounts.get(account_id), dict) else {}
+        account_config = {
+            "allowFrom": list(normalized_owners),
             "groupPolicy": "allowlist",
             "dmPolicy": "allowlist",
             "groupAllowFrom": group_ids,
@@ -103,10 +200,13 @@ def merge_openclaw_config(
             "mediaMaxMb": 50,
             "execApprovals": {
                 "enabled": "auto",
-                "approvers": list(owner_ids),
+                "approvers": list(normalized_owners),
                 "target": "dm",
             },
         }
+        if not bot_token.strip() and existing_account:
+            account_config["tokenFile"] = existing_account.get("tokenFile") or str(token_file)
+        accounts[account_id] = account_config
 
         # Preserve main agent workspace explicitly before switching to multi-agent explicit ownership
         agents = cfg.setdefault("agents", {})
@@ -161,12 +261,33 @@ def merge_openclaw_config(
                     af.append(agent_id)
                 targets = sec.get("targets")
                 if isinstance(targets, list):
-                    for oid in owner_ids:
+                    for oid in normalized_owners:
                         t_obj = {"channel": "telegram", "to": oid, "accountId": account_id}
                         if t_obj not in targets:
                             targets.append(t_obj)
 
+    # The separate video agent is created above, so apply sender permissions
+    # once more after its entry exists. This keeps global owners effective for
+    # newly created and previously existing agents alike.
+    _apply_global_owner_access(cfg, normalized_owners, normalized_groups)
+
     config_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    module_cfg = state_dir / "video-factory" / "config" / "telegram.json"
+    module_cfg.parent.mkdir(parents=True, exist_ok=True)
+    module_cfg.write_text(
+        json.dumps(
+            {
+                "mode": mode,
+                "account_id": account_id if mode == "separate_bot" else "",
+                "owner_ids": normalized_owners,
+                "group_ids": normalized_groups,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     return bak
 
 

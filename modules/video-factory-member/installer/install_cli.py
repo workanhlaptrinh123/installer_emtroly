@@ -22,7 +22,7 @@ def _read_config(path: Path) -> dict:
 def _list_value(data: dict, key: str) -> list[str]:
     value = data.get(key) or []
     if isinstance(value, str):
-        value = value.split(",")
+        value = value.replace(";", ",").split(",")
     return [str(item).strip() for item in value if str(item).strip()]
 
 
@@ -85,6 +85,7 @@ def main() -> int:
         yt_client_id=str(config.get("yt_client_id") or ""),
         yt_client_secret=str(config.get("yt_client_secret") or ""),
         yt_enabled=selected["youtube"],
+        update_only=bool(config.get("update_only")),
     )
     ok = run_install(options, on_step, on_log)
     print(json.dumps({"type": "result", "ok": bool(ok)}, ensure_ascii=False), flush=True)
