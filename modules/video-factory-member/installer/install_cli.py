@@ -56,13 +56,17 @@ def main() -> int:
     def on_log(message: str) -> None:
         print(json.dumps({"type": "log", "message": message[-1200:]}, ensure_ascii=False), flush=True)
 
+    # The app-store field is optional. Reuse the key already detected from the
+    # existing OpenClaw installation when the user leaves it blank.
+    api_key = str(config.get("api_key") or "").strip() or str(env.existing_api_key or "").strip()
+
     options = InstallOptions(
         env=env,
         mode=str(config.get("mode") or "existing_bot"),
         bot_token=str(config.get("bot_token") or ""),
         owner_ids=_list_value(config, "owner_ids"),
         group_ids=_list_value(config, "group_ids"),
-        api_key=str(config.get("api_key") or ""),
+        api_key=api_key,
         pixabay_key=str(config.get("pixabay_key") or ""),
         enable_codex_heal=bool(config.get("enable_codex_heal", True)),
         brand_logo_enabled=bool(config.get("brand_logo_enabled")),

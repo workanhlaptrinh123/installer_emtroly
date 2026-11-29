@@ -1698,7 +1698,7 @@ $xamlText = @'
                 <Grid Margin="0,10,0,0">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                   <StackPanel Grid.Column="0">
-                    <TextBlock Style="{StaticResource FieldLabel}" Text="Provider API Key"/>
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Provider API Key (tùy chọn · để trống dùng khóa đã xác minh)"/>
                     <PasswordBox x:Name="StoreVideoApiKeyBox" Style="{StaticResource ModernPassword}"/>
                   </StackPanel>
                   <StackPanel Grid.Column="2" VerticalAlignment="Bottom">
@@ -2927,6 +2927,21 @@ function Clear-StoreVideoConfig {
   Update-StoreVideoModeState
 }
 
+function Resolve-StoreVideoApiKey {
+  $entered = if ($storeVideoApiKeyBox) { ([string]$storeVideoApiKeyBox.Password).Trim() } else { '' }
+  if (-not [string]::IsNullOrWhiteSpace($entered)) { return $entered }
+  if (-not [string]::IsNullOrWhiteSpace($script:sessionApiKeyFallback)) {
+    return $script:sessionApiKeyFallback.Trim()
+  }
+  if (Get-Command Get-EmTroLySavedLicenseKey -ErrorAction SilentlyContinue) {
+    try {
+      $saved = [string](Get-EmTroLySavedLicenseKey)
+      if (-not [string]::IsNullOrWhiteSpace($saved)) { return $saved.Trim() }
+    } catch { }
+  }
+  return ''
+}
+
 function Show-StoreVideoConfig($App, [switch]$ForceReinstall) {
   if (-not $storeAppConfigPanel) { return }
   $script:storeConfigApp = $App
@@ -2934,6 +2949,10 @@ function Show-StoreVideoConfig($App, [switch]$ForceReinstall) {
   if (-not $App.Installed -or $ForceReinstall) { Clear-StoreVideoConfig }
   if ($storeVideoOwnerBox -and $st -and $st.OwnerIds) { $storeVideoOwnerBox.Text = [string]$st.OwnerIds }
   if ($storeVideoGroupBox -and $st -and $st.GroupId) { $storeVideoGroupBox.Text = [string]$st.GroupId }
+  if ($storeVideoApiKeyBox -and [string]::IsNullOrWhiteSpace($storeVideoApiKeyBox.Password)) {
+    $resolvedKey = Resolve-StoreVideoApiKey
+    if ($resolvedKey) { $storeVideoApiKeyBox.Password = $resolvedKey }
+  }
   $storeAppConfigTitle.Text = if ($App.Installed) { 'Cấu hình Xưởng Video AI' } else { 'Cài đặt Xưởng Video AI' }
   $storeAppConfigSubtitle.Text = 'Xưởng Video chỉ nhận lệnh qua Telegram Bot riêng hoặc Bot OpenClaw hiện có. Không tạo video trực tiếp trong ứng dụng này.'
   $storeAppConfigInstallBtn.Content = if ($App.Installed) { 'Lưu cấu hình & cập nhật' } else { 'Cài Xưởng Video AI' }
@@ -2956,7 +2975,7 @@ function Get-StoreVideoInstallConfig {
     bot_token = $token
     owner_ids = $owners
     group_ids = if ($storeVideoGroupBox) { ([string]$storeVideoGroupBox.Text).Trim() } else { '' }
-    api_key = if ($storeVideoApiKeyBox) { $storeVideoApiKeyBox.Password.Trim() } else { '' }
+    api_key = Resolve-StoreVideoApiKey
     enable_codex_heal = $true
     install_video_core = $true
     install_google = [bool]($storeVideoGoogleCheck -and $storeVideoGoogleCheck.IsChecked)
@@ -3058,19 +3077,19 @@ function Read-StoreVideoInstallOutput {
 function Start-StoreVideoInstall {
   if ($script:storeInstallProcess) { return }
   try { $cfg = Get-StoreVideoInstallConfig } catch { Show-Error $_.Exception.Message; return }
-  $st = Get-EmTroLyInstalledState
-  if (-not $st -or -not $st.OpenClawInstalled -or [string]::IsNullOrWhiteSpace([string]$st.Root)) {
-    Show-Error 'Hãy cài Trợ lý OpenClaw trước khi cài Xưởng Video AI.'
-    return
-  }
-  $installerDir = Join-Path $PayloadRoot 'modules\video-factory-member\installer'
-  $cliPath = Join-Path $installerDir 'install_cli.py'
-  if (-not (Test-Path -LiteralPath $cliPath -PathType Leaf)) { Show-Error 'Không tìm thấy bộ cài Xưởng Video AI trong gói ứng dụng.'; return }
-  $python = Resolve-StoreVideoPython
-  if (-not $python) { Show-Error 'Không tìm thấy Python trên máy. Hãy cài Python 3.12 rồi thử lại.'; return }
-  $cfgPath = Join-Path ([IO.Path]::GetTempPath()) ('emtroly-video-config-' + [guid]::NewGuid().ToString('N') + '.json')
-  [IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
+  $cfgPath = ''
   try {
+    $st = Get-EmTroLyInstalledState
+    if (-not $st -or -not $st.OpenClawInstalled -or [string]::IsNullOrWhiteSpace([string]$st.Root)) {
+      throw 'Hãy cài Trợ lý OpenClaw trước khi cài Xưởng Video AI.'
+    }
+    $installerDir = Join-Path $PayloadRoot 'modules\video-factory-member\installer'
+    $cliPath = Join-Path $installerDir 'install_cli.py'
+    if (-not (Test-Path -LiteralPath $cliPath -PathType Leaf)) { throw 'Không tìm thấy bộ cài Xưởng Video AI trong gói ứng dụng.' }
+    $python = Resolve-StoreVideoPython
+    if (-not $python) { throw 'Không tìm thấy Python trên máy. Hãy cài Python 3.12 rồi thử lại.' }
+    $cfgPath = Join-Path ([IO.Path]::GetTempPath()) ('emtroly-video-config-' + [guid]::NewGuid().ToString('N') + '.json')
+    [IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
     $quote = { param([string]$v) '"' + $v.Replace('"', '\"') + '"' }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = [string]$python.File
@@ -3103,7 +3122,7 @@ function Start-StoreVideoInstall {
     $storeAppConfigCloseBtn.IsEnabled = $false
     $script:storeInstallTimer.Start()
   } catch {
-    if (Test-Path -LiteralPath $cfgPath) { Remove-Item -LiteralPath $cfgPath -Force -ErrorAction SilentlyContinue }
+    if ($cfgPath -and (Test-Path -LiteralPath $cfgPath)) { Remove-Item -LiteralPath $cfgPath -Force -ErrorAction SilentlyContinue }
     $script:storeInstallProcess = $null
     Show-Error "Không thể khởi động bộ cài Xưởng Video AI: $($_.Exception.Message)"
   }

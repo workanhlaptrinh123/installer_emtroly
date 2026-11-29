@@ -124,6 +124,8 @@ def run_install(
     on_log: Callable[[str], None],
 ) -> bool:
     """Execute all 7 installation steps with optional Codex self-healing."""
+    if not str(opts.api_key or "").strip():
+        opts.api_key = str(getattr(opts.env, "existing_api_key", "") or "").strip()
     sd = Path(opts.env.state_dir)
     vf_dir = sd / "video-factory"
     secrets = [opts.bot_token, opts.api_key, opts.pixabay_key]
