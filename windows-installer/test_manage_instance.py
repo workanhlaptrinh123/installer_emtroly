@@ -425,5 +425,79 @@ exit $LASTEXITCODE
                         pass
 
 
+    def test_multi_group_update_sets_require_mention_false_on_all_declared_groups(self):
+        with tempfile.TemporaryDirectory(prefix="emtroly-manage-multigrp-") as temporary:
+            temp = Path(temporary)
+            home = temp / "home"
+            local_app = temp / "local"
+            oc, em_codex = self._create_fixture_instance(home, local_app)
+            staged_manage = temp / "manage-instance.ps1"
+            staged_manage.write_text(MANAGE.read_text(encoding="utf-8-sig"), encoding="utf-8-sig")
+
+            req_file = temp / "req.json"
+            status_file = temp / "status.txt"
+            req_file.write_text(
+                json.dumps(
+                    {
+                        "action": "update-config",
+                        "assistant_name": "Em Trợ Lý",
+                        "base_url": "https://codex.anhlaptrinh.vn/v1",
+                        "model": "gpt-6.2-sol",
+                        "owner_ids": "111111111,222222222",
+                        "group_id": " -100111222 , \u2013100 333 444; -100111222 ",
+                        "gateway_port": "19789",
+                        "audience": "",
+                        "addressing": "",
+                        "style": "",
+                        "telegram_token": "",
+                        "ai_api_key": "",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            env = {**os.environ, "USERPROFILE": str(home), "LOCALAPPDATA": str(local_app)}
+            res = subprocess.run(
+                [
+                    SHELL, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                    "-File", str(staged_manage),
+                    "-RunManageWorker",
+                    "-WorkerRequestFile", str(req_file),
+                    "-WorkerPayloadRoot", str(ROOT),
+                    "-WorkerLogFile", str(status_file),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            status_text = status_file.read_text(encoding="utf-8") if status_file.exists() else ""
+            self.assertEqual(res.returncode, 0, status_text + res.stdout + res.stderr)
+
+            cfg = json.loads((oc / "openclaw.json").read_text(encoding="utf-8"))
+            acc = cfg["channels"]["telegram"]["accounts"]["emtroly"]
+            self.assertEqual(set(acc["groups"].keys()), {"-100111222", "-100333444"})
+            for gid in ("-100111222", "-100333444"):
+                self.assertEqual(acc["groups"][gid]["groupPolicy"], "allowlist")
+                self.assertIs(acc["groups"][gid]["requireMention"], False)
+                self.assertEqual(acc["groups"][gid]["tools"], {"allow": ["*"]})
+                self.assertEqual(acc["groups"][gid]["toolsBySender"]["*"]["alsoAllow"], ["exec", "process"])
+            self.assertNotIn("*", acc["groups"])
+
+            state_json = temp / "state.json"
+            res_state = subprocess.run(
+                [
+                    SHELL, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                    "-Command",
+                    f'. "{staged_manage}"; (Get-EmTroLyInstalledState) | ConvertTo-Json -Depth 6 | Set-Content -Path "{state_json}" -Encoding UTF8',
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(res_state.returncode, 0, res_state.stdout + res_state.stderr)
+            self.assertEqual(json.loads(state_json.read_text(encoding="utf-8-sig"))["GroupId"], "-100111222,-100333444")
+
+
 if __name__ == "__main__":
     unittest.main()

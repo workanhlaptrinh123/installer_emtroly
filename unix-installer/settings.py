@@ -58,10 +58,15 @@ def normalize(raw_settings: dict) -> dict:
         out["owner_ids"] = ",".join(deduped)
 
     raw_group = out.get("group_id", "")
-    if isinstance(raw_group, str) and raw_group:
-        compact_group = re.sub(r"\s+", "", raw_group)
-        compact_group = LEADING_DASH_RE.sub("-", compact_group)
-        out["group_id"] = compact_group
+    if isinstance(raw_group, str):
+        cleaned_groups = []
+        seen_groups = set()
+        for segment in re.split(r"[,;\r\n]+|\s+(?=[\-\u2010\u2011\u2012\u2013\u2014\u2212])", raw_group.strip()):
+            tok = LEADING_DASH_RE.sub("-", re.sub(r"\s+", "", segment))
+            if tok and tok not in seen_groups:
+                seen_groups.add(tok)
+                cleaned_groups.append(tok)
+        out["group_id"] = ",".join(cleaned_groups)
 
     raw_url = out.get("base_url", "")
     if isinstance(raw_url, str) and raw_url:
@@ -108,7 +113,7 @@ def validate(settings):
     if len(owners) != len(set(owners)):
         raise ValueError("duplicate-owners")
     group = text("group_id")
-    if group and not re.fullmatch(r"-[1-9][0-9]*", group):
+    if group and not re.fullmatch(r"-[1-9][0-9]*(,-[1-9][0-9]*)*", group):
         raise ValueError("invalid-group")
     telegram = text("telegram_token")
     if not re.fullmatch(r"[0-9]{5,}:[A-Za-z0-9_-]{20,}", telegram):

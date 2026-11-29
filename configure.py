@@ -30,9 +30,17 @@ if not re.fullmatch(r'[a-z][a-z0-9_-]{0,63}', member):
 owners = settings['owner_ids']
 if not owners or any(not re.fullmatch(r'[1-9][0-9]*', str(owner)) for owner in owners):
     raise SystemExit('Explicit positive Telegram owner IDs required')
-group_id = str(settings.get('group_id', '')).strip()
-if group_id and not re.fullmatch(r'-[1-9][0-9]*', group_id):
-    raise SystemExit('An explicit negative Telegram group ID is required for the group allowlist')
+raw_group = str(settings.get('group_id', '')).strip()
+group_ids = []
+if raw_group:
+    for part in re.split(r'[,;\s]+', raw_group):
+        gid = part.strip()
+        if not gid:
+            continue
+        if not re.fullmatch(r'-[1-9][0-9]*', gid):
+            raise SystemExit('An explicit negative Telegram group ID is required for the group allowlist')
+        if gid not in group_ids:
+            group_ids.append(gid)
 os.umask(0o077)
 (root / 'telegram.token').write_text(settings['telegram_token'].strip() + '\n')
 account = {
@@ -40,12 +48,15 @@ account = {
     'dmPolicy': 'allowlist', 'allowFrom': [str(x) for x in owners],
     'groupPolicy': 'allowlist', 'groupAllowFrom': ['*'],
 }
-account['groups'] = ({group_id: {
-    'groupPolicy': 'allowlist',
-    'requireMention': False,
-    'tools': {'allow': ['*']},
-    'toolsBySender': {'*': {'alsoAllow': ['exec', 'process']}},
-}} if group_id else {})
+account['groups'] = {
+    gid: {
+        'groupPolicy': 'allowlist',
+        'requireMention': False,
+        'tools': {'allow': ['*']},
+        'toolsBySender': {'*': {'alsoAllow': ['exec', 'process']}},
+    }
+    for gid in group_ids
+}
 document = {
     'gateway': {'mode': 'local', 'bind': 'loopback', 'auth': {'mode': 'token', 'token': 'emtroly'}},
     'secrets': {'providers': {'customer': {'source': 'file', 'path': str(runtime_root / 'member-provider.secret'), 'mode': 'singleValue'}}},

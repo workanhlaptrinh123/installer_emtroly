@@ -65,5 +65,82 @@ class OpenClawMergeTests(unittest.TestCase):
             self.assertIn("custom:key", senders)
 
 
+    def test_existing_bot_multi_group_sets_require_mention_false_on_all_declared_groups(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg_path = root / "openclaw.json"
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "agents": {"entries": {"main": {"tools": {"profile": "full"}}}},
+                        "channels": {
+                            "telegram": {
+                                "accounts": {
+                                    "default": {
+                                        "allowFrom": ["100"],
+                                        "groups": {
+                                            "-100": {"groupPolicy": "allowlist", "requireMention": True}
+                                        },
+                                    }
+                                }
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            out_path = merge_openclaw_config(
+                state_dir=root,
+                mode="existing_bot",
+                bot_token="",
+                owner_ids=["100"],
+                api_key="",
+                group_ids=["-200", "-300"],
+            )
+            self.assertTrue(out_path.is_file())
+            self.assertEqual(out_path.parent, root)
+            saved = json.loads(cfg_path.read_text(encoding="utf-8"))
+            acc = saved["channels"]["telegram"]["accounts"]["default"]
+            self.assertEqual(acc["groupAllowFrom"], ["-200", "-300"])
+            self.assertEqual(set(acc["groups"].keys()), {"-100", "-200", "-300"})
+            for gid in ("-100", "-200", "-300"):
+                self.assertIs(acc["groups"][gid]["requireMention"], False)
+                self.assertEqual(acc["groups"][gid]["groupPolicy"], "allowlist")
+            self.assertNotIn("*", acc["groups"])
+
+    def test_separate_bot_multi_group_populates_groups_with_require_mention_false(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg_path = root / "openclaw.json"
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "agents": {"entries": {"main": {"tools": {"profile": "full"}}}},
+                        "channels": {"telegram": {"accounts": {"default": {"allowFrom": ["100"]}}}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            out_path = merge_openclaw_config(
+                state_dir=root,
+                mode="separate_bot",
+                bot_token="12345:TEST_TOKEN_SECRET_VALUE",
+                owner_ids=["100"],
+                api_key="sk-test",
+                group_ids=["-200", "-300"],
+            )
+            self.assertTrue(out_path.is_file())
+            self.assertEqual(out_path.parent, root)
+            saved = json.loads(cfg_path.read_text(encoding="utf-8"))
+            acc = saved["channels"]["telegram"]["accounts"]["trolyvideo"]
+            self.assertEqual(acc["groupAllowFrom"], ["-200", "-300"])
+            self.assertEqual(set(acc["groups"].keys()), {"-200", "-300"})
+            for gid in ("-200", "-300"):
+                self.assertIs(acc["groups"][gid]["requireMention"], False)
+                self.assertEqual(acc["groups"][gid]["groupPolicy"], "allowlist")
+                self.assertEqual(acc["groups"][gid]["tools"], {"allow": ["*"]})
+                self.assertEqual(acc["groups"][gid]["toolsBySender"]["*"]["alsoAllow"], ["exec", "process"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -13,11 +13,21 @@ def create_config(settings, root, port):
     token_file = str(root / "telegram.token")
     secret_file = str(root / "member-provider.secret")
     execution = {"host": "gateway", "mode": "full", "strictInlineEval": False}
-    groups_cfg = (
-        {settings["group_id"]: {"groupPolicy": "allowlist", "requireMention": False}}
-        if settings.get("group_id")
-        else {}
-    )
+    group_ids = []
+    raw_group = str(settings.get("group_id") or "").replace(";", ",").replace("\n", ",")
+    for part in raw_group.split(","):
+        gid = part.strip()
+        if gid and gid.startswith("-") and gid[1:].isdigit() and not gid.startswith("-0") and gid not in group_ids:
+            group_ids.append(gid)
+    groups_cfg = {
+        gid: {
+            "groupPolicy": "allowlist",
+            "requireMention": False,
+            "tools": {"allow": ["*"]},
+            "toolsBySender": {"*": {"alsoAllow": ["exec", "process"]}},
+        }
+        for gid in group_ids
+    }
     return {
         "gateway": {"mode": "local", "bind": "loopback", "port": port,
                     "auth": {"mode": "token", "token": "emtroly"}},

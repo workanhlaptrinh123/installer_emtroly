@@ -117,13 +117,20 @@ function Get-EmTroLyInstalledState {
       }
         if ($cfg.channels.telegram.accounts -and $cfg.channels.telegram.accounts.$accountName) {
           $account = $cfg.channels.telegram.accounts.$accountName
+          $detectedGroups = New-Object System.Collections.Generic.List[string]
           if ($account.groups) {
-            $grpProps = @($account.groups.PSObject.Properties | Where-Object { $_.Name -match '^-[1-9][0-9]*$' } | Select-Object -First 1)
-            if ($grpProps.Count -gt 0) { $groupId = [string]$grpProps[0].Name }
+            foreach ($grpProp in @($account.groups.PSObject.Properties | Where-Object { $_.Name -match '^-[1-9][0-9]*$' })) {
+              $gid = [string]$grpProp.Name
+              if (-not $detectedGroups.Contains($gid)) { [void]$detectedGroups.Add($gid) }
+            }
           }
-          if ([string]::IsNullOrWhiteSpace($groupId) -and $account.groupAllowFrom) {
-            $groupId = [string]@($account.groupAllowFrom | Where-Object { [string]$_ -match '^-[1-9][0-9]*$' } | Select-Object -First 1)
+          if ($detectedGroups.Count -eq 0 -and $account.groupAllowFrom) {
+            foreach ($gItem in @($account.groupAllowFrom | Where-Object { [string]$_ -match '^-[1-9][0-9]*$' })) {
+              $gid = ([string]$gItem).Trim()
+              if (-not $detectedGroups.Contains($gid)) { [void]$detectedGroups.Add($gid) }
+            }
           }
+          if ($detectedGroups.Count -gt 0) { $groupId = ($detectedGroups -join ',') }
       }
     }
     $ownersList = @()
@@ -787,7 +794,7 @@ function Invoke-ManageWorkerMain {
       if ($model -notin @('gpt-6.2-sol', 'GPT-6.1-terra', 'gpt-6.2-astra')) { throw 'invalid-model' }
       if ($ownerIdsRaw -notmatch '^[1-9][0-9]*(,[1-9][0-9]*)*$') { throw 'invalid-owners' }
       $owners = @($ownerIdsRaw -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-      if (-not [string]::IsNullOrWhiteSpace($groupId) -and $groupId -notmatch '^-[1-9][0-9]*$') { throw 'invalid-group' }
+      if (-not [string]::IsNullOrWhiteSpace($groupId) -and $groupId -notmatch '^-[1-9][0-9]*(,-[1-9][0-9]*)*$') { throw 'invalid-group' }
       $port = 0
       if (-not [int]::TryParse($portRaw, [ref]$port) -or ($port -ne 0 -and ($port -lt 1024 -or $port -gt 65000))) { throw 'invalid-port' }
 
@@ -843,7 +850,14 @@ assistant_name = sys.argv[2]
 base_url = sys.argv[3]
 model = sys.argv[4]
 owners = [x.strip() for x in sys.argv[5].split(",") if x.strip()]
-group_id = "" if sys.argv[6] == "__NONE__" else sys.argv[6].strip()
+group_raw = "" if sys.argv[6] == "__NONE__" else sys.argv[6].strip()
+group_ids = []
+if group_raw:
+    import re as _re
+    for g_tok in _re.split(r"[,;\s]+", group_raw):
+        g_clean = g_tok.strip()
+        if g_clean and _re.fullmatch(r"-[1-9][0-9]*", g_clean) and g_clean not in group_ids:
+            group_ids.append(g_clean)
 port = int(sys.argv[7])
 
 data = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -880,14 +894,17 @@ acc["allowFrom"] = list(owners)
 tg.setdefault("execApprovals", {})["approvers"] = list(owners)
 acc.setdefault("execApprovals", {})["approvers"] = list(owners)
 
-if group_id:
+acc["groupPolicy"] = "allowlist"
+acc.setdefault("groupAllowFrom", ["*"])
+if group_ids:
     acc["groups"] = {
-        group_id: {
+        gid: {
             "groupPolicy": "allowlist",
             "requireMention": False,
             "tools": {"allow": ["*"]},
             "toolsBySender": {"*": {"alsoAllow": ["exec", "process"]}},
         }
+        for gid in group_ids
     }
 else:
     acc["groups"] = {}

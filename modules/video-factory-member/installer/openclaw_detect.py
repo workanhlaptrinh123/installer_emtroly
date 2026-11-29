@@ -120,6 +120,9 @@ def detect_openclaw() -> OpenClawEnv:
             for account in (telegram_cfg.get("accounts") or {}).values():
                 if not isinstance(account, dict):
                     continue
+                for grp_key in (account.get("groups") or {}).keys():
+                    if re.fullmatch(r"-[1-9][0-9]*", str(grp_key).strip()):
+                        groups.add(str(grp_key).strip())
                 for item in account.get("groupAllowFrom") or []:
                     if re.fullmatch(r"-[1-9][0-9]*", str(item).strip()):
                         groups.add(str(item).strip())

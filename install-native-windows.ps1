@@ -225,8 +225,19 @@ if ([string]::IsNullOrWhiteSpace($Model)) { throw 'Model is required.' }
 if ($BaseUrl -match '^\s*\[[^\]]+\]\((https?://[^)]+)\)\s*$') { $BaseUrl = $Matches[1] }
 $owners = @($OwnerIds -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^[1-9][0-9]*$' })
 if ($owners.Count -eq 0) { throw 'At least one positive Telegram owner ID is required.' }
-$GroupId = $GroupId.Trim()
-if (-not [string]::IsNullOrWhiteSpace($GroupId) -and $GroupId -notmatch '^-[1-9][0-9]*$') { throw 'GroupId must be an explicit negative Telegram group ID for the group allowlist, or left empty.' }
+$rawGroup = [regex]::Replace([string]$GroupId, '[\u200B-\u200D\uFEFF]', '').Trim()
+$groupIds = @()
+if (-not [string]::IsNullOrWhiteSpace($rawGroup)) {
+  foreach ($seg in [regex]::Split($rawGroup, '[,;\r\n]+|\s+(?=[\-\u2010\u2011\u2012\u2013\u2014\u2212])')) {
+    $grpTok = [regex]::Replace($seg, '\s+', '')
+    $grpTok = [regex]::Replace($grpTok, '^[\u2010\u2011\u2012\u2013\u2014\u2212]+', '-')
+    if (-not [string]::IsNullOrWhiteSpace($grpTok)) {
+      if ($grpTok -notmatch '^-[1-9][0-9]*$') { throw 'GroupId must be an explicit negative Telegram group ID for the group allowlist, or left empty.' }
+      if ($grpTok -notin $groupIds) { $groupIds += $grpTok }
+    }
+  }
+}
+$GroupId = ($groupIds -join ',')
 $zaloSelected = ($Profile -eq 'installer-basic') -or ($Modules -contains 'zalo-personal') -or ($Modules -contains 'zalo-qr-basic')
 if ($zaloSelected -and ($QrOwnerId -notin $owners)) { throw 'QrOwnerId must be one of the Telegram owner IDs.' }
 if ($DryRun) { Write-Host "DRY-RUN: native OpenClaw $OpenClawVersion for $Name (model: $Model); no files or services changed."; exit 0 }
@@ -414,9 +425,8 @@ $account = @{
   enabled=$true; tokenFile=$tokenPath; dmPolicy='allowlist'; allowFrom=$owners
   groupPolicy='allowlist'; groupAllowFrom=@('*')
 }
-$targetGroup = $GroupId
 $account.groups=@{}
-if (-not [string]::IsNullOrWhiteSpace($targetGroup)) {
+foreach ($targetGroup in $groupIds) {
   $account.groups[$targetGroup]=@{ groupPolicy='allowlist'; requireMention=$false; tools=@{ allow=@('*') }; toolsBySender=@{ '*'=@{ alsoAllow=@('exec','process') } } }
 }
 $gatewayToken = 'emtroly'
