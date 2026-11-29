@@ -124,20 +124,21 @@ def merge_video_factory_env_file(
     """Merge Video Factory .env entries without wiping user-configured keys or # emtroly-slots metadata."""
     env_key_re = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
     assign_re = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
-    slot_meta_prefix = "# emtroly-slots:"
+    slot_meta_prefixes = ("# emtroly-slots:", "# emtroly-url-slots:")
 
     def read_lines(p: Optional[Path]) -> List[str]:
         if p and p.is_file():
             return p.read_text(encoding="utf-8", errors="ignore").splitlines()
         return []
 
-    def parse_kv(raw_lines: List[str]) -> tuple[Dict[str, str], str]:
+    def parse_kv(raw_lines: List[str]) -> tuple[Dict[str, str], Dict[str, str]]:
         kv: Dict[str, str] = {}
-        meta = ""
+        metas: Dict[str, str] = {}
         for ln in raw_lines:
             s = ln.strip()
-            if s.startswith(slot_meta_prefix):
-                meta = ln
+            matched_prefix = next((pref for pref in slot_meta_prefixes if s.startswith(pref)), None)
+            if matched_prefix:
+                metas[matched_prefix] = ln
                 continue
             m = assign_re.match(s)
             if m:
@@ -145,14 +146,14 @@ def merge_video_factory_env_file(
                 if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
                     val = val[1:-1]
                 kv[m.group(1).strip()] = val
-        return kv, meta
+        return kv, metas
 
     primary_lines = read_lines(env_path)
     seed_target = seed_path if seed_path is not None else _resolve_staging_video_env_path()
     seed_lines = read_lines(seed_target) if seed_target != env_path else []
 
-    primary_kv, primary_meta = parse_kv(primary_lines)
-    seed_kv, seed_meta = parse_kv(seed_lines)
+    primary_kv, primary_metas = parse_kv(primary_lines)
+    seed_kv, seed_metas = parse_kv(seed_lines)
 
     merged_updates: Dict[str, str] = {}
     if isinstance(extra_keys, list):
@@ -176,17 +177,18 @@ def merge_video_factory_env_file(
         return False
 
     base_lines = primary_lines if primary_lines else seed_lines
-    effective_meta = primary_meta or seed_meta
+    effective_metas = {pref: (primary_metas.get(pref) or seed_metas.get(pref) or "") for pref in slot_meta_prefixes}
     out_lines: List[str] = []
     handled: set[str] = set()
-    wrote_meta = False
+    wrote_metas: set[str] = set()
 
     for ln in base_lines:
         s = ln.strip()
-        if s.startswith(slot_meta_prefix):
-            if not wrote_meta:
-                out_lines.append(effective_meta or ln)
-                wrote_meta = True
+        matched_prefix = next((pref for pref in slot_meta_prefixes if s.startswith(pref)), None)
+        if matched_prefix:
+            if matched_prefix not in wrote_metas:
+                out_lines.append(effective_metas[matched_prefix] or ln)
+                wrote_metas.add(matched_prefix)
             continue
         m = assign_re.match(s)
         if m:
@@ -201,8 +203,11 @@ def merge_video_factory_env_file(
             continue
         out_lines.append(ln)
 
-    if effective_meta and not wrote_meta:
-        out_lines.insert(0, effective_meta)
+    insert_pos = 0
+    for pref in slot_meta_prefixes:
+        if effective_metas[pref] and pref not in wrote_metas:
+            out_lines.insert(insert_pos, effective_metas[pref])
+            insert_pos += 1
     for k, v in merged_updates.items():
         if k not in handled:
             out_lines.append(f"{k}={_format_env_value(v)}")

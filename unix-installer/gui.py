@@ -1117,7 +1117,7 @@ def main():
     # TAB STORE: EXTENSIBLE APP CATALOG (Driven by profiles/apps-catalog.json)
     # =========================================================================
     tab_store.columnconfigure(0, weight=1)
-    tab_store.rowconfigure(4, weight=1)
+    tab_store.rowconfigure(3, weight=1)
 
     store_hdr = ttk.Frame(tab_store, style="Card.TFrame")
     store_hdr.grid(row=0, column=0, sticky="ew", pady=(0, 8))
@@ -1136,25 +1136,43 @@ def main():
     store_combo_frame.grid(row=2, column=0, sticky="ew", pady=(0, 10))
     store_combo_frame.columnconfigure(0, weight=1)
 
-    store_env_frame = tk.Frame(tab_store, bg="#FFFFFF", bd=1, relief="solid", padx=14, pady=12)
-    store_env_frame.grid(row=3, column=0, sticky="ew", pady=(0, 10))
+    store_scroll_wrap = ttk.Frame(tab_store, style="Card.TFrame")
+    store_scroll_wrap.grid(row=3, column=0, sticky="nsew")
+    store_scroll_wrap.columnconfigure(0, weight=1)
+    store_scroll_wrap.rowconfigure(0, weight=1)
+    store_canvas = tk.Canvas(store_scroll_wrap, bg="#FFFFFF", highlightthickness=0, bd=0)
+    store_scrollbar = ttk.Scrollbar(store_scroll_wrap, orient="vertical", command=store_canvas.yview)
+    store_canvas.configure(yscrollcommand=store_scrollbar.set)
+    store_canvas.grid(row=0, column=0, sticky="nsew")
+    store_scrollbar.grid(row=0, column=1, sticky="ns")
+    store_inner = ttk.Frame(store_canvas, style="Card.TFrame")
+    store_inner.columnconfigure(0, weight=1)
+    store_canvas_win = store_canvas.create_window((0, 0), window=store_inner, anchor="nw")
+    store_inner.bind("<Configure>", lambda _e: store_canvas.configure(scrollregion=store_canvas.bbox("all")))
+    store_canvas.bind("<Configure>", lambda e: store_canvas.itemconfigure(store_canvas_win, width=e.width))
+
+    store_env_frame = tk.Frame(store_inner, bg="#FFFFFF", bd=1, relief="solid", padx=14, pady=12)
+    store_env_frame.grid(row=0, column=0, sticky="ew", pady=(0, 10))
     store_env_frame.columnconfigure(0, weight=1)
     store_env_frame.grid_remove()
 
-    store_cards_frame = ttk.Frame(tab_store, style="Card.TFrame")
-    store_cards_frame.grid(row=4, column=0, sticky="nsew")
+    store_cards_frame = ttk.Frame(store_inner, style="Card.TFrame")
+    store_cards_frame.grid(row=1, column=0, sticky="nsew")
     store_cards_frame.columnconfigure(0, weight=1)
     store_cards_frame.columnconfigure(1, weight=1)
 
     store_active_cat = {"id": "all"}
-    store_env_ctx = {"app": None, "loaded_names": []}
-    store_env_title_var = tk.StringVar(value="API Key ứng dụng (.env)")
+    store_env_ctx = {"app": None, "loaded_names": [], "loaded_url_names": []}
+    store_env_title_var = tk.StringVar(value="API Key & Base URL (.env)")
     store_env_path_var = tk.StringVar(value="")
     store_env_status_var = tk.StringVar(value="")
     store_env_show_var = tk.BooleanVar(value=False)
     store_env_name_vars = [tk.StringVar(value="") for _ in range(store_env.SLOT_COUNT)]
     store_env_val_vars = [tk.StringVar(value="") for _ in range(store_env.SLOT_COUNT)]
     store_env_hint_vars = [tk.StringVar(value=f"API Key {i + 1}") for i in range(store_env.SLOT_COUNT)]
+    store_env_url_name_vars = [tk.StringVar(value="") for _ in range(store_env.SLOT_COUNT)]
+    store_env_url_val_vars = [tk.StringVar(value="") for _ in range(store_env.SLOT_COUNT)]
+    store_env_url_hint_vars = [tk.StringVar(value=f"Base URL {i + 1}") for i in range(store_env.SLOT_COUNT)]
     store_env_val_entries = []
 
     def _current_store_member():
@@ -1184,6 +1202,7 @@ def main():
     def _close_store_env_editor():
         store_env_ctx["app"] = None
         store_env_ctx["loaded_names"] = []
+        store_env_ctx["loaded_url_names"] = []
         store_env_frame.grid_remove()
 
     def open_store_env_editor(app_item):
@@ -1192,30 +1211,41 @@ def main():
         store_env_ctx["app"] = app_item
         state = store_env.read_app_env_state(app_item, preferred_member=_current_store_member())
         store_env_ctx["loaded_names"] = list(state["loaded_slot_names"])
-        store_env_title_var.set(f"API Key (.env) · {app_item.get('name', app_item.get('id', ''))}")
+        store_env_ctx["loaded_url_names"] = list(state["loaded_url_slot_names"])
+        store_env_title_var.set(f"API Key & Base URL (.env) · {app_item.get('name', app_item.get('id', ''))}")
         store_env_path_var.set(str(state["env_path"]))
         for idx, slot in enumerate(state["slots"]):
             store_env_hint_vars[idx].set(str(slot["label"]))
             store_env_name_vars[idx].set(str(slot["key_name"]))
             store_env_val_vars[idx].set(str(slot["key_value"]))
+        for idx, uslot in enumerate(state["url_slots"]):
+            store_env_url_hint_vars[idx].set(str(uslot["label"]))
+            store_env_url_name_vars[idx].set(str(uslot["key_name"]))
+            store_env_url_val_vars[idx].set(str(uslot["key_value"]))
         _toggle_store_env_reveal()
         if state["exists"]:
             store_env_status_var.set(
-                f"Đã nạp từ .env ({state['configured_count']}/3 khóa). Có thể sửa Tên API Key hoặc thay đổi mã bất kỳ lúc nào rồi bấm Lưu."
+                f"Đã nạp từ .env ({state['configured_count']}/3 API Key, {state['configured_url_count']}/3 Base URL). Có thể sửa tên biến hoặc thay đổi giá trị rồi bấm Lưu."
             )
             store_env_status_lbl.configure(foreground="#047857")
         else:
             store_env_status_var.set(
-                "Chưa có tệp .env. Nhập API Key cần dùng (không bắt buộc điền đủ cả 3) rồi bấm Lưu để tự động tạo tệp .env."
+                "Chưa có tệp .env. Nhập API Key hoặc Base URL cần dùng (không bắt buộc điền đủ) rồi bấm Lưu để tự động tạo tệp .env."
             )
             store_env_status_lbl.configure(foreground="#2563EB")
         store_env_frame.grid()
+        try:
+            store_canvas.yview_moveto(0.0)
+        except Exception:
+            pass
 
-    def _clear_store_env_slot(slot_idx):
-        if 0 <= slot_idx < len(store_env_val_vars):
-            store_env_val_vars[slot_idx].set("")
+    def _clear_store_env_slot(slot_idx, is_url=False):
+        target_vars = store_env_url_val_vars if is_url else store_env_val_vars
+        kind_lbl = "Base URL" if is_url else "API Key"
+        if 0 <= slot_idx < len(target_vars):
+            target_vars[slot_idx].set("")
             store_env_status_lbl.configure(foreground="#B45309")
-            store_env_status_var.set(f"Đã xóa giá trị dòng số {slot_idx + 1}. Bấm 'Lưu & Cập nhật (.env)' để ghi vào tệp .env.")
+            store_env_status_var.set(f"Đã xóa {kind_lbl} dòng số {slot_idx + 1}. Bấm 'Lưu & Cập nhật (.env)' để ghi vào tệp .env.")
 
     def _save_store_env_slots():
         app_item = store_env_ctx.get("app")
@@ -1225,17 +1255,23 @@ def main():
             {"key_name": store_env_name_vars[i].get(), "key_value": store_env_val_vars[i].get()}
             for i in range(store_env.SLOT_COUNT)
         ]
+        url_payload = [
+            {"key_name": store_env_url_name_vars[i].get(), "key_value": store_env_url_val_vars[i].get()}
+            for i in range(store_env.SLOT_COUNT)
+        ]
         try:
             saved = store_env.save_app_env_slots(
                 app_item,
                 payload,
                 previous_slot_names=store_env_ctx.get("loaded_names") or [],
+                url_slots=url_payload,
+                previous_url_slot_names=store_env_ctx.get("loaded_url_names") or [],
                 preferred_member=_current_store_member(),
             )
         except ValueError as exc:
             store_env_status_lbl.configure(foreground="#B91C1C")
             store_env_status_var.set(f"Không thể lưu: {exc}")
-            messagebox.showerror("Dữ liệu API Key chưa hợp lệ", str(exc))
+            messagebox.showerror("Dữ liệu .env chưa hợp lệ", str(exc))
             return
         except Exception as exc:
             store_env_status_lbl.configure(foreground="#B91C1C")
@@ -1244,12 +1280,18 @@ def main():
             return
 
         store_env_ctx["loaded_names"] = list(saved["loaded_slot_names"])
+        store_env_ctx["loaded_url_names"] = list(saved["loaded_url_slot_names"])
         store_env_path_var.set(str(saved["env_path"]))
         for idx, slot in enumerate(saved["slots"]):
             store_env_name_vars[idx].set(str(slot["key_name"]))
             store_env_val_vars[idx].set(str(slot["key_value"]))
+        for idx, uslot in enumerate(saved["url_slots"]):
+            store_env_url_name_vars[idx].set(str(uslot["key_name"]))
+            store_env_url_val_vars[idx].set(str(uslot["key_value"]))
         store_env_status_lbl.configure(foreground="#047857")
-        store_env_status_var.set(f"✓ Đã lưu {saved['configured_count']}/3 API Key vào {saved['env_path']}.")
+        store_env_status_var.set(
+            f"✓ Đã lưu {saved['configured_count']}/3 API Key và {saved['configured_url_count']}/3 Base URL vào {saved['env_path']}."
+        )
         refresh_store_view()
 
     env_top = ttk.Frame(store_env_frame)
@@ -1294,12 +1336,30 @@ def main():
         val_ent = ttk.Entry(env_rows_frame, textvariable=store_env_val_vars[idx], show="*")
         val_ent.grid(row=base_r + 1, column=1, sticky="ew", padx=(0, 6))
         store_env_val_entries.append(val_ent)
-        ttk.Button(env_rows_frame, text="Xóa", style="Secondary.TButton", command=lambda i=idx: _clear_store_env_slot(i)).grid(
+        ttk.Button(env_rows_frame, text="Xóa", style="Secondary.TButton", command=lambda i=idx: _clear_store_env_slot(i, False)).grid(
+            row=base_r + 1, column=2, sticky="e"
+        )
+
+    ttk.Separator(store_env_frame, orient="horizontal").grid(row=5, column=0, sticky="ew", pady=(10, 6))
+    ttk.Label(store_env_frame, text="3 cặp Tên Base URL & Địa chỉ Endpoint (http:// hoặc https://):", font=font_bold, foreground="#334155", background="#FFFFFF").grid(
+        row=6, column=0, sticky="w", pady=(0, 4)
+    )
+    env_url_rows_frame = ttk.Frame(store_env_frame)
+    env_url_rows_frame.grid(row=7, column=0, sticky="ew")
+    env_url_rows_frame.columnconfigure(1, weight=1)
+    for idx in range(store_env.SLOT_COUNT):
+        base_r = idx * 2
+        ttk.Label(env_url_rows_frame, textvariable=store_env_url_hint_vars[idx], font=font_hint, foreground="#64748B", background="#FFFFFF").grid(
+            row=base_r, column=0, columnspan=3, sticky="w", pady=(4 if idx > 0 else 0, 1)
+        )
+        ttk.Entry(env_url_rows_frame, textvariable=store_env_url_name_vars[idx], width=24).grid(row=base_r + 1, column=0, sticky="ew", padx=(0, 6))
+        ttk.Entry(env_url_rows_frame, textvariable=store_env_url_val_vars[idx]).grid(row=base_r + 1, column=1, sticky="ew", padx=(0, 6))
+        ttk.Button(env_url_rows_frame, text="Xóa", style="Secondary.TButton", command=lambda i=idx: _clear_store_env_slot(i, True)).grid(
             row=base_r + 1, column=2, sticky="e"
         )
 
     env_act_row = ttk.Frame(store_env_frame)
-    env_act_row.grid(row=5, column=0, sticky="ew", pady=(10, 0))
+    env_act_row.grid(row=8, column=0, sticky="ew", pady=(10, 0))
     env_act_row.columnconfigure(1, weight=1)
     ttk.Button(
         env_act_row,
@@ -1445,7 +1505,15 @@ def main():
             card.columnconfigure(0, weight=1)
             env_state = store_env.read_app_env_state(app_item, preferred_member=_current_store_member())
             key_cnt = int(env_state.get("configured_count", 0))
-            title_txt = app_item.get("name", "") + (" · Đã cài" if installed else "") + (f" · {key_cnt}/3 Key" if key_cnt > 0 else "")
+            url_cnt = int(env_state.get("configured_url_count", 0))
+            badges = []
+            if installed:
+                badges.append("Đã cài")
+            if key_cnt > 0:
+                badges.append(f"{key_cnt}/3 Key")
+            if url_cnt > 0:
+                badges.append(f"{url_cnt}/3 URL")
+            title_txt = app_item.get("name", "") + (f" · {' · '.join(badges)}" if badges else "")
             ttk.Label(card, text=title_txt, font=font_bold, foreground="#065F46" if installed else "#0F172A", background="#F8FAFC").grid(
                 row=0, column=0, sticky="w"
             )
@@ -1477,7 +1545,7 @@ def main():
                 ).pack(side="left", padx=(0, 4))
             ttk.Button(
                 act_wrap,
-                text=f"API Key ({key_cnt}/3)" if key_cnt > 0 else "API Key (.env)",
+                text="API Key & URL" if (key_cnt > 0 or url_cnt > 0) else "API Key & URL (.env)",
                 style="Secondary.TButton",
                 command=lambda item=app_item: open_store_env_editor(item),
             ).pack(side="left")
