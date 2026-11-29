@@ -641,13 +641,16 @@ def prepare_local_video(src_vid: Path, seconds: float, dest_mp4: Path, preset: d
 
 
 def hyperframes_bin() -> list:
+    hf_mjs = ROOT / "node_modules" / "hyperframes" / "bin" / "hyperframes.mjs"
+    if hf_mjs.is_file():
+        return [find_bin("node"), str(hf_mjs)]
     hf_js = ROOT / "node_modules" / "hyperframes" / "dist" / "cli.js"
     if hf_js.is_file():
         return [find_bin("node"), str(hf_js)]
     hf_cmd = ROOT / "node_modules" / ".bin" / ("hyperframes.cmd" if os.name == "nt" else "hyperframes")
     if hf_cmd.is_file():
         return [str(hf_cmd)]
-    return [find_bin("npx"), "--yes", "hyperframes@0.8.78"]
+    return [find_bin("npx"), "--yes", "hyperframes@0.9.106"]
 
 
 def build_reel(script_path: Path) -> dict:
@@ -839,9 +842,9 @@ def build_reel(script_path: Path) -> dict:
     if engine == "hyperframes":
         hf = hyperframes_bin()
         workers = min(4, max(2, (os.cpu_count() or 4) // 2))
-        r_val = subprocess.run(hf + ["validate"], cwd=str(ws), capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
+        r_val = subprocess.run(hf + ["lint"], cwd=str(ws), capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
         if r_val.returncode != 0:
-            raise RuntimeError(f"hyperframes validate failed: {(r_val.stderr or r_val.stdout)[-500:]}")
+            raise RuntimeError(f"hyperframes lint failed: {(r_val.stderr or r_val.stdout)[-500:]}")
         r_render = subprocess.run(
             hf + ["render", ".", "--workers", str(workers), "--quality", "looks", "--fps", "30",
                   "--no-browser-gpu", "--sdr", "-o", str(final_mp4)],
