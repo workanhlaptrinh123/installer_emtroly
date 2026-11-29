@@ -141,9 +141,9 @@ jobs:
         shell: powershell
         run: |
           $source = Get-Content -LiteralPath windows-installer\install-antigravity-codex.ps1 -Raw
-          $version = ([regex]::Match($source, "\$extensionVersion\s*=\s*'([^']+)'")).Groups[1].Value
-          $url = ([regex]::Match($source, "\$extensionUrl\s*=\s*'([^']+)'")).Groups[1].Value
-          $hash = ([regex]::Match($source, "\$extensionHash\s*=\s*'([^']+)'")).Groups[1].Value.ToLowerInvariant()
+          $version = ([regex]::Match($source, '\$extensionVersion\s*=\s*''([^'']+)''')).Groups[1].Value
+          $url = ([regex]::Match($source, '\$extensionUrl\s*=\s*''([^'']+)''')).Groups[1].Value
+          $hash = ([regex]::Match($source, '\$extensionHash\s*=\s*''([^'']+)''')).Groups[1].Value.ToLowerInvariant()
           if (-not $version -or -not $url -or $hash -notmatch '^[a-f0-9]{64}$') { throw 'Unable to resolve pinned Codex Extension metadata.' }
           $asset = Join-Path $PWD "release-assets\codex-extension-$version-win32-x64.vsix"
           $headers = @{
