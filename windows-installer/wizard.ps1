@@ -2409,6 +2409,10 @@ $script:storeInstallTimer = $null
 $script:storeInstallOutputBuffer = ''
 $script:storeInstallLastError = ''
 $script:storeInstallResult = $null
+$script:storeInstallStdoutTask = $null
+$script:storeInstallStderrTask = $null
+$script:storeInstallStdoutClosed = $false
+$script:storeInstallStderrClosed = $false
 
 $codexGuideText = "Hướng dẫn nhanh:`r`n1. Chọn thư mục cần chỉnh sửa (mặc định là thư mục trợ lý OpenClaw).`r`n2. Nhập yêu cầu bằng tiếng Việt vào ô phía trên (hoặc bấm 1 mẫu gợi ý).`r`n3. Bấm `"Thực hiện bằng Codex`" để Codex CLI tự đọc và sửa tệp giúp bạn."
 $codexDirBox.Text = Get-CodexDefaultWorkspace
@@ -3006,6 +3010,10 @@ function Stop-StoreVideoInstall {
   }
   $script:storeInstallConfigPath = ''
   $script:storeInstallOutputBuffer = ''
+  $script:storeInstallStdoutTask = $null
+  $script:storeInstallStderrTask = $null
+  $script:storeInstallStdoutClosed = $false
+  $script:storeInstallStderrClosed = $false
   if ($storeAppConfigInstallBtn) { $storeAppConfigInstallBtn.IsEnabled = $true }
   if ($storeAppConfigCloseBtn) { $storeAppConfigCloseBtn.IsEnabled = $true }
 }
@@ -3020,6 +3028,10 @@ function Complete-StoreVideoInstall([bool]$Ok, [string]$ErrorMessage = '') {
   }
   $script:storeInstallConfigPath = ''
   $script:storeInstallOutputBuffer = ''
+  $script:storeInstallStdoutTask = $null
+  $script:storeInstallStderrTask = $null
+  $script:storeInstallStdoutClosed = $false
+  $script:storeInstallStderrClosed = $false
   if ($storeAppConfigInstallBtn) { $storeAppConfigInstallBtn.IsEnabled = $true }
   if ($storeAppConfigCloseBtn) { $storeAppConfigCloseBtn.IsEnabled = $true }
   $storeAppConfigProgressBar.Visibility = [System.Windows.Visibility]::Collapsed
@@ -3037,12 +3049,31 @@ function Read-StoreVideoInstallOutput {
   $proc = $script:storeInstallProcess
   if (-not $proc) { return }
   try {
-    $chunk = $proc.StandardOutput.ReadExisting()
-    if ($chunk) { $script:storeInstallOutputBuffer += $chunk }
-    $errChunk = $proc.StandardError.ReadExisting()
-    if ($errChunk) { $script:storeInstallLastError = $errChunk.Trim() }
-    if ($proc.HasExited -and $script:storeInstallOutputBuffer.Trim()) {
-      $script:storeInstallOutputBuffer += "`n"
+    # StreamReader has no ReadExisting method in Windows PowerShell. Poll
+    # asynchronous line reads so the WPF dispatcher stays responsive.
+    if (-not $script:storeInstallStdoutClosed -and -not $script:storeInstallStdoutTask) {
+      $script:storeInstallStdoutTask = $proc.StandardOutput.ReadLineAsync()
+    }
+    if ($script:storeInstallStdoutTask -and $script:storeInstallStdoutTask.IsCompleted) {
+      $line = $script:storeInstallStdoutTask.Result
+      $script:storeInstallStdoutTask = $null
+      if ($null -eq $line) {
+        $script:storeInstallStdoutClosed = $true
+      } else {
+        $script:storeInstallOutputBuffer += $line + "`n"
+      }
+    }
+    if (-not $script:storeInstallStderrClosed -and -not $script:storeInstallStderrTask) {
+      $script:storeInstallStderrTask = $proc.StandardError.ReadLineAsync()
+    }
+    if ($script:storeInstallStderrTask -and $script:storeInstallStderrTask.IsCompleted) {
+      $errLine = $script:storeInstallStderrTask.Result
+      $script:storeInstallStderrTask = $null
+      if ($null -eq $errLine) {
+        $script:storeInstallStderrClosed = $true
+      } elseif ($errLine.Trim()) {
+        $script:storeInstallLastError += $errLine.Trim() + "`n"
+      }
     }
     while ($script:storeInstallOutputBuffer.Contains("`n")) {
       $line = $script:storeInstallOutputBuffer.Substring(0, $script:storeInstallOutputBuffer.IndexOf("`n")).Trim()
@@ -3062,7 +3093,7 @@ function Read-StoreVideoInstallOutput {
         }
       } catch { }
     }
-    if ($proc.HasExited) {
+    if ($proc.HasExited -and $script:storeInstallStdoutClosed -and $script:storeInstallStderrClosed) {
       $result = $script:storeInstallResult
       $script:storeInstallResult = $null
       $ok = ($result -and [bool]$result.ok -and $proc.ExitCode -eq 0)
@@ -3108,6 +3139,10 @@ function Start-StoreVideoInstall {
     $script:storeInstallOutputBuffer = ''
     $script:storeInstallLastError = ''
     $script:storeInstallResult = $null
+    $script:storeInstallStdoutTask = $null
+    $script:storeInstallStderrTask = $null
+    $script:storeInstallStdoutClosed = $false
+    $script:storeInstallStderrClosed = $false
     if (-not $script:storeInstallTimer) {
       $script:storeInstallTimer = New-Object System.Windows.Threading.DispatcherTimer
       $script:storeInstallTimer.Interval = [TimeSpan]::FromMilliseconds(150)
