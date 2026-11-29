@@ -11,7 +11,20 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'windows-installer/install-antigravity-codex.ps1'
 REPAIR = ROOT / 'windows-installer/repair-antigravity-shortcut.ps1'
-PWSH = os.environ.get('PWSH') or shutil.which('pwsh')
+
+
+def _resolve_powershell():
+    configured = os.environ.get('PWSH')
+    if configured:
+        return configured
+    if os.name == 'nt':
+        system_powershell = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        if system_powershell.is_file():
+            return str(system_powershell)
+    return shutil.which('pwsh')
+
+
+PWSH = _resolve_powershell()
 
 
 class EditorContractTests(unittest.TestCase):
@@ -304,7 +317,7 @@ if (Test-GoogleAuthenticodeSignature -Path $source -ExpectedHash $hash) { throw 
 function global:Get-AuthenticodeSignature { param($LiteralPath) return @{ Status = 'Valid'; SignerCertificate = @{ Subject = 'CN=Not Google' } } }
 if (Test-GoogleAuthenticodeSignature -Path $source -ExpectedHash $hash) { throw 'non-google-file-accepted' }
 ''', encoding='utf-8')
-            result = subprocess.run([PWSH, '-NoLogo', '-NoProfile', '-File', str(driver),
+            result = subprocess.run([PWSH, '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(driver),
                                      '-ModulePath', str(MODULE), '-Directory', str(temp)],
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -325,15 +338,14 @@ $ErrorActionPreference = 'Stop'
 $env:OS = 'Windows_NT'
 $env:LOCALAPPDATA = Join-Path $Directory 'local'
 $env:TEMP = $Directory
-$env:SystemRoot = Join-Path $Directory 'windows'
+$env:SystemRoot = [Environment]::GetEnvironmentVariable('SystemRoot')
 $env:TEST_DESKTOP = Join-Path $Directory 'desktop'
 $env:ProgramFiles = ''
 ${env:ProgramFiles(x86)} = ''
 $old = Join-Path $env:LOCALAPPDATA 'Programs\Antigravity IDE'
 $selected = Join-Path $Directory 'existing\Antigravity IDE'
-foreach ($path in @($old, $env:TEST_DESKTOP, (Join-Path $env:SystemRoot 'System32'), (Join-Path $selected 'bin'), (Join-Path $selected 'resources\app'))) { [void](New-Item -ItemType Directory -Force -Path $path) }
+foreach ($path in @($old, $env:TEST_DESKTOP, (Join-Path $selected 'bin'), (Join-Path $selected 'resources\app'))) { [void](New-Item -ItemType Directory -Force -Path $path) }
 [IO.File]::WriteAllText((Join-Path $old 'keep.txt'), 'keep')
-[IO.File]::WriteAllText((Join-Path $env:SystemRoot 'System32\wscript.exe'), 'fixture')
 [IO.File]::WriteAllText((Join-Path $selected 'Antigravity IDE.exe'), 'fixture')
 [IO.File]::WriteAllText((Join-Path $selected 'bin\antigravity-ide.cmd'), 'fixture')
 [IO.File]::WriteAllText((Join-Path $selected 'resources\app\product.json'), '{"applicationName":"antigravity-ide","version":"1.107.0"}')
@@ -356,7 +368,7 @@ try { & $ModulePath -Settings $settings -StatusFile $status -CheckOnly; throw 'd
 $global:fixtureRegistry = @([pscustomobject]@{DisplayName='Antigravity IDE'; InstallLocation=''; DisplayIcon=''; UninstallString=''; PSChildName='fixture'})
 try { & $ModulePath -Settings $settings -StatusFile $status -CheckOnly; throw 'did-not-detect-ambiguous' } catch { if ($_.Exception.Message -ne 'editor-registry-ambiguous') { throw } }
 ''', encoding='utf-8-sig')
-            result = subprocess.run([PWSH, '-NoLogo', '-NoProfile', '-File', str(driver),
+            result = subprocess.run([PWSH, '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(driver),
                                      '-ModulePath', str(module), '-Directory', str(temp)],
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
