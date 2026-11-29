@@ -906,7 +906,7 @@ def build_auto_heal_prompt(
         "THÔNG SỐ CÀI ĐẶT:\n"
         f"- Hệ điều hành: {sys_label}\n"
         f"- Thư mục người dùng: {home}\n"
-        f"- Thư mục trợ lý OpenClaw: {root or (home / ('.openclaw-member-' + str(values.get('member', 'emtroly'))))}\n"
+        f"- Thư mục Em Trợ Lý (OpenClaw runtime): {root or (home / ('.openclaw-member-' + str(values.get('member', 'emtroly'))))}\n"
         f"- Thư mục bộ nguồn (source): {source}\n"
         f"- Thư mục môi trường riêng: {data_root(home)}\n"
         f"- Tên tài khoản Telegram: {values.get('member', 'emtroly')}\n"

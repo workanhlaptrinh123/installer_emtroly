@@ -71,6 +71,135 @@ class MakeReelEnvTests(unittest.TestCase):
         texts = [c[2] for c in chunks]
         self.assertEqual(texts, ["Kết nối Zalo cá nhân,", "quét mã là chạy ngay."])
 
+    def test_build_reel_synthesizes_single_audio_track_never_per_scene_concat(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            work_dir = tmp_path / "work"
+            outbound_dir = tmp_path / "outbound"
+            cache_dir = tmp_path / "cache"
+            assets_dir = tmp_path / "assets"
+            assets_dir.mkdir(parents=True)
+            img_paths = []
+            for idx in range(3):
+                p = assets_dir / f"img{idx + 1}.png"
+                p.write_bytes(b"fake-png")
+                img_paths.append(p)
+
+            script_file = tmp_path / "script.json"
+            script_file.write_text(
+                json.dumps(
+                    {
+                        "job_id": "single-voice-test",
+                        "version": "v1",
+                        "title": "Demo single voice",
+                        "caption": "Caption demo",
+                        "voice": "vi-VN-NamMinhNeural",
+                        "scenes": [
+                            {"voice": "Cảnh một giới thiệu trợ lý.", "text": "Cảnh 1", "image": str(img_paths[0])},
+                            {"voice": "Cảnh hai kết nối nhanh.", "image": str(img_paths[1])},
+                            {"voice": "Cảnh ba hoàn tất tự động.", "image": str(img_paths[2])},
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            tts_calls = []
+            render_calls = []
+
+            async def fake_edge_once(text, voice, rate):
+                tts_calls.append((text, voice, rate))
+                cues = [
+                    (0.0, 2.2, "Cảnh một giới thiệu trợ lý."),
+                    (2.2, 4.4, "Cảnh hai kết nối nhanh."),
+                    (4.4, 7.0, "Cảnh ba hoàn tất tự động."),
+                ]
+                return b"FAKE_MP3_BYTES", cues
+
+            def fake_render_fast_reel(**kwargs):
+                render_calls.append(kwargs)
+                kwargs["final_mp4"].write_bytes(b"FAKE_FINAL_MP4")
+
+            fake_probe = {
+                "streams": [
+                    {"codec_type": "video", "width": 1080, "height": 1920},
+                    {"codec_type": "audio", "codec_name": "aac"},
+                ],
+                "format": {"duration": "7.25"},
+            }
+
+            with mock.patch.object(make_reel, "WORK_DIR", work_dir), \
+                 mock.patch.object(make_reel, "OUTBOUND_DIR", outbound_dir), \
+                 mock.patch.object(make_reel, "CACHE_DIR", cache_dir), \
+                 mock.patch.object(make_reel, "_synth_edge_once", side_effect=fake_edge_once), \
+                 mock.patch.object(make_reel, "media_duration", return_value=7.0), \
+                 mock.patch.object(make_reel, "find_bin", return_value="ffmpeg"), \
+                 mock.patch.object(make_reel, "image_to_clip", side_effect=lambda src, dur, dest, preset: dest.write_bytes(b"clip")), \
+                 mock.patch.object(make_reel, "ffprobe_info", return_value=fake_probe), \
+                 mock.patch.object(make_reel.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="", stderr="")), \
+                 mock.patch("fast_renderer.render_fast_reel", side_effect=fake_render_fast_reel):
+                result = make_reel.build_reel(script_file)
+
+            self.assertTrue(result["ok"])
+            self.assertEqual(len(tts_calls), 1, f"Expected exact 1 TTS call for full narration, got {len(tts_calls)}")
+            self.assertEqual(tts_calls[0][1], "vi-VN-NamMinhNeural")
+            ws = work_dir / "workspaces" / "single-voice-test-v1"
+            self.assertTrue((ws / "input" / "voice.mp3").is_file())
+            self.assertTrue((ws / "input" / "voice.srt").is_file())
+            self.assertFalse((ws / "input" / "voice-1.mp3").exists())
+            self.assertFalse((ws / "input" / "voice-2.mp3").exists())
+            self.assertFalse((ws / "input" / "voice-3.mp3").exists())
+            html_txt = (ws / "index.html").read_text(encoding="utf-8")
+            self.assertIn('src="input/voice.mp3"', html_txt)
+            self.assertNotIn("voice-1.mp3", html_txt)
+            self.assertEqual(len(render_calls), 1)
+            tl = render_calls[0]["timeline"]
+            self.assertEqual([t["start"] for t in tl], [0.0, 2.2, 4.4])
+            self.assertAlmostEqual(sum(t["duration"] for t in tl), 7.25, places=2)
+
+    def test_fast_renderer_uses_single_audio_stream_without_audio_concat(self):
+        font = VIDEO_FACTORY_DIR / "assets" / "fonts" / "BeVietnamPro-Bold.ttf"
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "ws"
+            (ws / "input").mkdir(parents=True)
+            for idx in range(1, 3):
+                (ws / "input" / f"scene-{idx}.mp4").write_bytes(b"v")
+            (ws / "input" / "voice.mp3").write_bytes(b"single-audio")
+            final_mp4 = Path(tmp) / "final.mp4"
+            captured = {}
+
+            def fake_run(cmd, **_kwargs):
+                if "-filter_complex" in cmd:
+                    captured["cmd"] = cmd
+                    final_mp4.write_bytes(b"ok")
+                return mock.Mock(returncode=0, stdout="", stderr="")
+
+            with mock.patch.object(fast_renderer, "_detect_best_h264_encoder", return_value=["-c:v", "libx264"]), \
+                 mock.patch.object(fast_renderer.subprocess, "run", side_effect=fake_run):
+                fast_renderer.render_fast_reel(
+                    ffmpeg="ffmpeg",
+                    ws=ws,
+                    timeline=[
+                        {"index": 1, "scene": {"text": "Hook"}, "start": 0.0, "duration": 2.0},
+                        {"index": 2, "scene": {}, "start": 2.0, "duration": 2.5},
+                    ],
+                    total_duration=4.5,
+                    w=1080,
+                    h=1920,
+                    title="Demo",
+                    font_bold=font,
+                    final_mp4=final_mp4,
+                    cues=[(0.0, 2.0, "Câu một."), (2.0, 4.2, "Câu hai.")],
+                )
+
+            cmd = captured["cmd"]
+            fc = cmd[cmd.index("-filter_complex") + 1]
+            self.assertIn(str(ws / "input" / "voice.mp3"), cmd)
+            self.assertNotIn("voice-1.mp3", " ".join(cmd))
+            self.assertNotIn("a=1[amaster]", fc)
+            self.assertIn("[2:a]apad,atrim=0:4.500", fc)
+
 
 if __name__ == "__main__":
     unittest.main()

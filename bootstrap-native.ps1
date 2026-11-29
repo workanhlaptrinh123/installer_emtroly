@@ -1,10 +1,10 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
   [Parameter(Mandatory=$true)][string]$BundleUrl,
   [Parameter(Mandatory=$true)][string]$Sha256,
   [Parameter(Mandatory=$true)][string]$Name,
   [string]$OwnerIds = '',
-  [string]$GroupId = '', [string]$AssistantName = 'Trợ lý OpenClaw', [string]$BaseUrl = 'https://provider.example/v1', [string]$Model = '',
+  [string]$GroupId = '', [string]$AssistantName = 'Em Trợ Lý', [string]$BaseUrl = 'https://provider.example/v1', [string]$Model = '',
   [string]$Profile = 'basic-assistant-full', [string[]]$Modules = @(), [switch]$FullBundle,
   [string]$QrOwnerId = '',
   [ValidateSet('auto','new','upgrade')][string]$InstallMode = 'auto',

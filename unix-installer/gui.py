@@ -13,6 +13,8 @@ import tempfile
 import threading
 import time
 
+import store_env
+
 
 def run_helper():
     from python_exec import restore_library_path
@@ -379,7 +381,7 @@ def main():
 
     connect_fields = [
         ("member", "Tên định danh (chữ thường/số)", "emtroly", False),
-        ("assistant_name", "Tên hiển thị trợ lý", "Trợ lý OpenClaw", False),
+        ("assistant_name", "Tên hiển thị trợ lý", "Em Trợ Lý", False),
         ("telegram_token", "Telegram Bot Token", "", True),
         ("ai_api_key", "Provider API Key", "", True),
         ("owner_ids", "Telegram Owner IDs (dấu phẩy)", "", False),
@@ -608,7 +610,7 @@ def main():
         stop_qr_session()
         inst_root = find_installed_instance_root(variables["member"].get().strip() or "emtroly")
         if not inst_root:
-            messagebox.showwarning("Chưa cài đặt", "Hãy hoàn tất cài đặt trợ lý OpenClaw trước khi quét QR Zalo.")
+            messagebox.showwarning("Chưa cài đặt", "Hãy hoàn tất cài đặt Em Trợ Lý trước khi quét QR Zalo.")
             return
         node_bin = find_node_binary()
         bridge_mjs = source / "windows-installer/zalo-qr-session.mjs"
@@ -967,7 +969,7 @@ def main():
         ("codex-cli", "1. Codex CLI riêng (codex)", "Cài đặt và cấu hình lệnh codex chuẩn codex.anhlaptrinh.vn/v1 (~20 giây, không cần Telegram)."),
         ("antigravity-ide", "2. Antigravity IDE riêng", "Kiểm tra Antigravity IDE trên máy, gỡ quarantine macOS và tạo hồ sơ khởi chạy riêng."),
         ("codex-extension", "3. Codex Extension trong Antigravity", "Cài tiện ích openai.chatgpt vào Antigravity IDE riêng và tạo lối tắt EmTroLy - Antigravity."),
-        ("openclaw", "4. Trợ lý OpenClaw riêng (+ Zalo tùy chọn)", "Cài Node.js, Python, FFmpeg, OpenClaw 2026.11.4 & Gateway (cần điền Telegram ở Tab 1)."),
+        ("openclaw", "4. Em Trợ Lý (OpenClaw & Zalo tùy chọn)", "Cài Node.js, Python, FFmpeg, OpenClaw 2026.11.4 & Gateway (cần điền Telegram ở Tab 1)."),
     ]
     mod_single_btns = {}
     mod_installed_flags = {}
@@ -1115,7 +1117,7 @@ def main():
     # TAB STORE: EXTENSIBLE APP CATALOG (Driven by profiles/apps-catalog.json)
     # =========================================================================
     tab_store.columnconfigure(0, weight=1)
-    tab_store.rowconfigure(3, weight=1)
+    tab_store.rowconfigure(4, weight=1)
 
     store_hdr = ttk.Frame(tab_store, style="Card.TFrame")
     store_hdr.grid(row=0, column=0, sticky="ew", pady=(0, 8))
@@ -1133,12 +1135,181 @@ def main():
     store_combo_frame = tk.Frame(tab_store, bg="#EFF6FF", bd=1, relief="solid", padx=14, pady=10)
     store_combo_frame.grid(row=2, column=0, sticky="ew", pady=(0, 10))
     store_combo_frame.columnconfigure(0, weight=1)
+
+    store_env_frame = tk.Frame(tab_store, bg="#FFFFFF", bd=1, relief="solid", padx=14, pady=12)
+    store_env_frame.grid(row=3, column=0, sticky="ew", pady=(0, 10))
+    store_env_frame.columnconfigure(0, weight=1)
+    store_env_frame.grid_remove()
+
     store_cards_frame = ttk.Frame(tab_store, style="Card.TFrame")
-    store_cards_frame.grid(row=3, column=0, sticky="nsew")
+    store_cards_frame.grid(row=4, column=0, sticky="nsew")
     store_cards_frame.columnconfigure(0, weight=1)
     store_cards_frame.columnconfigure(1, weight=1)
 
     store_active_cat = {"id": "all"}
+    store_env_ctx = {"app": None, "loaded_names": []}
+    store_env_title_var = tk.StringVar(value="API Key ứng dụng (.env)")
+    store_env_path_var = tk.StringVar(value="")
+    store_env_status_var = tk.StringVar(value="")
+    store_env_show_var = tk.BooleanVar(value=False)
+    store_env_name_vars = [tk.StringVar(value="") for _ in range(store_env.SLOT_COUNT)]
+    store_env_val_vars = [tk.StringVar(value="") for _ in range(store_env.SLOT_COUNT)]
+    store_env_hint_vars = [tk.StringVar(value=f"API Key {i + 1}") for i in range(store_env.SLOT_COUNT)]
+    store_env_val_entries = []
+
+    def _current_store_member():
+        return variables["member"].get().strip() or "emtroly"
+
+    def _open_store_env_folder():
+        raw_p = store_env_path_var.get().strip()
+        if not raw_p:
+            return
+        folder = Path(raw_p).parent
+        try:
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if sys.platform == "darwin":
+                subprocess.Popen(["open", str(folder)])
+            elif sys.platform.startswith("win"):
+                os.startfile(str(folder))  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen(["xdg-open", str(folder)])
+        except Exception as exc:
+            messagebox.showerror("Không thể mở thư mục", f"Không mở được {folder}: {exc}")
+
+    def _toggle_store_env_reveal(*_args):
+        mask = "" if store_env_show_var.get() else "*"
+        for ent in store_env_val_entries:
+            ent.configure(show=mask)
+
+    def _close_store_env_editor():
+        store_env_ctx["app"] = None
+        store_env_ctx["loaded_names"] = []
+        store_env_frame.grid_remove()
+
+    def open_store_env_editor(app_item):
+        if not app_item:
+            return
+        store_env_ctx["app"] = app_item
+        state = store_env.read_app_env_state(app_item, preferred_member=_current_store_member())
+        store_env_ctx["loaded_names"] = list(state["loaded_slot_names"])
+        store_env_title_var.set(f"API Key (.env) · {app_item.get('name', app_item.get('id', ''))}")
+        store_env_path_var.set(str(state["env_path"]))
+        for idx, slot in enumerate(state["slots"]):
+            store_env_hint_vars[idx].set(str(slot["label"]))
+            store_env_name_vars[idx].set(str(slot["key_name"]))
+            store_env_val_vars[idx].set(str(slot["key_value"]))
+        _toggle_store_env_reveal()
+        if state["exists"]:
+            store_env_status_var.set(
+                f"Đã nạp từ .env ({state['configured_count']}/3 khóa). Có thể sửa Tên API Key hoặc thay đổi mã bất kỳ lúc nào rồi bấm Lưu."
+            )
+            store_env_status_lbl.configure(foreground="#047857")
+        else:
+            store_env_status_var.set(
+                "Chưa có tệp .env. Nhập API Key cần dùng (không bắt buộc điền đủ cả 3) rồi bấm Lưu để tự động tạo tệp .env."
+            )
+            store_env_status_lbl.configure(foreground="#2563EB")
+        store_env_frame.grid()
+
+    def _clear_store_env_slot(slot_idx):
+        if 0 <= slot_idx < len(store_env_val_vars):
+            store_env_val_vars[slot_idx].set("")
+            store_env_status_lbl.configure(foreground="#B45309")
+            store_env_status_var.set(f"Đã xóa giá trị dòng số {slot_idx + 1}. Bấm 'Lưu & Cập nhật (.env)' để ghi vào tệp .env.")
+
+    def _save_store_env_slots():
+        app_item = store_env_ctx.get("app")
+        if not app_item:
+            return
+        payload = [
+            {"key_name": store_env_name_vars[i].get(), "key_value": store_env_val_vars[i].get()}
+            for i in range(store_env.SLOT_COUNT)
+        ]
+        try:
+            saved = store_env.save_app_env_slots(
+                app_item,
+                payload,
+                previous_slot_names=store_env_ctx.get("loaded_names") or [],
+                preferred_member=_current_store_member(),
+            )
+        except ValueError as exc:
+            store_env_status_lbl.configure(foreground="#B91C1C")
+            store_env_status_var.set(f"Không thể lưu: {exc}")
+            messagebox.showerror("Dữ liệu API Key chưa hợp lệ", str(exc))
+            return
+        except Exception as exc:
+            store_env_status_lbl.configure(foreground="#B91C1C")
+            store_env_status_var.set(f"Lỗi khi ghi .env: {exc}")
+            messagebox.showerror("Không thể lưu .env", str(exc))
+            return
+
+        store_env_ctx["loaded_names"] = list(saved["loaded_slot_names"])
+        store_env_path_var.set(str(saved["env_path"]))
+        for idx, slot in enumerate(saved["slots"]):
+            store_env_name_vars[idx].set(str(slot["key_name"]))
+            store_env_val_vars[idx].set(str(slot["key_value"]))
+        store_env_status_lbl.configure(foreground="#047857")
+        store_env_status_var.set(f"✓ Đã lưu {saved['configured_count']}/3 API Key vào {saved['env_path']}.")
+        refresh_store_view()
+
+    env_top = ttk.Frame(store_env_frame)
+    env_top.grid(row=0, column=0, sticky="ew")
+    env_top.columnconfigure(0, weight=1)
+    ttk.Label(env_top, textvariable=store_env_title_var, font=font_bold, foreground="#0F172A", background="#FFFFFF").grid(
+        row=0, column=0, sticky="w"
+    )
+    ttk.Button(env_top, text="Đóng", style="Secondary.TButton", command=_close_store_env_editor).grid(row=0, column=1, sticky="e")
+
+    env_path_row = ttk.Frame(store_env_frame)
+    env_path_row.grid(row=1, column=0, sticky="ew", pady=(6, 4))
+    env_path_row.columnconfigure(1, weight=1)
+    ttk.Label(env_path_row, text="Tệp .env:", font=font_hint, foreground="#475569", background="#FFFFFF").grid(
+        row=0, column=0, sticky="w", padx=(0, 6)
+    )
+    ttk.Entry(env_path_row, textvariable=store_env_path_var, state="readonly").grid(row=0, column=1, sticky="ew", padx=(0, 6))
+    ttk.Button(env_path_row, text="Mở thư mục", style="Secondary.TButton", command=_open_store_env_folder).grid(row=0, column=2, sticky="e")
+
+    store_env_status_lbl = ttk.Label(store_env_frame, textvariable=store_env_status_var, font=font_hint, foreground="#2563EB", background="#FFFFFF", wraplength=640)
+    store_env_status_lbl.grid(row=2, column=0, sticky="w", pady=(2, 6))
+
+    env_hdr_row = ttk.Frame(store_env_frame)
+    env_hdr_row.grid(row=3, column=0, sticky="ew", pady=(0, 4))
+    env_hdr_row.columnconfigure(0, weight=1)
+    ttk.Label(env_hdr_row, text="3 cặp Tên API Key & Mã API Key (lưu vào .env):", font=font_bold, foreground="#334155", background="#FFFFFF").grid(
+        row=0, column=0, sticky="w"
+    )
+    ttk.Checkbutton(env_hdr_row, text="Hiện mã API Key", variable=store_env_show_var, command=_toggle_store_env_reveal).grid(
+        row=0, column=1, sticky="e"
+    )
+
+    env_rows_frame = ttk.Frame(store_env_frame)
+    env_rows_frame.grid(row=4, column=0, sticky="ew")
+    env_rows_frame.columnconfigure(1, weight=1)
+    for idx in range(store_env.SLOT_COUNT):
+        base_r = idx * 2
+        ttk.Label(env_rows_frame, textvariable=store_env_hint_vars[idx], font=font_hint, foreground="#64748B", background="#FFFFFF").grid(
+            row=base_r, column=0, columnspan=3, sticky="w", pady=(4 if idx > 0 else 0, 1)
+        )
+        ttk.Entry(env_rows_frame, textvariable=store_env_name_vars[idx], width=24).grid(row=base_r + 1, column=0, sticky="ew", padx=(0, 6))
+        val_ent = ttk.Entry(env_rows_frame, textvariable=store_env_val_vars[idx], show="*")
+        val_ent.grid(row=base_r + 1, column=1, sticky="ew", padx=(0, 6))
+        store_env_val_entries.append(val_ent)
+        ttk.Button(env_rows_frame, text="Xóa", style="Secondary.TButton", command=lambda i=idx: _clear_store_env_slot(i)).grid(
+            row=base_r + 1, column=2, sticky="e"
+        )
+
+    env_act_row = ttk.Frame(store_env_frame)
+    env_act_row.grid(row=5, column=0, sticky="ew", pady=(10, 0))
+    env_act_row.columnconfigure(1, weight=1)
+    ttk.Button(
+        env_act_row,
+        text="Tải lại từ .env",
+        style="Secondary.TButton",
+        command=lambda: open_store_env_editor(store_env_ctx.get("app")),
+    ).grid(row=0, column=0, sticky="w")
+    ttk.Button(env_act_row, text="Lưu & Cập nhật (.env)", style="Primary.TButton", command=_save_store_env_slots).grid(
+        row=0, column=2, sticky="e"
+    )
 
     def load_store_catalog():
         for cand in (source / "profiles/apps-catalog.json", source / "apps-catalog.json"):
@@ -1272,16 +1443,18 @@ def main():
             card = tk.Frame(store_cards_frame, bg="#F8FAFC", bd=1, relief="solid", padx=12, pady=10)
             card.grid(row=r_idx, column=c_idx, sticky="nsew", padx=(0, 6) if c_idx == 0 else (6, 0), pady=4)
             card.columnconfigure(0, weight=1)
-            title_txt = app_item.get("name", "") + (" · Đã cài" if installed else "")
+            env_state = store_env.read_app_env_state(app_item, preferred_member=_current_store_member())
+            key_cnt = int(env_state.get("configured_count", 0))
+            title_txt = app_item.get("name", "") + (" · Đã cài" if installed else "") + (f" · {key_cnt}/3 Key" if key_cnt > 0 else "")
             ttk.Label(card, text=title_txt, font=font_bold, foreground="#065F46" if installed else "#0F172A", background="#F8FAFC").grid(
                 row=0, column=0, sticky="w"
             )
-            ttk.Label(card, text=app_item.get("description", ""), font=font_hint, foreground="#64748B", background="#F8FAFC", wraplength=270).grid(
-                row=1, column=0, sticky="w", pady=(2, 0)
+            ttk.Label(card, text=app_item.get("description", ""), font=font_hint, foreground="#64748B", background="#F8FAFC", wraplength=320).grid(
+                row=1, column=0, sticky="w", pady=(2, 8)
             )
+            act_wrap = ttk.Frame(card)
+            act_wrap.grid(row=2, column=0, sticky="e")
             if installed:
-                act_wrap = ttk.Frame(card)
-                act_wrap.grid(row=0, column=1, rowspan=2, sticky="e", padx=(8, 0))
                 ttk.Button(
                     act_wrap,
                     text="Mở",
@@ -1293,15 +1466,21 @@ def main():
                     text="Cập nhật",
                     style="Secondary.TButton",
                     command=lambda item=app_item: invoke_store_app(item, True, force_reinstall=True),
-                ).pack(side="left")
+                ).pack(side="left", padx=(0, 4))
             else:
                 btn_lbl = "Chi tiết" if app_item.get("action_type") == "coming_soon" else "Cài đặt"
                 ttk.Button(
-                    card,
+                    act_wrap,
                     text=btn_lbl,
                     style="Secondary.TButton",
                     command=lambda item=app_item: invoke_store_app(item, False),
-                ).grid(row=0, column=1, rowspan=2, sticky="e", padx=(8, 0))
+                ).pack(side="left", padx=(0, 4))
+            ttk.Button(
+                act_wrap,
+                text=f"API Key ({key_cnt}/3)" if key_cnt > 0 else "API Key (.env)",
+                style="Secondary.TButton",
+                command=lambda item=app_item: open_store_env_editor(item),
+            ).pack(side="left")
             shown += 1
         if shown == 0:
             ttk.Label(store_cards_frame, text="Không tìm thấy ứng dụng phù hợp.", style="Hint.TLabel", padding=14).grid(
@@ -1517,7 +1696,7 @@ def main():
                 if st.get("connected") is True:
                     qr_canvas_lbl.configure(image="", text="✓ ĐÃ KẾT NỐI ZALO\nTRỰC TUYẾN!", fg="#065F46", bg="#ECFDF5")
                     stop_qr_session()
-                    messagebox.showinfo("Đăng nhập Zalo thành công", "Trợ lý OpenClaw đã kết nối Zalo cá nhân thành công!")
+                    messagebox.showinfo("Đăng nhập Zalo thành công", "Em Trợ Lý đã kết nối Zalo cá nhân thành công!")
 
         while True:
             try:
@@ -1621,7 +1800,7 @@ def main():
             "Xác nhận Reset cài lại từ đầu (Như máy mới)",
             "Bạn có chắc chắn muốn RESET CÀI LẠI TỪ ĐẦU toàn bộ ứng dụng Em Trợ Lý không?\n\n"
             "Thao tác này sẽ đưa máy về trạng thái trắng tinh 100% như người mới chưa từng cài đặt:\n"
-            "• Dừng dịch vụ nền và xóa toàn bộ Trợ lý OpenClaw, Telegram & Zalo\n"
+            "• Dừng dịch vụ nền và xóa toàn bộ Em Trợ Lý (OpenClaw), Telegram & Zalo\n"
             "• Xóa sạch Codex CLI, cấu hình Antigravity & Extension riêng, gói môi trường tải riêng và lối tắt\n"
             "• Xóa toàn bộ thông số lưu nháp và khóa kích hoạt bản quyền trên máy",
         ):
@@ -1631,7 +1810,7 @@ def main():
             uninstaller.factory_reset_emtroly()
             defaults = {
                 "member": "emtroly",
-                "assistant_name": "Trợ lý OpenClaw",
+                "assistant_name": "Em Trợ Lý",
                 "telegram_token": "",
                 "ai_api_key": "",
                 "owner_ids": "",
@@ -1754,7 +1933,7 @@ def main():
         if not messagebox.askyesno(
             "Xác nhận thoát bản quyền",
             "Bạn có muốn thoát bản quyền trên giao diện ứng dụng không?\n\n"
-            "(Các trợ lý OpenClaw / CLI đã cài trước đó vẫn chạy bình thường, nhưng bạn sẽ bắt buộc phải nhập lại Token codex.anhlaptrinh.vn để mở lại ứng dụng này.)",
+            "(Các dịch vụ Em Trợ Lý / CLI đã cài trước đó vẫn chạy bình thường, nhưng bạn sẽ bắt buộc phải nhập lại Token codex.anhlaptrinh.vn để mở lại ứng dụng này.)",
         ):
             return
         license_gate.sign_out_license()

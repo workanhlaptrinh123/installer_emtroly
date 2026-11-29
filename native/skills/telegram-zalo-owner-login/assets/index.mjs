@@ -409,7 +409,7 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal) {
         qrSent: Boolean(receipt),
         telegramMessageId: receipt,
         message: connected
-          ? "✅ Đăng nhập Zalo cá nhân thành công! Trợ lý OpenClaw đã kết nối Zalo và sẵn sàng nhận/gửi tin nhắn."
+          ? "✅ Đăng nhập Zalo cá nhân thành công! Em Trợ Lý đã kết nối Zalo và sẵn sàng nhận/gửi tin nhắn."
           : "Đã gửi ảnh mã QR vào Telegram của anh/chị, nhưng phiên chờ quét đã hết thời gian. Hãy gõ lại /zaloqr nếu cần tạo mã mới.",
       };
     }
@@ -487,7 +487,7 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal) {
       status: outcome.code === 0 ? "login_completed" : "qr_sent_not_logged_in",
       telegramMessageId: receipt,
       message: outcome.code === 0
-        ? "✅ Đăng nhập Zalo cá nhân thành công! Trợ lý OpenClaw đã kết nối Zalo và sẵn sàng hoạt động."
+        ? "✅ Đăng nhập Zalo cá nhân thành công! Em Trợ Lý đã kết nối Zalo và sẵn sàng hoạt động."
         : "Đã gửi ảnh QR có biên nhận, nhưng chưa xác minh đăng nhập; QR có thể hết hạn hoặc chưa được xác nhận.",
     };
   } catch (error) {

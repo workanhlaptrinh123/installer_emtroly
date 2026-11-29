@@ -63,7 +63,7 @@ function Get-EmTroLyInstalledState {
       OpenClawInstalled = $false
       Root              = $root
       AccountName       = 'emtroly'
-      AssistantName     = 'Trợ lý OpenClaw'
+      AssistantName     = 'Em Trợ Lý'
       BaseUrl           = 'https://codex.anhlaptrinh.vn/v1'
       Model             = 'gpt-6.2-sol'
       OwnerIds          = ''
@@ -79,7 +79,7 @@ function Get-EmTroLyInstalledState {
     }
   }
 
-  $assistantName = 'Trợ lý OpenClaw'
+  $assistantName = 'Em Trợ Lý'
   $baseUrl = 'https://codex.anhlaptrinh.vn/v1'
   $model = 'gpt-6.2-sol'
   $ownerIds = ''
@@ -611,7 +611,7 @@ function Invoke-ManageWorkerMain {
         Remove-EmTroLyDirectoryTree $depDir
       }
 
-      Write-ManageStatus $StatusPath 'Đang xóa sạch dữ liệu OpenClaw, Codex CLI, thông số lưu nháp và khóa kích hoạt trên máy...'
+      Write-ManageStatus $StatusPath 'Đang xóa sạch dữ liệu Em Trợ Lý (OpenClaw, Codex CLI, API Key ứng dụng), thông số lưu nháp và khóa kích hoạt trên máy...'
       if ($root -and (Test-Path -LiteralPath $root)) {
         Remove-EmTroLyDirectoryTree $root
         if (Test-Path -LiteralPath $root) { throw 'uninstall-cleanup-locked' }
@@ -663,7 +663,7 @@ function Invoke-ManageWorkerMain {
 
     if ($action -eq 'uninstall-instance') {
       if (-not (Test-Path -LiteralPath $root -PathType Container)) {
-        Write-ManageStatus $StatusPath 'Hoàn tất: Trên máy hiện không còn thư mục trợ lý OpenClaw — bạn có thể cài đặt mới ngay!'
+        Write-ManageStatus $StatusPath 'Hoàn tất: Trên máy hiện không còn thư mục Em Trợ Lý (OpenClaw) — bạn có thể cài đặt mới ngay!'
         exit 0
       }
       $rootItem = Get-Item -LiteralPath $root -Force -ErrorAction Stop
@@ -727,7 +727,7 @@ function Invoke-ManageWorkerMain {
         }
       }
 
-      Write-ManageStatus $StatusPath 'Đang dọn sạch thư mục trợ lý OpenClaw (giữ nguyên Antigravity & Codex để cài lại siêu nhanh)...'
+      Write-ManageStatus $StatusPath 'Đang dọn sạch thư mục Em Trợ Lý (giữ nguyên Antigravity & Codex để cài lại siêu nhanh)...'
       try {
         $cmdExeUn = Join-Path $env:SystemRoot 'System32\cmd.exe'
         if (Test-Path -LiteralPath $cmdExeUn -PathType Leaf) {
@@ -749,7 +749,7 @@ function Invoke-ManageWorkerMain {
         throw 'uninstall-cleanup-locked'
       }
 
-      Write-ManageStatus $StatusPath "Hoàn tất: Đã dừng dịch vụ, sao lưu cấu hình ($backupBase) và gỡ bỏ trợ lý OpenClaw sạch sẽ! Bạn có thể bấm Cài đặt mới ngay."
+      Write-ManageStatus $StatusPath "Hoàn tất: Đã dừng dịch vụ, sao lưu cấu hình ($backupBase) và gỡ bỏ Em Trợ Lý sạch sẽ! Bạn có thể bấm Cài đặt mới ngay."
       exit 0
     }
 
@@ -1316,7 +1316,7 @@ try {
       $targetVer = if ($verInfo -and $verInfo.TargetVersion) { [string]$verInfo.TargetVersion } else { '2026.11.4' }
       $curVer = if ($verInfo -and $verInfo.InstalledVersion) { [string]$verInfo.InstalledVersion } else { '' }
       if ($verInfo -and $verInfo.IsUpToDate) {
-        Write-ManageStatus $StatusPath "Hoàn tất: Trợ lý OpenClaw đã ở phiên bản mới nhất (v$curVer) — không cần nâng cấp."
+        Write-ManageStatus $StatusPath "Hoàn tất: Em Trợ Lý (OpenClaw) đã ở phiên bản mới nhất (v$curVer) — không cần nâng cấp."
         exit 0
       }
 
@@ -1462,7 +1462,7 @@ try {
         & $nodeExe $newCliEntry gateway restart *> $null
       }
       $fromLabel = if ($curVer) { "v$curVer " } else { '' }
-      Write-ManageStatus $StatusPath "Hoàn tất: Đã nâng cấp Trợ lý OpenClaw từ ${fromLabel}lên v$targetVer thành công (giữ nguyên cấu hình, Telegram & Zalo)!"
+      Write-ManageStatus $StatusPath "Hoàn tất: Đã nâng cấp Em Trợ Lý (OpenClaw) từ ${fromLabel}lên v$targetVer thành công (giữ nguyên cấu hình, Telegram & Zalo)!"
       exit 0
     }
   } catch {

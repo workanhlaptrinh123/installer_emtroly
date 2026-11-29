@@ -86,6 +86,7 @@ def main() -> int:
         yt_client_secret=str(config.get("yt_client_secret") or ""),
         yt_enabled=selected["youtube"],
         update_only=bool(config.get("update_only")),
+        api_keys=config.get("api_keys") if isinstance(config.get("api_keys"), list) else None,
     )
     ok = run_install(options, on_step, on_log)
     print(json.dumps({"type": "result", "ok": bool(ok)}, ensure_ascii=False), flush=True)

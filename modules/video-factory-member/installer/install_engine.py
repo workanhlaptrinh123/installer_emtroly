@@ -9,7 +9,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List
+from typing import Callable, Dict, List, Optional
 
 from codex_healer import auto_heal
 from openclaw_detect import OpenClawEnv
@@ -57,6 +57,8 @@ class InstallOptions:
     yt_enabled: bool = False
     # Reuse the existing runtime and only synchronize files/configuration.
     update_only: bool = False
+    # Optional extra API keys passed from Kho ung dung (.env slots)
+    api_keys: Optional[List[Dict[str, str]]] = None
 
 
 def extract_sheet_id(url_or_id: str) -> str:
@@ -86,6 +88,133 @@ def skill_src() -> Path:
 
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _resolve_staging_video_env_path() -> Optional[Path]:
+    """Locate pre-configured video-factory-ai .env written before Video Factory was installed."""
+    candidates: List[Path] = []
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app:
+        candidates.append(Path(local_app) / "EmTroLy" / "Apps" / "video-factory-ai" / ".env")
+    candidates.append(Path.home() / ".local" / "share" / "installer_emtroly" / "apps" / "video-factory-ai" / ".env")
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _format_env_value(value: str) -> str:
+    if "\r" in value or "\n" in value:
+        raise ValueError("Environment value cannot contain newlines")
+    if value == "":
+        return ""
+    if any(ch.isspace() or ch in '#"\'=\\' for ch in value):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return value
+
+
+def merge_video_factory_env_file(
+    env_path: Path,
+    extra_keys: Optional[List[Dict[str, str]]] = None,
+    codex_api_key: str = "",
+    pixabay_key: str = "",
+    seed_path: Optional[Path] = None,
+) -> bool:
+    """Merge Video Factory .env entries without wiping user-configured keys or # emtroly-slots metadata."""
+    env_key_re = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+    assign_re = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+    slot_meta_prefix = "# emtroly-slots:"
+
+    def read_lines(p: Optional[Path]) -> List[str]:
+        if p and p.is_file():
+            return p.read_text(encoding="utf-8", errors="ignore").splitlines()
+        return []
+
+    def parse_kv(raw_lines: List[str]) -> tuple[Dict[str, str], str]:
+        kv: Dict[str, str] = {}
+        meta = ""
+        for ln in raw_lines:
+            s = ln.strip()
+            if s.startswith(slot_meta_prefix):
+                meta = ln
+                continue
+            m = assign_re.match(s)
+            if m:
+                val = m.group(2).strip()
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+                    val = val[1:-1]
+                kv[m.group(1).strip()] = val
+        return kv, meta
+
+    primary_lines = read_lines(env_path)
+    seed_target = seed_path if seed_path is not None else _resolve_staging_video_env_path()
+    seed_lines = read_lines(seed_target) if seed_target != env_path else []
+
+    primary_kv, primary_meta = parse_kv(primary_lines)
+    seed_kv, seed_meta = parse_kv(seed_lines)
+
+    merged_updates: Dict[str, str] = {}
+    if isinstance(extra_keys, list):
+        for item in extra_keys:
+            if not isinstance(item, dict):
+                continue
+            k = str(item.get("name") or item.get("key") or "").strip()
+            v = str(item.get("value") or "").strip()
+            if k and v and env_key_re.fullmatch(k) and k not in primary_kv and "\r" not in v and "\n" not in v:
+                merged_updates[k] = v
+    for k, v in seed_kv.items():
+        if k not in primary_kv and v and "\r" not in v and "\n" not in v:
+            merged_updates[k] = v
+
+    if codex_api_key.strip() and "\r" not in codex_api_key and "\n" not in codex_api_key:
+        merged_updates["TOKEN_CODEX_API_KEY"] = codex_api_key.strip()
+    if pixabay_key.strip() and "\r" not in pixabay_key and "\n" not in pixabay_key:
+        merged_updates["PIXABAY_API_KEY"] = pixabay_key.strip()
+
+    if not primary_lines and not seed_lines and not merged_updates:
+        return False
+
+    base_lines = primary_lines if primary_lines else seed_lines
+    effective_meta = primary_meta or seed_meta
+    out_lines: List[str] = []
+    handled: set[str] = set()
+    wrote_meta = False
+
+    for ln in base_lines:
+        s = ln.strip()
+        if s.startswith(slot_meta_prefix):
+            if not wrote_meta:
+                out_lines.append(effective_meta or ln)
+                wrote_meta = True
+            continue
+        m = assign_re.match(s)
+        if m:
+            k = m.group(1).strip()
+            if k in handled:
+                continue
+            handled.add(k)
+            if k in merged_updates:
+                out_lines.append(f"{k}={_format_env_value(merged_updates[k])}")
+            else:
+                out_lines.append(ln)
+            continue
+        out_lines.append(ln)
+
+    if effective_meta and not wrote_meta:
+        out_lines.insert(0, effective_meta)
+    for k, v in merged_updates.items():
+        if k not in handled:
+            out_lines.append(f"{k}={_format_env_value(v)}")
+            handled.add(k)
+
+    while out_lines and out_lines[-1] == "":
+        out_lines.pop()
+    if not out_lines:
+        return False
+    env_path.parent.mkdir(parents=True, exist_ok=True)
+    env_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+    return True
 
 
 def _run(cmd, cwd=None, timeout=300, env=None):
@@ -460,20 +589,21 @@ def run_install(
                         encoding="utf-8",
                     )
 
-            # Write .env if Pixabay or Codex key provided
+            # Merge .env without overwriting pre-existing or custom 3-slot API keys
             if opts.install_video_core:
-                env_lines = []
                 if opts.api_key.strip():
-                    env_lines.append(f"TOKEN_CODEX_API_KEY={opts.api_key.strip()}")
+                    ps_val = opts.api_key.strip().replace("'", "''")
                     subprocess.run(
                         ["powershell", "-NoLogo", "-NoProfile", "-Command",
-                         f"[Environment]::SetEnvironmentVariable('TOKEN_CODEX_API_KEY', '{opts.api_key.strip()}', 'User')"],
+                         f"[Environment]::SetEnvironmentVariable('TOKEN_CODEX_API_KEY', '{ps_val}', 'User')"],
                         capture_output=True, timeout=20, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW,
                     )
-                if opts.pixabay_key.strip():
-                    env_lines.append(f"PIXABAY_API_KEY={opts.pixabay_key.strip()}")
-                if env_lines:
-                    (vf_dir / ".env").write_text("\n".join(env_lines) + "\n", encoding="utf-8")
+                merge_video_factory_env_file(
+                    env_path=vf_dir / ".env",
+                    extra_keys=opts.api_keys,
+                    codex_api_key=opts.api_key,
+                    pixabay_key=opts.pixabay_key,
+                )
 
             def render_tpl(src_file: Path, dst_file: Path):
                 txt = src_file.read_text(encoding="utf-8")

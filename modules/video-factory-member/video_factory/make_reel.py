@@ -1,12 +1,11 @@
 # -*- coding: utf-8 -*-
-"""OpenClaw Video Factory — PhongBanAI-style fast-lane vertical reel creator (1080x1920 9:16).
+"""Em Trợ Lý Video Factory — fast-lane reel creator (9:16, 16:9, 1:1).
 
 Pipeline:
 1. Validate script JSON (job_id, version, title, caption, scenes[]).
-2. Synthesize Vietnamese voiceover via edge-tts (vi-VN-NamMinhNeural +5% default,
-   or vi-VN-HoaiMyNeural) with pronunciation mapping (e.g. AI -> ây ai) and exact
-   SentenceBoundary SRT cues. Scene durations automatically fit actual speech so
-   voiceover is never truncated or out of sync.
+2. Synthesize ONE continuous Vietnamese voiceover track (input/voice.mp3) with ONE consistent voice
+   via edge-tts (vi-VN-NamMinhNeural +5% default, or vi-VN-HoaiMyNeural) with pronunciation mapping
+   and global SentenceBoundary SRT cues. Scene visual transitions align cleanly to the single track.
 3. Generate scene visuals in parallel:
    - "image_prompt": AI image via the Codex image API (gpt-image-2, 1024x1536)
    - "pexels_query": HD portrait stock video via Pexels API (requires PEXELS_API_KEY in .env)
@@ -278,9 +277,10 @@ def _synth_gtts_fallback(spoken: str, dest_mp3: Path):
     raw_mp3.unlink(missing_ok=True)
 
 
-def synth_scene_voice(text: str, voice: str, rate: str, rules, dest_mp3: Path, dest_srt: Path):
+def _synth_voice_impl(text: str, voice: str, rate: str, rules, dest_mp3: Path, dest_srt: Path):
+    """Synthesize ONE continuous audio track + SRT subtitles using a single consistent voice."""
     spoken, spans = apply_pronunciation(text, rules)
-    cache_key = sha256_bytes(json.dumps(["tts-v2", text, spoken, voice, rate], sort_keys=True).encode("utf-8"))
+    cache_key = sha256_bytes(json.dumps(["tts-v3-single", text, spoken, voice, rate], sort_keys=True).encode("utf-8"))
     c_mp3 = CACHE_DIR / "tts" / f"{cache_key}.mp3"
     c_json = CACHE_DIR / "tts" / f"{cache_key}.json"
     c_mp3.parent.mkdir(parents=True, exist_ok=True)
@@ -291,13 +291,13 @@ def synth_scene_voice(text: str, voice: str, rate: str, rules, dest_mp3: Path, d
         cues = [tuple(c) for c in meta["cues"]]
     else:
         audio_bytes, raw_cues, engine_used = None, None, "edge-tts"
-        alt_voice = "vi-VN-HoaiMyNeural" if voice == "vi-VN-NamMinhNeural" else "vi-VN-NamMinhNeural"
-        for try_voice in (voice, voice, alt_voice):
+        for attempt in range(3):
             try:
-                audio_bytes, raw_cues = asyncio.run(_synth_edge_once(spoken, try_voice, rate))
+                audio_bytes, raw_cues = asyncio.run(_synth_edge_once(spoken, voice, rate))
                 break
             except Exception:
-                time.sleep(1.5)
+                if attempt < 2:
+                    time.sleep(1.5)
 
         if audio_bytes is not None:
             c_mp3.write_bytes(audio_bytes)
@@ -315,7 +315,7 @@ def synth_scene_voice(text: str, voice: str, rate: str, rules, dest_mp3: Path, d
                 if b > na:
                     cues[i] = (a, max(a + 0.05, na), t)
         else:
-            # Automatic fallback to gTTS (Vietnamese HTTPS — immune to Edge WebSocket drops)
+            # Automatic fallback to gTTS for the whole narration at once (still 1 single uniform voiceover file)
             engine_used = "gtts"
             _synth_gtts_fallback(spoken, c_mp3)
             dur = media_duration(c_mp3)
@@ -336,6 +336,114 @@ def synth_scene_voice(text: str, voice: str, rate: str, rules, dest_mp3: Path, d
     ]
     dest_srt.write_text("\n\n".join(srt_blocks) + "\n", encoding="utf-8")
     return float(meta["duration"]), cues
+
+
+def synth_narration_voice(text: str, voice: str, rate: str, rules, dest_mp3: Path, dest_srt: Path):
+    return _synth_voice_impl(text, voice, rate, rules, dest_mp3, dest_srt)
+
+
+def synth_scene_voice(text: str, voice: str, rate: str, rules, dest_mp3: Path, dest_srt: Path):
+    return _synth_voice_impl(text, voice, rate, rules, dest_mp3, dest_srt)
+
+
+def _compose_full_narration(script: dict, scenes: list) -> tuple[str, list]:
+    """Build ONE narration script string and character spans across scenes."""
+    top_narration = str(script.get("voiceover") or script.get("narration") or "").strip()
+    pieces = []
+    spans = []
+    cursor = 0
+    for idx, sc in enumerate(scenes, 1):
+        vtext = str(sc.get("voice") or "").strip()
+        if not vtext:
+            if top_narration:
+                # Split narration fallback weights evenly when only top-level narration is supplied
+                spans.append((0, len(top_narration), max(1, len(str(sc.get("text") or "x").split()))))
+                continue
+            raise ValueError(f"Scene {idx} missing 'voice'")
+        piece = vtext if re.search(r"[.!?…,;:]$", vtext) else (vtext + ".")
+        if pieces:
+            cursor += 1  # space separator
+        start = cursor
+        end = start + len(piece)
+        pieces.append(piece)
+        spans.append((start, end, max(1, len(piece.split()))))
+        cursor = end
+
+    if pieces:
+        return " ".join(pieces), spans
+    return top_narration, spans
+
+
+def _align_scenes_to_single_audio(full_text: str, scene_spans: list, scenes: list, audio_dur: float, cues: list, planned_total: float = 0.0) -> tuple[list, float]:
+    """Compute seamless visual scene cut boundaries synchronized to ONE continuous audio track."""
+    n = len(scenes)
+    audio_dur = max(0.5, float(audio_dur))
+    anchors: list = [None] * (n + 1)
+    anchors[0] = 0.0
+    anchors[n] = audio_dur
+
+    if n > 1 and full_text and len(scene_spans) == n and all(scene_spans[i][1] <= scene_spans[i + 1][0] for i in range(n - 1)):
+        search_pos = 0
+        for a, _b, ctext in cues:
+            clean = (ctext or "").strip()
+            if not clean:
+                continue
+            pos = full_text.find(clean, search_pos)
+            match_len = len(clean)
+            if pos < 0:
+                first_tok = clean.split()[0]
+                pos = full_text.find(first_tok, search_pos)
+                match_len = len(first_tok)
+            if pos < 0:
+                continue
+            for idx, (s0, s1, _w) in enumerate(scene_spans):
+                if s0 <= pos < s1 or (pos < s0 and idx == 0):
+                    if idx > 0 and anchors[idx] is None:
+                        anchors[idx] = round(max(0.0, min(audio_dur, float(a))), 3)
+                    break
+            search_pos = max(search_pos, pos + match_len)
+
+    # Interpolate any missing intermediate scene boundaries using word weights
+    i = 0
+    while i < n:
+        if anchors[i] is None:
+            prev_idx = i - 1
+            while prev_idx > 0 and anchors[prev_idx] is None:
+                prev_idx -= 1
+            next_idx = i + 1
+            while next_idx < n and anchors[next_idx] is None:
+                next_idx += 1
+            t_start = float(anchors[prev_idx])
+            t_end = max(t_start, float(anchors[next_idx]))
+            weights = [scene_spans[k][2] if k < len(scene_spans) else 1 for k in range(prev_idx, next_idx)]
+            total_w = max(1, sum(weights))
+            acc = 0
+            for offset, k in enumerate(range(prev_idx + 1, next_idx)):
+                acc += weights[offset]
+                anchors[k] = round(t_start + (t_end - t_start) * acc / total_w, 3)
+        i += 1
+
+    # Guarantee monotonic positive transitions while preserving total audio duration
+    min_seg = min(0.4, audio_dur / max(1, n) * 0.5)
+    for k in range(1, n):
+        max_allowed = max(anchors[k - 1] + min_seg, audio_dur - (n - k) * min_seg)
+        anchors[k] = round(min(max_allowed, max(anchors[k], anchors[k - 1] + min_seg)), 3)
+
+    total_duration = round(max(audio_dur + SCENE_PAD_S, planned_total, 2.5), 3)
+    anchors[n] = total_duration
+
+    timeline = []
+    for idx, sc in enumerate(scenes, 1):
+        sc_start = round(float(anchors[idx - 1]), 3)
+        sc_end = round(float(anchors[idx]), 3)
+        sc_dur = round(max(0.4, sc_end - sc_start), 3)
+        timeline.append({
+            "index": idx,
+            "scene": sc,
+            "start": sc_start,
+            "duration": sc_dur,
+        })
+    return timeline, total_duration
 
 
 def generate_ai_image(prompt: str, dest_png: Path, api_key: str, preset: dict) -> Path:
@@ -591,40 +699,25 @@ def build_reel(script_path: Path) -> dict:
             if p and not str(sc.get("image") or "").strip() and not str(sc.get("video") or sc.get("local_video") or "").strip():
                 ai_futs[i] = ai_pool.submit(generate_ai_image, p, ws / "input" / f"scene-{i}.png", codex_key, preset)
 
-    # Synthesize TTS sequentially while AI images generate in background
-    tts_results = {}
-    for i, sc in enumerate(scenes, 1):
-        vtext = str(sc.get("voice") or "").strip()
-        if not vtext:
-            raise ValueError(f"Scene {i} missing 'voice'")
-        tts_results[i] = synth_scene_voice(
-            vtext, voice_name, voice_rate, rules,
-            ws / "input" / f"voice-{i}.mp3", ws / "input" / f"voice-{i}.srt"
-        )
+    # Synthesize ONE unified voiceover audio track while AI images generate in background
+    full_text, scene_spans = _compose_full_narration(script, scenes)
+    audio_dur, cues = synth_narration_voice(
+        full_text, voice_name, voice_rate, rules,
+        ws / "input" / "voice.mp3", ws / "input" / "voice.srt"
+    )
 
     # Wait for any in-flight AI images
     ai_ready = {i: fut.result() for i, fut in ai_futs.items()}
     ai_pool.shutdown(wait=False)
 
-    # Compute exact timeline from measured speech durations
-    cursor = 0.0
-    timeline = []
-    for i, sc in enumerate(scenes, 1):
-        speech_dur, cues = tts_results[i]
-        planned_dur = 0.0
-        if "start" in sc and "end" in sc:
-            planned_dur = max(0.0, float(sc["end"]) - float(sc["start"]))
-        scene_dur = round(max(speech_dur + SCENE_PAD_S, planned_dur, 2.5), 3)
-        timeline.append({
-            "index": i,
-            "scene": sc,
-            "start": round(cursor, 3),
-            "duration": scene_dur,
-            "speech_duration": round(speech_dur, 3),
-            "cues": cues,
-        })
-        cursor += scene_dur
-    total_duration = round(cursor, 3)
+    # Compute seamless timeline aligned to the single voiceover track
+    planned_total = sum(
+        max(0.0, float(sc["end"]) - float(sc["start"])) if ("start" in sc and "end" in sc) else 0.0
+        for sc in scenes
+    )
+    timeline, total_duration = _align_scenes_to_single_audio(
+        full_text, scene_spans, scenes, audio_dur, cues, planned_total=planned_total
+    )
 
     # Step 2: Encode / fetch scene visuals in parallel
     needs_stock = any(
@@ -695,20 +788,18 @@ def build_reel(script_path: Path) -> dict:
     (ws / "styles.css").write_text(css_rendered, encoding="utf-8")
     shutil.copy2(ROOT / "package.json", ws / "package.json")
 
-    parts = []
+    parts = [
+        f'<audio id="audio-main" class="clip" src="input/voice.mp3" '
+        f'data-start="0" data-duration="{round(audio_dur, 3)}" data-track-index="1"></audio>'
+    ]
     for item in timeline:
         i = item["index"]
         sc = item["scene"]
         start = item["start"]
         dur = item["duration"]
-        speech_dur = item["speech_duration"]
         parts.append(
             f'<video id="video{i}" class="clip background" muted playsinline src="input/scene-{i}.mp4" '
             f'data-start="{start}" data-duration="{dur}" data-media-start="0" data-track-index="0" data-volume="0"></video>'
-        )
-        parts.append(
-            f'<audio id="audio{i}" class="clip" src="input/voice-{i}.mp3" '
-            f'data-start="{start}" data-duration="{speech_dur}" data-track-index="1"></audio>'
         )
         if i == 1:
             hook_text = str(sc.get("text") or title).strip()
@@ -723,13 +814,14 @@ def build_reel(script_path: Path) -> dict:
                 f'<div id="credit{i}" class="clip image-credit" data-start="{start}" data-duration="{dur}" '
                 f'data-track-index="6">{html.escape("Nguồn: " + credit)}</div>'
             )
-        for k, (a, b, ctext) in enumerate(item["cues"]):
-            cdur = round(max(0.15, b - a), 3)
-            cstart = round(start + a, 3)
-            parts.append(
-                f'<div id="sub{i}-{k}" class="clip subtitle" data-start="{cstart}" data-duration="{cdur}" '
-                f'data-track-index="4">{html.escape(ctext)}</div>'
-            )
+
+    for k, (a, b, ctext) in enumerate(cues):
+        cdur = round(max(0.15, b - a), 3)
+        cstart = round(a, 3)
+        parts.append(
+            f'<div id="sub-{k}" class="clip subtitle" data-start="{cstart}" data-duration="{cdur}" '
+            f'data-track-index="4">{html.escape(ctext)}</div>'
+        )
 
     tpl = (ROOT / "templates" / "fast-reel" / "index.template.html").read_text(encoding="utf-8")
     rendered_html = (
@@ -779,6 +871,7 @@ def build_reel(script_path: Path) -> dict:
             font_bold=ROOT / "assets" / "fonts" / "BeVietnamPro-Bold.ttf",
             final_mp4=final_mp4,
             logo_path=brand_logo,
+            cues=cues,
         )
 
     # Step 5: Technical verification (ffprobe + full decode)
@@ -837,7 +930,7 @@ def build_reel(script_path: Path) -> dict:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="OpenClaw PhongBanAI-style vertical reel creator")
+    ap = argparse.ArgumentParser(description="Em Trợ Lý Video Factory reel creator")
     ap.add_argument("--script", required=True, type=Path, help="Path to JSON script")
     args = ap.parse_args()
     try:

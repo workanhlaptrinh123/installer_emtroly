@@ -1,9 +1,9 @@
 ---
 name: "tao-video-reel"
-description: "Tạo video dọc 9:16 (1080x1920) có giọng đọc tiếng Việt edge-tts, phụ đề khớp câu, ảnh AI (cx/gpt-image-2) hoặc b-roll Pexels, dựng và render sạch bằng HyperFrames."
+description: "Tạo video dọc 9:16 (1080x1920) với một giọng đọc tiếng Việt đồng nhất (edge-tts, không ghép nhiều audio rời), phụ đề khớp câu, ảnh AI (cx/gpt-image-2) hoặc b-roll Pexels, dựng và render sạch."
 ---
 
-# Tạo Video Reel 9:16 (OpenClaw Video Factory)
+# Tạo Video Reel 9:16 (Em Trợ Lý Video Factory)
 
 Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, video TikTok/Reels/Shorts, hoặc chỉnh sửa/làm lại video đã tạo.
 

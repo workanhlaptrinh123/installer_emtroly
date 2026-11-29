@@ -58,15 +58,15 @@ def build(executable, output, version, architecture, minimum_glibc, icon_path=No
             "Conflicts: installer-emtroly-preview\n"
             "Maintainer: Anh Lap Trinh <support@anhlaptrinh.vn>\n"
             f"Depends: libc6 (>= {minimum_glibc}), libx11-6, libxext6, libxft2, libsqlite3-0, zlib1g, ca-certificates\n"
-            "Description: Anh Lap Trinh - Em Tro Ly (OpenClaw, Zalo QR & Codex CLI)\n"
-            " Bo cai dat va quan ly tro ly AI ca nhan tron goi cho Ubuntu / Debian Linux.\n",
+            "Description: Anh Lap Trinh - Em Tro Ly (AI Suite: Codex CLI, Zalo QR & OpenClaw)\n"
+            " Bo ung dung va tro ly AI ca nhan tron goi cho Ubuntu / Debian Linux.\n",
             encoding="utf-8",
         )
         (desktop_dir / "emtroly.desktop").write_text(
             "[Desktop Entry]\n"
             "Type=Application\n"
             "Name=Em Trợ Lý\n"
-            "Comment=Cài đặt & Quản lý trợ lý AI OpenClaw, Zalo QR và Codex CLI\n"
+            "Comment=Cài đặt & Quản lý Em Trợ Lý (Codex CLI, Zalo QR & OpenClaw)\n"
             "Exec=/usr/bin/emtroly\n"
             f"Icon={icon_name}\n"
             "Terminal=false\n"

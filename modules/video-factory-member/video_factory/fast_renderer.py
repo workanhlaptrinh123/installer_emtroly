@@ -247,28 +247,44 @@ def render_fast_reel(
     font_bold: Path,
     final_mp4: Path,
     logo_path: Path = None,
+    cues: list = None,
 ):
-    """Compose scenes, audio, scrims, hook, and subtitles in one fast Full HD FFmpeg pass."""
+    """Compose scenes, single continuous audio track, scrims, hook, and subtitles in one fast Full HD FFmpeg pass."""
     ov_dir = ws / "overlays"
     ov_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Build base concatenated video + concatenated padded audio
+    # 1. Build base concatenated visual video + ONE continuous audio stream (no multi-clip audio stitch)
     n = len(timeline)
     inputs = []
     v_filters = []
     a_filters = []
-    for idx, item in enumerate(timeline):
-        i = item["index"]
-        dur = item["duration"]
-        inputs += ["-i", str(ws / "input" / f"scene-{i}.mp4")]
-        inputs += ["-i", str(ws / "input" / f"voice-{i}.mp3")]
-        v_in = idx * 2
-        a_in = idx * 2 + 1
-        v_filters.append(f"[{v_in}:v]trim=0:{dur:.3f},setpts=PTS-STARTPTS,fps=30,scale={w}:{h},setsar=1,format=yuv420p[v{idx}]")
-        a_filters.append(f"[{a_in}:a]apad,atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo[a{idx}]")
+    single_voice_mp3 = ws / "input" / "voice.mp3"
+    use_single_audio = single_voice_mp3.is_file() or cues is not None
 
-    v_concat = "".join(f"[v{idx}]" for idx in range(n)) + f"concat=n={n}:v=1:a=0[vbase]"
-    a_concat = "".join(f"[a{idx}]" for idx in range(n)) + f"concat=n={n}:v=0:a=1[amaster]"
+    if use_single_audio:
+        for idx, item in enumerate(timeline):
+            i = item["index"]
+            dur = item["duration"]
+            inputs += ["-i", str(ws / "input" / f"scene-{i}.mp4")]
+            v_filters.append(f"[{idx}:v]trim=0:{dur:.3f},setpts=PTS-STARTPTS,fps=30,scale={w}:{h},setsar=1,format=yuv420p[v{idx}]")
+        v_concat = "".join(f"[v{idx}]" for idx in range(n)) + f"concat=n={n}:v=1:a=0[vbase]"
+        inputs += ["-i", str(single_voice_mp3)]
+        a_in = n
+        a_filters.append(f"[{a_in}:a]apad,atrim=0:{total_duration:.3f},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo[amaster]")
+        base_input_idx = n + 1
+    else:
+        for idx, item in enumerate(timeline):
+            i = item["index"]
+            dur = item["duration"]
+            inputs += ["-i", str(ws / "input" / f"scene-{i}.mp4")]
+            inputs += ["-i", str(ws / "input" / f"voice-{i}.mp3")]
+            v_in = idx * 2
+            a_in = idx * 2 + 1
+            v_filters.append(f"[{v_in}:v]trim=0:{dur:.3f},setpts=PTS-STARTPTS,fps=30,scale={w}:{h},setsar=1,format=yuv420p[v{idx}]")
+            a_filters.append(f"[{a_in}:a]apad,atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo[a{idx}]")
+        v_concat = "".join(f"[v{idx}]" for idx in range(n)) + f"concat=n={n}:v=1:a=0[vbase]"
+        a_filters.append("".join(f"[a{idx}]" for idx in range(n)) + f"concat=n={n}:v=0:a=1[amaster]")
+        base_input_idx = n * 2
 
     # 2. Generate crisp 2x supersampled overlay PNGs
     overlay_specs = []
@@ -289,22 +305,27 @@ def render_fast_reel(
         hook_end = min(3.2, timeline[0]["duration"])
         overlay_specs.append((hook_png, hx, hy, (0.0, hook_end)))
 
-    for item in timeline:
-        i = item["index"]
-        start = item["start"]
-        short_cues = _split_short_cues(item["cues"], max_words=6)
-        for k, (a, b, ctext) in enumerate(short_cues):
-            ctext = (ctext or "").strip()
-            if not ctext:
-                continue
-            cstart = round(start + a, 3)
-            cend = round(max(cstart + 0.15, start + b), 3)
-            spng = ov_dir / f"sub-{i}-{k}.png"
-            sx, sy = _build_subtitle_png(ctext, w, h, font_bold, spng)
-            overlay_specs.append((spng, sx, sy, (cstart, cend)))
+    global_cues = []
+    if cues is not None:
+        global_cues = list(cues)
+    else:
+        for item in timeline:
+            st = float(item.get("start") or 0.0)
+            for a, b, ctext in item.get("cues") or []:
+                global_cues.append((st + float(a), st + float(b), ctext))
+
+    short_cues = _split_short_cues(global_cues, max_words=6)
+    for k, (a, b, ctext) in enumerate(short_cues):
+        ctext = (ctext or "").strip()
+        if not ctext:
+            continue
+        cstart = round(max(0.0, float(a)), 3)
+        cend = round(max(cstart + 0.15, float(b)), 3)
+        spng = ov_dir / f"sub-{k}.png"
+        sx, sy = _build_subtitle_png(ctext, w, h, font_bold, spng)
+        overlay_specs.append((spng, sx, sy, (cstart, cend)))
 
     # 3. Chain overlays cleanly in FFmpeg filter_complex
-    base_input_idx = n * 2
     ov_filters = []
     cur_label = "[vbase]"
     for oi, (png_path, ox, oy, span) in enumerate(overlay_specs):
@@ -327,7 +348,7 @@ def render_fast_reel(
         f"{cur_label}[pbar]overlay=x='-w+w*t/{max(0.1, total_duration):.3f}':y={h - prog_h}:format=auto[vout]"
     )
 
-    fc = ";".join(v_filters + a_filters + [v_concat, a_concat] + ov_filters)
+    fc = ";".join(v_filters + a_filters + [v_concat] + ov_filters)
 
     v_enc_flags = _detect_best_h264_encoder(ffmpeg)
     cmd = [

@@ -304,7 +304,7 @@ THÔNG TIN SỰ CỐ:
 - Chi tiết lỗi (đã che mã bí mật): $safeDetail
 
 THÔNG SỐ CÀI ĐẶT CHUẨN CỦA EM TRỢ LÝ:
-- Thư mục trợ lý OpenClaw: $OpenClawRoot
+- Thư mục Em Trợ Lý (OpenClaw runtime): $OpenClawRoot
 - Thư mục bộ nguồn cài đặt (PayloadRoot): $PayloadRoot
 - Phiên bản OpenClaw yêu cầu: 2026.11.4 (CLI tại: $OpenClawRoot\runtime\2026.11.4\node_modules\openclaw\openclaw.mjs)
 - Tên tài khoản Telegram (member): emtroly

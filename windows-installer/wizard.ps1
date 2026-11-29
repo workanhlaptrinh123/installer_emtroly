@@ -797,7 +797,7 @@ $xamlText = @'
                   <Button x:Name="DashRefreshBtn" Style="{StaticResource SecondaryBtn}" Content="Làm mới" Height="34" Padding="13,0" FontSize="12.5"/>
                 </StackPanel>
                 <StackPanel VerticalAlignment="Center">
-                  <TextBlock x:Name="DashHeroTitle" Text="Trợ lý OpenClaw đang sẵn sàng trên máy" FontSize="15" FontWeight="Bold" Foreground="#1E3A8A" TextWrapping="Wrap"/>
+                  <TextBlock x:Name="DashHeroTitle" Text="Em Trợ Lý đang sẵn sàng trên máy" FontSize="15" FontWeight="Bold" Foreground="#1E3A8A" TextWrapping="Wrap"/>
                   <TextBlock x:Name="DashHeroSub" Text="Model: gpt-6.2-sol · Owner IDs: —" FontSize="12" Foreground="#3B82F6" Margin="0,2,0,0" TextWrapping="Wrap"/>
                 </StackPanel>
               </DockPanel>
@@ -1062,7 +1062,7 @@ $xamlText = @'
                         </StackPanel>
                         <StackPanel Grid.Column="2">
                           <TextBlock Style="{StaticResource FieldLabel}" Text="Tên trợ lý hiển thị" Margin="0,0,0,4"/>
-                          <TextBox x:Name="AssistantBox" Style="{StaticResource ModernInput}" Height="34" Text="Trợ lý OpenClaw"/>
+                          <TextBox x:Name="AssistantBox" Style="{StaticResource ModernInput}" Height="34" Text="Em Trợ Lý"/>
                         </StackPanel>
                         <StackPanel Grid.Column="4">
                           <TextBlock Style="{StaticResource FieldLabel}" Text="Cổng Gateway" Margin="0,0,0,4"/>
@@ -1103,7 +1103,7 @@ $xamlText = @'
                           <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0">
-                          <TextBlock x:Name="ApiKeyFieldLabel" Style="{StaticResource FieldLabel}" Text="Provider API Key (dùng chung OpenClaw &amp; Codex CLI)" Margin="0,0,0,4"/>
+                          <TextBlock x:Name="ApiKeyFieldLabel" Style="{StaticResource FieldLabel}" Text="Provider API Key (dùng chung Em Trợ Lý &amp; Codex CLI)" Margin="0,0,0,4"/>
                           <Grid>
                             <PasswordBox x:Name="ApiKeyPwdBox" Style="{StaticResource ModernPassword}" Height="34"/>
                             <TextBox x:Name="ApiKeyPlainBox" Style="{StaticResource ModernInput}" Height="34" Visibility="Collapsed"/>
@@ -1560,7 +1560,7 @@ $xamlText = @'
                     <TextBlock Text="04" FontSize="12" FontWeight="Bold" Foreground="#2563EB" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                   </Border>
                   <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,12,0">
-                    <TextBlock Text="4. Trợ lý OpenClaw riêng (Telegram &amp; Zalo)" FontSize="14" FontWeight="Bold" Foreground="#0F172A"/>
+                    <TextBlock Text="4. Em Trợ Lý (OpenClaw, Telegram &amp; Zalo)" FontSize="14" FontWeight="Bold" Foreground="#0F172A"/>
                     <TextBlock x:Name="ModDetail4" Text="Cài đặt Node.js, Python, FFmpeg, OpenClaw 2026.11.4 &amp; Gateway Watchdog độc lập." FontSize="12" Foreground="#64748B" Margin="0,3,0,0" TextWrapping="Wrap"/>
                     <Button x:Name="ModConfig4Btn" Style="{StaticResource SecondaryBtn}" Content="Sửa cấu hình Telegram / Model →" Height="26" Padding="10,0" FontSize="11.5" HorizontalAlignment="Left" Margin="0,5,0,0" Visibility="Collapsed"/>
                   </StackPanel>
@@ -1657,6 +1657,112 @@ $xamlText = @'
               </Grid>
             </Border>
 
+            <!-- Inline 3-slot .env API Key Editor for every app in Kho ung dung -->
+            <Border x:Name="StoreAppEnvPanel" Style="{StaticResource CardBorder}" Padding="18,15" Margin="0,0,0,14" Visibility="Collapsed">
+              <StackPanel>
+                <DockPanel Margin="0,0,0,4">
+                  <Button x:Name="StoreAppEnvCloseBtn" DockPanel.Dock="Right" Style="{StaticResource SecondaryBtn}" Content="Đóng" Height="32" Padding="12,0" FontSize="12"/>
+                  <StackPanel>
+                    <TextBlock x:Name="StoreAppEnvTitle" Text="API Key kết nối ứng dụng (.env)" FontSize="15" FontWeight="Bold" Foreground="#0F172A"/>
+                    <TextBlock x:Name="StoreAppEnvSubtitle" Text="Quản lý 3 cặp Tên API Key và Mã API Key cho ứng dụng ngoài. Có thể sửa tên biến và thay đổi mã bất cứ lúc nào." FontSize="12" Foreground="#64748B" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </DockPanel>
+
+                <TextBlock Style="{StaticResource FieldLabel}" Text="Tệp .env của ứng dụng trên máy" Margin="0,10,0,4"/>
+                <Grid Margin="0,0,0,6">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBox x:Name="StoreAppEnvPathBox" Grid.Column="0" Style="{StaticResource ModernInput}" Height="32" FontSize="11.5" Foreground="#475569" Background="#F8FAFC"/>
+                  <Button x:Name="StoreAppEnvOpenFolderBtn" Grid.Column="2" Style="{StaticResource SecondaryBtn}" Content="Mở thư mục" Height="32" Padding="12,0" FontSize="11.5"/>
+                </Grid>
+
+                <TextBlock x:Name="StoreAppEnvStatusText" Text="" FontSize="12" Foreground="#2563EB" Margin="0,2,0,8" TextWrapping="Wrap"/>
+
+                <DockPanel Margin="0,2,0,8">
+                  <CheckBox x:Name="StoreAppEnvShowCheck" DockPanel.Dock="Right" Content="Hiện mã API Key" VerticalAlignment="Center" FontSize="12" Foreground="#475569"/>
+                  <TextBlock Text="3 API Key lưu dạng TEN_API_KEY=ma_key trong tệp .env:" FontSize="12" FontWeight="SemiBold" Foreground="#334155" VerticalAlignment="Center"/>
+                </DockPanel>
+
+                <Grid Margin="0,0,0,4">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="210"/>
+                    <ColumnDefinition Width="10"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="8"/>
+                    <ColumnDefinition Width="60"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="Tên API Key (biến .env)" FontSize="11" FontWeight="SemiBold" Foreground="#64748B"/>
+                  <TextBlock Grid.Column="2" Text="Mã / Giá trị API Key" FontSize="11" FontWeight="SemiBold" Foreground="#64748B"/>
+                </Grid>
+
+                <StackPanel Margin="0,0,0,8">
+                  <TextBlock x:Name="StoreAppEnvSlotLabel1" Text="API Key 1" FontSize="11" Foreground="#64748B" Margin="0,0,0,3"/>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="210"/>
+                      <ColumnDefinition Width="10"/>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="8"/>
+                      <ColumnDefinition Width="60"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="StoreAppEnvKeyName1" Grid.Column="0" Style="{StaticResource ModernInput}" Height="34" ToolTip="Tên biến môi trường (VD: OPENAI_API_KEY)"/>
+                    <Grid Grid.Column="2">
+                      <PasswordBox x:Name="StoreAppEnvKeyPwd1" Style="{StaticResource ModernPassword}" Height="34"/>
+                      <TextBox x:Name="StoreAppEnvKeyPlain1" Style="{StaticResource ModernInput}" Height="34" Visibility="Collapsed"/>
+                    </Grid>
+                    <Button x:Name="StoreAppEnvClearBtn1" Grid.Column="4" Style="{StaticResource SecondaryBtn}" Content="Xóa" Height="34" Padding="8,0" FontSize="11.5"/>
+                  </Grid>
+                </StackPanel>
+
+                <StackPanel Margin="0,0,0,8">
+                  <TextBlock x:Name="StoreAppEnvSlotLabel2" Text="API Key 2" FontSize="11" Foreground="#64748B" Margin="0,0,0,3"/>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="210"/>
+                      <ColumnDefinition Width="10"/>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="8"/>
+                      <ColumnDefinition Width="60"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="StoreAppEnvKeyName2" Grid.Column="0" Style="{StaticResource ModernInput}" Height="34" ToolTip="Tên biến môi trường (VD: EXTERNAL_API_KEY_2)"/>
+                    <Grid Grid.Column="2">
+                      <PasswordBox x:Name="StoreAppEnvKeyPwd2" Style="{StaticResource ModernPassword}" Height="34"/>
+                      <TextBox x:Name="StoreAppEnvKeyPlain2" Style="{StaticResource ModernInput}" Height="34" Visibility="Collapsed"/>
+                    </Grid>
+                    <Button x:Name="StoreAppEnvClearBtn2" Grid.Column="4" Style="{StaticResource SecondaryBtn}" Content="Xóa" Height="34" Padding="8,0" FontSize="11.5"/>
+                  </Grid>
+                </StackPanel>
+
+                <StackPanel Margin="0,0,0,6">
+                  <TextBlock x:Name="StoreAppEnvSlotLabel3" Text="API Key 3" FontSize="11" Foreground="#64748B" Margin="0,0,0,3"/>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="210"/>
+                      <ColumnDefinition Width="10"/>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="8"/>
+                      <ColumnDefinition Width="60"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="StoreAppEnvKeyName3" Grid.Column="0" Style="{StaticResource ModernInput}" Height="34" ToolTip="Tên biến môi trường (VD: EXTERNAL_API_KEY_3)"/>
+                    <Grid Grid.Column="2">
+                      <PasswordBox x:Name="StoreAppEnvKeyPwd3" Style="{StaticResource ModernPassword}" Height="34"/>
+                      <TextBox x:Name="StoreAppEnvKeyPlain3" Style="{StaticResource ModernInput}" Height="34" Visibility="Collapsed"/>
+                    </Grid>
+                    <Button x:Name="StoreAppEnvClearBtn3" Grid.Column="4" Style="{StaticResource SecondaryBtn}" Content="Xóa" Height="34" Padding="8,0" FontSize="11.5"/>
+                  </Grid>
+                </StackPanel>
+
+                <DockPanel Margin="0,10,0,0">
+                  <Button x:Name="StoreAppEnvReloadBtn" DockPanel.Dock="Left" Style="{StaticResource SecondaryBtn}" Content="Tải lại từ .env" Height="34" Padding="12,0" FontSize="12"/>
+                  <Button x:Name="StoreAppEnvSaveBtn" DockPanel.Dock="Right" Style="{StaticResource PrimaryBtn}" Content="Lưu &amp; Cập nhật (.env)" Height="36" Padding="18,0" FontSize="12.5"/>
+                  <TextBlock Text="" VerticalAlignment="Center"/>
+                </DockPanel>
+              </StackPanel>
+            </Border>
+
             <!-- Inline app configuration: each store module can own a panel like this. -->
             <Border x:Name="StoreAppConfigPanel" Style="{StaticResource CardBorder}" Padding="18,15" Margin="0,0,0,14" Visibility="Collapsed">
               <StackPanel>
@@ -1675,7 +1781,7 @@ $xamlText = @'
                   <StackPanel Grid.Column="0">
                     <TextBlock Style="{StaticResource FieldLabel}" Text="Cách kết nối Telegram"/>
                     <ComboBox x:Name="StoreVideoModeBox" Style="{StaticResource ModernComboBox}" SelectedIndex="0">
-                      <ComboBoxItem Content="Gắn vào Bot OpenClaw đang có" Tag="existing_bot"/>
+                      <ComboBoxItem Content="Gắn vào Bot Em Trợ Lý đang có" Tag="existing_bot"/>
                       <ComboBoxItem Content="Tạo Bot Video riêng" Tag="separate_bot"/>
                     </ComboBox>
                   </StackPanel>
@@ -1740,8 +1846,9 @@ $xamlText = @'
                   </StackPanel>
                 </Expander>
                 <DockPanel Margin="0,14,0,0">
-                  <TextBlock DockPanel.Dock="Left" Text="Thông tin nhạy cảm chỉ được truyền cho bộ cài cục bộ và không ghi vào catalog." FontSize="11" Foreground="#64748B" VerticalAlignment="Center" TextWrapping="Wrap"/>
                   <Button x:Name="StoreAppConfigInstallBtn" DockPanel.Dock="Right" Style="{StaticResource PrimaryBtn}" Content="Cài Xưởng Video AI" Height="38" Padding="18,0" FontSize="12.5"/>
+                  <Button x:Name="StoreVideoEnvKeysBtn" DockPanel.Dock="Right" Style="{StaticResource SecondaryBtn}" Content="Sửa 3 API Key (.env)" Height="38" Padding="14,0" FontSize="12" Margin="0,0,8,0"/>
+                  <TextBlock Text="Thông tin nhạy cảm chỉ được truyền cho bộ cài cục bộ và không ghi vào catalog." FontSize="11" Foreground="#64748B" VerticalAlignment="Center" TextWrapping="Wrap"/>
                 </DockPanel>
               </StackPanel>
             </Border>
@@ -2038,6 +2145,26 @@ $storeAppConfigStatusText = Get-Ui 'StoreAppConfigStatusText'
 $storeAppConfigProgressBar = Get-Ui 'StoreAppConfigProgressBar'
 $storeAppConfigCloseBtn = Get-Ui 'StoreAppConfigCloseBtn'
 $storeAppConfigInstallBtn = Get-Ui 'StoreAppConfigInstallBtn'
+$storeVideoEnvKeysBtn = Get-Ui 'StoreVideoEnvKeysBtn'
+$storeAppEnvPanel = Get-Ui 'StoreAppEnvPanel'
+$storeAppEnvTitle = Get-Ui 'StoreAppEnvTitle'
+$storeAppEnvSubtitle = Get-Ui 'StoreAppEnvSubtitle'
+$storeAppEnvPathBox = Get-Ui 'StoreAppEnvPathBox'
+if ($storeAppEnvPathBox) { $storeAppEnvPathBox.IsReadOnly = $true }
+$storeAppEnvOpenFolderBtn = Get-Ui 'StoreAppEnvOpenFolderBtn'
+$storeAppEnvStatusText = Get-Ui 'StoreAppEnvStatusText'
+$storeAppEnvShowCheck = Get-Ui 'StoreAppEnvShowCheck'
+$storeAppEnvCloseBtn = Get-Ui 'StoreAppEnvCloseBtn'
+$storeAppEnvReloadBtn = Get-Ui 'StoreAppEnvReloadBtn'
+$storeAppEnvSaveBtn = Get-Ui 'StoreAppEnvSaveBtn'
+$storeAppEnvSlotLabels = @((Get-Ui 'StoreAppEnvSlotLabel1'), (Get-Ui 'StoreAppEnvSlotLabel2'), (Get-Ui 'StoreAppEnvSlotLabel3'))
+$storeAppEnvKeyNames = @((Get-Ui 'StoreAppEnvKeyName1'), (Get-Ui 'StoreAppEnvKeyName2'), (Get-Ui 'StoreAppEnvKeyName3'))
+$storeAppEnvKeyVals = @(
+  (New-WpfSecretBoxAdapter (Get-Ui 'StoreAppEnvKeyPwd1') (Get-Ui 'StoreAppEnvKeyPlain1')),
+  (New-WpfSecretBoxAdapter (Get-Ui 'StoreAppEnvKeyPwd2') (Get-Ui 'StoreAppEnvKeyPlain2')),
+  (New-WpfSecretBoxAdapter (Get-Ui 'StoreAppEnvKeyPwd3') (Get-Ui 'StoreAppEnvKeyPlain3'))
+)
+$storeAppEnvClearBtns = @((Get-Ui 'StoreAppEnvClearBtn1'), (Get-Ui 'StoreAppEnvClearBtn2'), (Get-Ui 'StoreAppEnvClearBtn3'))
 $storeVideoModeBox = Get-Ui 'StoreVideoModeBox'
 $storeVideoTokenLabel = Get-Ui 'StoreVideoTokenLabel'
 $storeVideoTokenBox = Get-Ui 'StoreVideoTokenBox'
@@ -2412,6 +2539,8 @@ $script:appUpdateDownloading = $false
 $script:appUpdateStatusFile = ''
 $script:relaunchingForUpdate = $false
 $script:storeConfigApp = $null
+$script:storeEnvApp = $null
+$script:storeEnvLoadedNames = @()
 $script:storeInstallProcess = $null
 $script:storeInstallConfigPath = ''
 $script:storeInstallTimer = $null
@@ -2423,7 +2552,7 @@ $script:storeInstallStderrTask = $null
 $script:storeInstallStdoutClosed = $false
 $script:storeInstallStderrClosed = $false
 
-$codexGuideText = "Hướng dẫn nhanh:`r`n1. Chọn thư mục cần chỉnh sửa (mặc định là thư mục trợ lý OpenClaw).`r`n2. Nhập yêu cầu bằng tiếng Việt vào ô phía trên (hoặc bấm 1 mẫu gợi ý).`r`n3. Bấm `"Thực hiện bằng Codex`" để Codex CLI tự đọc và sửa tệp giúp bạn."
+$codexGuideText = "Hướng dẫn nhanh:`r`n1. Chọn thư mục cần chỉnh sửa (mặc định là thư mục Em Trợ Lý).`r`n2. Nhập yêu cầu bằng tiếng Việt vào ô phía trên (hoặc bấm 1 mẫu gợi ý).`r`n3. Bấm `"Thực hiện bằng Codex`" để Codex CLI tự đọc và sửa tệp giúp bạn."
 $codexDirBox.Text = Get-CodexDefaultWorkspace
 $codexOutputBox.Text = $codexGuideText
 
@@ -2960,6 +3089,87 @@ function Read-StoreVideoJson([string]$Path) {
   try { return ([IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8) | ConvertFrom-Json) } catch { return $null }
 }
 
+function Update-StoreAppEnvRevealState {
+  $mask = if ($storeAppEnvShowCheck) { -not [bool]$storeAppEnvShowCheck.IsChecked } else { $true }
+  foreach ($valBox in @($storeAppEnvKeyVals)) {
+    if ($valBox) { $valBox.UseSystemPasswordChar = $mask }
+  }
+}
+
+function Show-StoreAppEnvEditor($App) {
+  if (-not $storeAppEnvPanel -or -not $App) { return }
+  $script:storeEnvApp = $App
+  $envState = Get-EmTroLyAppEnvState -AppOrId $App
+  $script:storeEnvLoadedNames = @($envState.LoadedSlotNames)
+
+  if ($storeAppEnvTitle) { $storeAppEnvTitle.Text = "API Key (.env) · $($App.Name)" }
+  if ($storeAppEnvSubtitle) {
+    $storeAppEnvSubtitle.Text = 'Thiết lập tối đa 3 cặp Tên API Key và Mã API Key kết nối ứng dụng ngoài. Có thể sửa tên biến và thay đổi mã bất kỳ lúc nào rồi bấm Lưu.'
+  }
+  if ($storeAppEnvPathBox) { $storeAppEnvPathBox.Text = [string]$envState.EnvPath }
+
+  for ($i = 0; $i -lt 3; $i++) {
+    $slot = if ($i -lt $envState.Slots.Count) { $envState.Slots[$i] } else { $null }
+    if ($storeAppEnvSlotLabels[$i]) {
+      $storeAppEnvSlotLabels[$i].Text = if ($slot -and $slot.Label) { [string]$slot.Label } else { "API Key $($i + 1)" }
+    }
+    if ($storeAppEnvKeyNames[$i]) {
+      $storeAppEnvKeyNames[$i].Text = if ($slot -and $slot.KeyName) { [string]$slot.KeyName } else { "API_KEY_$($i + 1)" }
+    }
+    if ($storeAppEnvKeyVals[$i]) {
+      $storeAppEnvKeyVals[$i].Text = if ($slot -and $slot.KeyValue) { [string]$slot.KeyValue } else { '' }
+    }
+  }
+  Update-StoreAppEnvRevealState
+  if ($storeAppEnvStatusText) {
+    if ($envState.Exists) {
+      $storeAppEnvStatusText.Foreground = New-Brush '#047857'
+      $storeAppEnvStatusText.Text = "Đã nạp từ tệp .env ($($envState.ConfiguredCount)/3 khóa đang có giá trị). Anh có thể sửa tên hoặc cập nhật mã mới rồi bấm Lưu."
+    } else {
+      $storeAppEnvStatusText.Foreground = New-Brush '#2563EB'
+      $storeAppEnvStatusText.Text = 'Chưa tạo tệp .env. Nhập API Key cần dùng (không bắt buộc điền đủ cả 3) rồi bấm Lưu để tự động tạo tệp .env.'
+    }
+  }
+  $storeAppEnvPanel.Visibility = [System.Windows.Visibility]::Visible
+  try { $storeAppEnvPanel.BringIntoView() } catch { }
+}
+
+function Invoke-SaveStoreAppEnv {
+  if (-not $script:storeEnvApp) { return }
+  $slotsInput = @()
+  for ($i = 0; $i -lt 3; $i++) {
+    $nameTxt = if ($storeAppEnvKeyNames[$i]) { [string]$storeAppEnvKeyNames[$i].Text } else { '' }
+    $valTxt = if ($storeAppEnvKeyVals[$i]) { [string]$storeAppEnvKeyVals[$i].Text } else { '' }
+    $slotsInput += [pscustomobject]@{
+      KeyName  = $nameTxt
+      KeyValue = $valTxt
+    }
+  }
+  try {
+    $savedState = Save-EmTroLyAppEnvSlots -AppOrId $script:storeEnvApp -Slots $slotsInput -PreviousSlotNames $script:storeEnvLoadedNames
+    $script:storeEnvLoadedNames = @($savedState.LoadedSlotNames)
+    for ($i = 0; $i -lt 3; $i++) {
+      if ($i -lt $savedState.Slots.Count) {
+        if ($storeAppEnvKeyNames[$i]) { $storeAppEnvKeyNames[$i].Text = [string]$savedState.Slots[$i].KeyName }
+        if ($storeAppEnvKeyVals[$i]) { $storeAppEnvKeyVals[$i].Text = [string]$savedState.Slots[$i].KeyValue }
+      }
+    }
+    if ($storeAppEnvPathBox) { $storeAppEnvPathBox.Text = [string]$savedState.EnvPath }
+    if ($storeAppEnvStatusText) {
+      $storeAppEnvStatusText.Foreground = New-Brush '#047857'
+      $storeAppEnvStatusText.Text = "✓ Đã lưu $($savedState.ConfiguredCount)/3 API Key vào tệp .env ($($savedState.EnvPath))."
+    }
+    Update-StoreView
+  } catch {
+    $errMsg = $_.Exception.Message
+    if ($storeAppEnvStatusText) {
+      $storeAppEnvStatusText.Foreground = New-Brush '#B91C1C'
+      $storeAppEnvStatusText.Text = "Không thể lưu: $errMsg"
+    }
+    Show-Error $errMsg
+  }
+}
+
 function Set-StoreVideoMode([string]$Mode) {
   if (-not $storeVideoModeBox) { return }
   $wanted = if ($Mode -eq 'separate_bot') { 'separate_bot' } else { 'existing_bot' }
@@ -3012,7 +3222,7 @@ function Show-StoreVideoConfig($App, [switch]$ForceReinstall) {
     if ($resolvedKey) { $storeVideoApiKeyBox.Password = $resolvedKey }
   }
   $storeAppConfigTitle.Text = if ($App.Installed) { 'Cấu hình Xưởng Video AI' } else { 'Cài đặt Xưởng Video AI' }
-  $storeAppConfigSubtitle.Text = 'Xưởng Video chỉ nhận lệnh qua Telegram Bot riêng hoặc Bot OpenClaw hiện có. Không tạo video trực tiếp trong ứng dụng này.'
+  $storeAppConfigSubtitle.Text = 'Xưởng Video chỉ nhận lệnh qua Telegram Bot riêng hoặc Bot Em Trợ Lý hiện có. Không tạo video trực tiếp trong ứng dụng này.'
   $storeAppConfigInstallBtn.Content = if ($App.Installed) { 'Lưu cấu hình & cập nhật' } else { 'Cài Xưởng Video AI' }
   $storeAppConfigStatusText.Text = if ($App.Installed) { 'Đã cài module. Chỉnh thông số bên dưới để cập nhật kết nối Telegram và các kênh đăng bài.' } else { 'Nhập thông số Telegram rồi bấm cài đặt. Có thể mở phần kênh đăng bài nâng cao khi cần.' }
   $storeAppConfigStatusText.Foreground = New-Brush '#2563EB'
@@ -3042,12 +3252,25 @@ function Get-StoreVideoInstallConfig {
     $updateOnly = Test-Path -LiteralPath (Join-Path ([string]$stNow.Root) 'video-factory\.venv\Scripts\python.exe') -PathType Leaf
   }
   if ($mode -eq 'separate_bot' -and [string]::IsNullOrWhiteSpace($token) -and -not $updateOnly) { throw 'Chế độ Bot Video riêng yêu cầu nhập Telegram Bot Token.' }
+  $vfEnvItems = @()
+  if (Get-Command Get-EmTroLyAppEnvState -ErrorAction SilentlyContinue) {
+    try {
+      $vfEnvState = Get-EmTroLyAppEnvState -AppOrId 'video-factory-ai'
+      foreach ($vk in $vfEnvState.AllValues.Keys) {
+        $vv = [string]$vfEnvState.AllValues[$vk]
+        if (-not [string]::IsNullOrWhiteSpace($vv)) {
+          $vfEnvItems += [ordered]@{ name = [string]$vk; value = $vv }
+        }
+      }
+    } catch { }
+  }
   return [ordered]@{
     mode = $mode
     bot_token = $token
     owner_ids = ($ownerValues -join ',')
     group_ids = ($groupValues -join ',')
     api_key = Resolve-StoreVideoApiKey
+    api_keys = $vfEnvItems
     enable_codex_heal = $true
     install_video_core = $true
     install_google = [bool]($storeVideoGoogleCheck -and $storeVideoGoogleCheck.IsChecked)
@@ -3181,7 +3404,7 @@ function Start-StoreVideoInstall {
   try {
     $st = Get-EmTroLyInstalledState
     if (-not $st -or -not $st.OpenClawInstalled -or [string]::IsNullOrWhiteSpace([string]$st.Root)) {
-      throw 'Hãy cài Trợ lý OpenClaw trước khi cài Xưởng Video AI.'
+      throw 'Hãy cài Em Trợ Lý trước khi cài Xưởng Video AI.'
     }
     $installerDir = Join-Path $PayloadRoot 'modules\video-factory-member\installer'
     $cliPath = Join-Path $installerDir 'install_cli.py'
@@ -3419,7 +3642,7 @@ function Set-Buttons {
   $cancelButton.IsEnabled = $true
 
   if ($script:retryEditor) {
-    $footerHintText.Text = 'OpenClaw đã chạy tốt. Nhập API Key rồi bấm Thử lại bước Codex.'
+    $footerHintText.Text = 'Em Trợ Lý đã chạy tốt. Nhập API Key rồi bấm Thử lại bước Codex.'
     $primaryActionBtn.Visibility = [System.Windows.Visibility]::Visible
     $primaryActionBtn.Content = 'Thử lại bước Codex'
     $primaryActionBtn.IsEnabled = $true
@@ -3577,7 +3800,7 @@ function Apply-SavedSetupDraft {
     if ($draft.group_id) { $groupBox.Text = [string]$draft.group_id; $restoredAny = $true }
     if ($draft.assistant_name) {
       $assistantBox.Text = [string]$draft.assistant_name
-      if ([string]$draft.assistant_name -cne 'Trợ lý OpenClaw') { $restoredAny = $true }
+      if ([string]$draft.assistant_name -cne 'Em Trợ Lý' -and [string]$draft.assistant_name -cne 'Trợ lý OpenClaw') { $restoredAny = $true }
     }
     if ($draft.model) {
       for ($i = 0; $i -lt $modelBox.Items.Count; $i++) {
@@ -3627,7 +3850,7 @@ function Clear-SavedDraftAction {
     $tokenBox.Clear()
     $ownersBox.Text = ''
     $groupBox.Text = ''
-    $assistantBox.Text = 'Trợ lý OpenClaw'
+    $assistantBox.Text = 'Em Trợ Lý'
     $modelBox.SelectedIndex = 0
     $portBox.Text = '0'
     $qrOwnerBox.Text = ''
@@ -3833,7 +4056,7 @@ function Invoke-UiLicenseSignOut {
   }
   $ansOut = [System.Windows.MessageBox]::Show(
     $window,
-    "Bạn có muốn thoát bản quyền trên giao diện ứng dụng không?`n`n• Các trợ lý OpenClaw và công cụ CLI đã cài trước đó vẫn tiếp tục hoạt động bình thường.`n• Giao diện ứng dụng sẽ khóa lại ngay lập tức và bắt buộc phải nhập lại Token API trên codex.anhlaptrinh.vn (kể cả khi tắt đi mở lại).",
+    "Bạn có muốn thoát bản quyền trên giao diện ứng dụng không?`n`n• Các dịch vụ Em Trợ Lý và công cụ CLI đã cài trước đó vẫn tiếp tục hoạt động bình thường.`n• Giao diện ứng dụng sẽ khóa lại ngay lập tức và bắt buộc phải nhập lại Token API trên codex.anhlaptrinh.vn (kể cả khi tắt đi mở lại).",
     'Xác nhận thoát bản quyền ứng dụng',
     [System.Windows.MessageBoxButton]::YesNo,
     [System.Windows.MessageBoxImage]::Question
@@ -3854,7 +4077,7 @@ function Invoke-UiLicenseSignOut {
     $retryKeyPwdBox.Clear()
     $licenseKeyBox.Clear()
     if (-not $script:isManageMode) {
-      $apiKeyFieldLabel.Text = 'Provider API Key (dùng chung cho OpenClaw & Codex CLI)'
+      $apiKeyFieldLabel.Text = 'Provider API Key (dùng chung cho Em Trợ Lý & Codex CLI)'
     }
   } finally {
     $script:draftHydrating = $prevHyd
@@ -3895,7 +4118,7 @@ function Invoke-FactoryResetPrompt {
   }
   $confirmReset = [System.Windows.MessageBox]::Show(
     $window,
-    "Bạn có chắc chắn muốn RESET CÀI LẠI TỪ ĐẦU toàn bộ ứng dụng Em Trợ Lý không?`n`nThao tác này sẽ đưa máy trở về trạng thái trắng tinh 100% giống hệt một người mới chưa từng cài đặt:`n• Dừng Gateway và xóa sạch Trợ lý OpenClaw, kết nối Telegram & phiên Zalo`n• Gỡ sạch Codex CLI, cấu hình Antigravity & Codex Extension riêng, gói môi trường tải riêng và các lối tắt trên Desktop`n• Xóa toàn bộ thông số lưu nháp và khóa kích hoạt bản quyền trên máy`n`n(Các phần mềm và dữ liệu cá nhân khác ngoài Em Trợ Lý không bị ảnh hưởng.)",
+    "Bạn có chắc chắn muốn RESET CÀI LẠI TỪ ĐẦU toàn bộ ứng dụng Em Trợ Lý không?`n`nThao tác này sẽ đưa máy trở về trạng thái trắng tinh 100% giống hệt một người mới chưa từng cài đặt:`n• Dừng Gateway và xóa sạch Em Trợ Lý (OpenClaw), kết nối Telegram & phiên Zalo`n• Gỡ sạch Codex CLI, cấu hình Antigravity & Codex Extension riêng, gói môi trường tải riêng và các lối tắt trên Desktop`n• Xóa toàn bộ thông số lưu nháp, các .env API key ứng dụng và khóa kích hoạt bản quyền trên máy`n`n(Các phần mềm và dữ liệu cá nhân khác ngoài Em Trợ Lý không bị ảnh hưởng.)",
     'Xác nhận Reset cài lại từ đầu (Như máy mới)',
     [System.Windows.MessageBoxButton]::YesNo,
     [System.Windows.MessageBoxImage]::Warning
@@ -3972,7 +4195,7 @@ function Get-ModularCardRefs([string]$ComponentId) {
     'antigravity-ide' { return @{ Badge = $modBadge2; Text = $modBadgeText2; Btn = $modInstall2Btn; Label = '2. Antigravity IDE riêng' } }
     'antigravity-cli' { return @{ Badge = $modBadgeAgyCli; Text = $modBadgeTextAgyCli; Btn = $modInstallAgyCliBtn; Label = 'Cập nhật Antigravity CLI (agy.exe)' } }
     'codex-extension' { return @{ Badge = $modBadge3; Text = $modBadgeText3; Btn = $modInstall3Btn; Label = '3. Codex Extension' } }
-    'openclaw'        { return @{ Badge = $modBadge4; Text = $modBadgeText4; Btn = $modInstall4Btn; Label = '4. Trợ lý OpenClaw' } }
+    'openclaw'        { return @{ Badge = $modBadge4; Text = $modBadgeText4; Btn = $modInstall4Btn; Label = '4. Em Trợ Lý' } }
     default           { return $null }
   }
 }
@@ -4185,8 +4408,8 @@ function Show-ModularFailureDiagnostics([string]$SummaryMessage, [object]$DiagPa
     'codex-cli'    = '1. Codex CLI'
     'editor'       = '2–3. Antigravity IDE / Codex Extension'
     'dependencies' = '4. Môi trường Node.js / Python / FFmpeg'
-    'install'      = '4. Trợ lý OpenClaw'
-    'openclaw'     = '4. Trợ lý OpenClaw'
+    'install'      = '4. Em Trợ Lý'
+    'openclaw'     = '4. Em Trợ Lý'
     'command'      = '4. Lệnh openclaw'
     'zalo-verify'  = '4. Zalo & /zaloqr'
     'provider'     = 'Kiểm tra API Key & Model'
@@ -4446,7 +4669,7 @@ function Start-ModularInstall([string[]]$SelectedList, [switch]$ForceReinstall) 
       $cleanSelected = @($cleanSelected | Where-Object { $_ -ne 'openclaw' })
       $wantOc = $false
       if ($cleanSelected.Count -eq 0) {
-        Show-Info "Trợ lý OpenClaw đã ở phiên bản mới nhất (v$($msNow.OpenClawInstalledVersion)) — không cần cài lại." 'Đã cài phiên bản mới nhất'
+        Show-Info "Em Trợ Lý (OpenClaw) đã ở phiên bản mới nhất (v$($msNow.OpenClawInstalledVersion)) — không cần cài lại." 'Đã cài phiên bản mới nhất'
         return
       }
     } else {
@@ -4489,7 +4712,7 @@ function Start-ModularInstall([string[]]$SelectedList, [switch]$ForceReinstall) 
       member             = 'emtroly'
       components         = $cleanSelected
       force_reinstall    = [bool]$ForceReinstall
-      assistant_name     = if ([string]::IsNullOrWhiteSpace($assistantBox.Text)) { 'Trợ lý OpenClaw' } else { $assistantBox.Text.Trim() }
+      assistant_name     = if ([string]::IsNullOrWhiteSpace($assistantBox.Text)) { 'Em Trợ Lý' } else { $assistantBox.Text.Trim() }
       base_url           = 'https://codex.anhlaptrinh.vn/v1'
       model              = $chosenModel
       owner_ids          = $ownersBox.Text.Trim()
@@ -4653,7 +4876,7 @@ function Show-RichFailureDiagnostics([string]$SummaryMessage, [object]$DiagPaylo
     'install-zalo' = 'Cài / Đồng bộ Zalo cá nhân'
     'health-restart' = 'Khởi động lại & kiểm tra Gateway'
     'update-config' = 'Cập nhật cấu hình nhanh'
-    'uninstall-instance' = 'Gỡ trợ lý OpenClaw để cài lại'
+    'uninstall-instance' = 'Gỡ Em Trợ Lý để cài lại'
     'factory-reset' = 'Reset cài lại từ đầu (như máy mới)'
   }
 
@@ -4923,7 +5146,7 @@ function Invoke-StoreAppAction($App, [switch]$ForceReinstall) {
   if ($actType -eq 'zalo-plugin') {
     $stNow = Get-EmTroLyInstalledState
     if (-not $stNow.OpenClawInstalled) {
-      Show-Info 'Zalo cá nhân chạy cùng Trợ lý OpenClaw. Hãy cài đặt Trợ lý OpenClaw ở mục Cài đặt nhanh trước nhé.' 'Cần cài OpenClaw trước'
+      Show-Info 'Zalo cá nhân chạy cùng Em Trợ Lý. Hãy cài đặt Em Trợ Lý ở mục Cài đặt nhanh trước nhé.' 'Cần cài Em Trợ Lý trước'
       Set-NavActive 'home'
       return
     }
@@ -5032,15 +5255,18 @@ function Update-StoreView([switch]$SkipReload) {
     $g = New-Object System.Windows.Controls.Grid
     $c0 = New-Object System.Windows.Controls.ColumnDefinition; $c0.Width = New-Object System.Windows.GridLength(48)
     $c1 = New-Object System.Windows.Controls.ColumnDefinition; $c1.Width = New-Object System.Windows.GridLength(1, [System.Windows.GridUnitType]::Star)
-    $c2 = New-Object System.Windows.Controls.ColumnDefinition; $c2.Width = [System.Windows.GridLength]::Auto
-    [void]$g.ColumnDefinitions.Add($c0); [void]$g.ColumnDefinitions.Add($c1); [void]$g.ColumnDefinitions.Add($c2)
+    [void]$g.ColumnDefinitions.Add($c0); [void]$g.ColumnDefinitions.Add($c1)
+    $r0 = New-Object System.Windows.Controls.RowDefinition; $r0.Height = [System.Windows.GridLength]::Auto
+    $r1 = New-Object System.Windows.Controls.RowDefinition; $r1.Height = [System.Windows.GridLength]::Auto
+    [void]$g.RowDefinitions.Add($r0); [void]$g.RowDefinitions.Add($r1)
 
     $icoBox = New-Object System.Windows.Controls.Border
     $icoBox.Width = 38; $icoBox.Height = 38
     $icoBox.CornerRadius = New-Object System.Windows.CornerRadius(10)
     $icoBox.Background = New-Brush $app.IconBg
     $icoBox.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Left
-    $icoBox.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+    $icoBox.VerticalAlignment = [System.Windows.VerticalAlignment]::Top
+    $icoBox.Margin = New-Object System.Windows.Thickness(0, 2, 0, 0)
     try {
       $p = New-Object System.Windows.Shapes.Path
       $p.Data = [System.Windows.Media.Geometry]::Parse($app.IconPath)
@@ -5053,13 +5279,13 @@ function Update-StoreView([switch]$SkipReload) {
       $icoBox.Child = $p
     } catch { }
     [System.Windows.Controls.Grid]::SetColumn($icoBox, 0)
+    [System.Windows.Controls.Grid]::SetRowSpan($icoBox, 2)
     [void]$g.Children.Add($icoBox)
 
     $textCol = New-Object System.Windows.Controls.StackPanel
-    $textCol.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
-    $textCol.Margin = New-Object System.Windows.Thickness(0, 0, 10, 0)
+    $textCol.VerticalAlignment = [System.Windows.VerticalAlignment]::Top
 
-    $titleRow = New-Object System.Windows.Controls.StackPanel
+    $titleRow = New-Object System.Windows.Controls.WrapPanel
     $titleRow.Orientation = [System.Windows.Controls.Orientation]::Horizontal
     $titleTb = New-Object System.Windows.Controls.TextBlock
     $titleTb.Text = $app.Name
@@ -5094,6 +5320,23 @@ function Update-StoreView([switch]$SkipReload) {
       $bWrap.Child = $bTxt
       [void]$titleRow.Children.Add($bWrap)
     }
+    $keyCnt = if ($app.PSObject.Properties['ConfiguredKeyCount']) { [int]$app.ConfiguredKeyCount } else { 0 }
+    if ($keyCnt -gt 0) {
+      $kWrap = New-Object System.Windows.Controls.Border
+      $kWrap.Background = New-Brush '#ECFDF5'
+      $kWrap.CornerRadius = New-Object System.Windows.CornerRadius(5)
+      $kWrap.Padding = New-Object System.Windows.Thickness(6, 1, 6, 1)
+      $kWrap.Margin = New-Object System.Windows.Thickness(6, 0, 0, 0)
+      $kWrap.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+      $kTxt = New-Object System.Windows.Controls.TextBlock
+      $kTxt.Text = "$keyCnt/3 Key"
+      $kTxt.FontFamily = New-Object System.Windows.Media.FontFamily($uiFontFamily)
+      $kTxt.FontSize = 9.5
+      $kTxt.FontWeight = [System.Windows.FontWeights]::Bold
+      $kTxt.Foreground = New-Brush '#047857'
+      $kWrap.Child = $kTxt
+      [void]$titleRow.Children.Add($kWrap)
+    }
     [void]$textCol.Children.Add($titleRow)
 
     $descTb = New-Object System.Windows.Controls.TextBlock
@@ -5105,39 +5348,43 @@ function Update-StoreView([switch]$SkipReload) {
     $descTb.Margin = New-Object System.Windows.Thickness(0, 2, 0, 0)
     [void]$textCol.Children.Add($descTb)
     [System.Windows.Controls.Grid]::SetColumn($textCol, 1)
+    [System.Windows.Controls.Grid]::SetRow($textCol, 0)
     [void]$g.Children.Add($textCol)
 
-    $actPanel = New-Object System.Windows.Controls.StackPanel
+    $actPanel = New-Object System.Windows.Controls.WrapPanel
     $actPanel.Orientation = [System.Windows.Controls.Orientation]::Horizontal
-    $actPanel.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+    $actPanel.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Right
+    $actPanel.Margin = New-Object System.Windows.Thickness(0, 10, 0, 0)
 
     if ($app.Installed) {
       $openBtn = New-Object System.Windows.Controls.Button
       $openBtn.Style = $window.FindResource('SecondaryBtn')
       $openBtn.Content = if ([string]$app.Id -eq 'video-factory-ai') { 'Cấu hình' } else { 'Mở' }
-      $openBtn.Height = 32
+      $openBtn.Height = 30
       $openBtn.Padding = New-Object System.Windows.Thickness(12, 0, 12, 0)
       $openBtn.FontSize = 12
-      $openBtn.Margin = New-Object System.Windows.Thickness(0, 0, 6, 0)
+      $openBtn.Margin = New-Object System.Windows.Thickness(0, 0, 6, 4)
       $openBtn.Tag = $app
       $openBtn.Add_Click({ param($s, $e) Invoke-StoreAppAction $s.Tag })
       [void]$actPanel.Children.Add($openBtn)
 
       $reBtn = New-Object System.Windows.Controls.Button
       $reBtn.Style = $window.FindResource('SoftAccentBtn')
-      $reBtn.Content = if ([string]$app.Id -eq 'video-factory-ai') { 'Cập nhật' } else { 'Cập nhật' }
-      $reBtn.Height = 32
+      $reBtn.Content = 'Cập nhật'
+      $reBtn.Height = 30
       $reBtn.Padding = New-Object System.Windows.Thickness(10, 0, 10, 0)
       $reBtn.FontSize = 12
+      $reBtn.Margin = New-Object System.Windows.Thickness(0, 0, 6, 4)
       $reBtn.ToolTip = 'Cập nhật / Đồng bộ riêng ứng dụng này'
       $reBtn.Tag = $app
       $reBtn.Add_Click({ param($s, $e) Invoke-StoreAppAction $s.Tag -ForceReinstall })
       [void]$actPanel.Children.Add($reBtn)
     } else {
       $instBtn = New-Object System.Windows.Controls.Button
-      $instBtn.Height = 32
+      $instBtn.Height = 30
       $instBtn.Padding = New-Object System.Windows.Thickness(14, 0, 14, 0)
       $instBtn.FontSize = 12
+      $instBtn.Margin = New-Object System.Windows.Thickness(0, 0, 6, 4)
       $instBtn.Tag = $app
       if ($app.ActionType -eq 'coming_soon') {
         $instBtn.Style = $window.FindResource('SecondaryBtn')
@@ -5150,7 +5397,20 @@ function Update-StoreView([switch]$SkipReload) {
       [void]$actPanel.Children.Add($instBtn)
     }
 
-    [System.Windows.Controls.Grid]::SetColumn($actPanel, 2)
+    $envBtn = New-Object System.Windows.Controls.Button
+    $envBtn.Style = $window.FindResource('SecondaryBtn')
+    $envBtn.Content = if ($keyCnt -gt 0) { "API Key ($keyCnt/3)" } else { 'API Key (.env)' }
+    $envBtn.Height = 30
+    $envBtn.Padding = New-Object System.Windows.Thickness(10, 0, 10, 0)
+    $envBtn.FontSize = 12
+    $envBtn.Margin = New-Object System.Windows.Thickness(0, 0, 0, 4)
+    $envBtn.ToolTip = "Cài đặt & cập nhật 3 API Key vào .env ($($app.EnvPath))"
+    $envBtn.Tag = $app
+    $envBtn.Add_Click({ param($s, $e) Show-StoreAppEnvEditor $s.Tag })
+    [void]$actPanel.Children.Add($envBtn)
+
+    [System.Windows.Controls.Grid]::SetColumn($actPanel, 1)
+    [System.Windows.Controls.Grid]::SetRow($actPanel, 1)
     [void]$g.Children.Add($actPanel)
 
     $card.Child = $g
@@ -5309,9 +5569,9 @@ $installTimer.Add_Tick({
   if ([string]::IsNullOrWhiteSpace($coreReadyText.Text) -and (Test-Path -LiteralPath $pending -PathType Leaf)) {
     $coreReadyText.Visibility = [System.Windows.Visibility]::Visible
     $coreReadyText.Text = if ($zaloCheck.Checked) {
-      '✓ Trợ lý OpenClaw & Zalo đã sẵn sàng. Đang tiếp tục cài Antigravity & Codex CLI...'
+      '✓ Em Trợ Lý & Zalo đã sẵn sàng. Đang tiếp tục cài Antigravity & Codex CLI...'
     } else {
-      '✓ Trợ lý OpenClaw đã sẵn sàng. Đang tiếp tục cài Antigravity & Codex CLI...'
+      '✓ Em Trợ Lý đã sẵn sàng. Đang tiếp tục cài Antigravity & Codex CLI...'
     }
   }
   if ($script:safeLog -and (Test-Path -LiteralPath $script:safeLog -PathType Leaf)) {
@@ -5449,7 +5709,7 @@ $installTimer.Add_Tick({
           if ($setupExtraExpander) { $setupExtraExpander.IsExpanded = $false }
           $installOptionsCard.Visibility = [System.Windows.Visibility]::Visible
           $tokenFieldLabel.Text = 'Telegram Bot Token (tạo qua @BotFather)'
-          $apiKeyFieldLabel.Text = 'Provider API Key (dùng chung cho OpenClaw & Codex CLI)'
+          $apiKeyFieldLabel.Text = 'Provider API Key (dùng chung cho Em Trợ Lý & Codex CLI)'
           for ($sIdx = 1; $sIdx -le 5; $sIdx++) { Set-ChecklistStep $sIdx 'pending' }
           $installProgressBar.Value = 0
           $progressPercentText.Text = '0%'
@@ -5709,7 +5969,7 @@ $zaloQrTimer.Add_Tick({
         $script:zaloInstalledState = $true
         Update-DashboardCards
         Show-ZaloConnectedView -TelegramNote $tgConfirmNote
-        Show-Info 'Chúc mừng! Bạn đã quét mã QR và đăng nhập Zalo cá nhân thành công. Trợ lý OpenClaw đã kết nối Zalo và sẵn sàng hoạt động!' 'Đăng nhập Zalo thành công'
+        Show-Info 'Chúc mừng! Bạn đã quét mã QR và đăng nhập Zalo cá nhân thành công. Em Trợ Lý đã kết nối Zalo và sẵn sàng hoạt động!' 'Đăng nhập Zalo thành công'
         return
       }
     } catch { }
@@ -5764,7 +6024,7 @@ function Show-ZaloConnectedView([string]$TelegramNote = '') {
   $script:zaloInstalledState = $true
   Set-NavActive 'zaloqr'
   $headerTitle.Text = 'Trạng thái kết nối Zalo cá nhân'
-  $headerSubtitle.Text = 'Tài khoản Zalo cá nhân đã kết nối trực tuyến với trợ lý OpenClaw'
+  $headerSubtitle.Text = 'Tài khoản Zalo cá nhân đã kết nối trực tuyến với Em Trợ Lý'
   $zaloQrMainHeading.Text = 'Tài khoản Zalo đã kết nối'
   $zaloQrFrame.BorderBrush = New-Brush '#34D399'
   $zaloQrFrame.Background = New-Brush '#F0FDF4'
@@ -5775,7 +6035,7 @@ function Show-ZaloConnectedView([string]$TelegramNote = '') {
   $zaloQrTimerPill.BorderBrush = New-Brush '#6EE7B7'
   $zaloQrTimerText.Foreground = New-Brush '#065F46'
   $zaloQrTimerText.Text = '✓ Đã kết nối trực tuyến'
-  $zaloQrStatusText.Text = 'Trợ lý OpenClaw đang giữ phiên kết nối Zalo cá nhân ổn định và sẵn sàng nhận/trả lời tin nhắn.'
+  $zaloQrStatusText.Text = 'Em Trợ Lý đang giữ phiên kết nối Zalo cá nhân ổn định và sẵn sàng nhận/trả lời tin nhắn.'
   $zaloQrTgBanner.Background = New-Brush '#ECFDF5'
   $zaloQrTgBanner.BorderBrush = New-Brush '#A7F3D0'
   $zaloQrTgText.Foreground = New-Brush '#065F46'
@@ -5793,7 +6053,7 @@ function Start-ZaloQrLoginSession([switch]$ForceNewQr) {
   }
   $st = Get-EmTroLyInstalledState
   if (-not $st.OpenClawInstalled) {
-    Show-Error 'Hãy cài đặt trợ lý OpenClaw trước khi kết nối mã QR Zalo.'
+    Show-Error 'Hãy cài đặt Em Trợ Lý trước khi kết nối mã QR Zalo.'
     return
   }
   if (-not $st.ZaloInstalled) {
@@ -6199,6 +6459,69 @@ if ($storeAppConfigCloseBtn) {
     $script:storeConfigApp = $null
   })
 }
+if ($storeVideoEnvKeysBtn) {
+  $storeVideoEnvKeysBtn.Add_Click({
+    $targetApp = $script:storeConfigApp
+    if (-not $targetApp -and $script:storeCatalogCache -and $script:storeCatalogCache.Apps) {
+      $targetApp = @($script:storeCatalogCache.Apps | Where-Object { [string]$_.Id -eq 'video-factory-ai' } | Select-Object -First 1)[0]
+    }
+    if (-not $targetApp) {
+      $targetApp = [pscustomobject]@{ Id = 'video-factory-ai'; Name = 'Xưởng Video AI' }
+    }
+    Show-StoreAppEnvEditor $targetApp
+  })
+}
+if ($storeAppEnvCloseBtn) {
+  $storeAppEnvCloseBtn.Add_Click({
+    if ($storeAppEnvPanel) { $storeAppEnvPanel.Visibility = [System.Windows.Visibility]::Collapsed }
+    $script:storeEnvApp = $null
+    $script:storeEnvLoadedNames = @()
+  })
+}
+if ($storeAppEnvShowCheck) {
+  $storeAppEnvShowCheck.Add_Click({ Update-StoreAppEnvRevealState })
+}
+if ($storeAppEnvOpenFolderBtn) {
+  $storeAppEnvOpenFolderBtn.Add_Click({
+    $envPathTxt = if ($storeAppEnvPathBox) { ([string]$storeAppEnvPathBox.Text).Trim() } else { '' }
+    if ([string]::IsNullOrWhiteSpace($envPathTxt)) { return }
+    $folder = Split-Path -Parent $envPathTxt
+    if ($folder) {
+      try {
+        if (-not (Test-Path -LiteralPath $folder -PathType Container)) {
+          [void][IO.Directory]::CreateDirectory($folder)
+        }
+        Start-Process -FilePath 'explorer.exe' -ArgumentList $folder | Out-Null
+      } catch {
+        Show-Error "Không thể mở thư mục: $folder"
+      }
+    }
+  })
+}
+if ($storeAppEnvReloadBtn) {
+  $storeAppEnvReloadBtn.Add_Click({
+    if ($script:storeEnvApp) { Show-StoreAppEnvEditor $script:storeEnvApp }
+  })
+}
+if ($storeAppEnvSaveBtn) {
+  $storeAppEnvSaveBtn.Add_Click({ Invoke-SaveStoreAppEnv })
+}
+for ($slotIdx = 0; $slotIdx -lt $storeAppEnvClearBtns.Count; $slotIdx++) {
+  $clrBtn = $storeAppEnvClearBtns[$slotIdx]
+  if (-not $clrBtn) { continue }
+  $clrBtn.Tag = $slotIdx
+  $clrBtn.Add_Click({
+    param($sender, $e)
+    $idx = [int]$sender.Tag
+    if ($idx -ge 0 -and $idx -lt $storeAppEnvKeyVals.Count -and $storeAppEnvKeyVals[$idx]) {
+      $storeAppEnvKeyVals[$idx].Clear()
+    }
+    if ($storeAppEnvStatusText) {
+      $storeAppEnvStatusText.Foreground = New-Brush '#B45309'
+      $storeAppEnvStatusText.Text = "Đã xóa giá trị ở dòng số $($idx + 1). Bấm 'Lưu & Cập nhật (.env)' để ghi vào tệp .env."
+    }
+  })
+}
 if ($storeVideoModeBox) { $storeVideoModeBox.Add_SelectionChanged({ Update-StoreVideoModeState }) }
 if ($storeAppConfigInstallBtn) { $storeAppConfigInstallBtn.Add_Click({ Start-StoreVideoInstall }) }
 
@@ -6550,7 +6873,7 @@ $diagUninstallBtn.Add_Click({
   if ($script:installRunning -or $script:retryEditor) { return }
   $confirmUn = [System.Windows.MessageBox]::Show(
     $window,
-    "Bạn có chắc chắn muốn dừng Gateway, sao lưu cấu hình (openclaw.json) và gỡ sạch thư mục trợ lý OpenClaw để cài lại từ đầu không?`n`n(Lưu ý: Antigravity IDE & Codex CLI vẫn được giữ nguyên để lần cài lại diễn ra siêu nhanh!)",
+    "Bạn có chắc chắn muốn dừng Gateway, sao lưu cấu hình (openclaw.json) và gỡ sạch thư mục Em Trợ Lý (OpenClaw) để cài lại từ đầu không?`n`n(Lưu ý: Antigravity IDE & Codex CLI vẫn được giữ nguyên để lần cài lại diễn ra siêu nhanh!)",
     'Xác nhận gỡ trợ lý để cài lại',
     [System.Windows.MessageBoxButton]::YesNo,
     [System.Windows.MessageBoxImage]::Warning

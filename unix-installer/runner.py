@@ -479,7 +479,7 @@ def install_components(components, values, source, progress=lambda message: None
                 results["openclaw"] = oc_upg
                 results["root"] = oc_upg["root"]
             else:
-                progress(f"✓ Trợ lý OpenClaw đã ở phiên bản mới nhất (v{oc_ver_info['installed_version']}) — bỏ qua không cài lại.")
+                progress(f"✓ Em Trợ Lý (OpenClaw) đã ở phiên bản mới nhất (v{oc_ver_info['installed_version']}) — bỏ qua không cài lại.")
                 results["openclaw"] = {"root": str(existing_oc_root), "installed": True, "skipped": True, **oc_ver_info}
                 results["skipped"].append("openclaw")
         else:

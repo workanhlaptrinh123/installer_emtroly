@@ -73,7 +73,7 @@ fi
   --hidden-import dependencies --hidden-import ffmpeg --hidden-import instance \
   --hidden-import payload --hidden-import provider --hidden-import python_exec \
   --hidden-import python_runtime --hidden-import runtime --hidden-import service \
-  --hidden-import settings --hidden-import telegram --hidden-import zalo_setup \
+  --hidden-import settings --hidden-import store_env --hidden-import telegram --hidden-import zalo_setup \
   --add-data "$OUTPUT/payload/native:native" \
   --add-data "$OUTPUT/payload/modules:modules" \
   --add-data "$OUTPUT/payload/profiles:profiles" \

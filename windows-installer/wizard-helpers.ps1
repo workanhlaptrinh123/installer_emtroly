@@ -91,7 +91,7 @@ if (-not (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore)) {
         OpenClawInstalled = $false
         Root              = $root
         AccountName       = 'emtroly'
-        AssistantName     = 'Trợ lý OpenClaw'
+        AssistantName     = 'Em Trợ Lý'
         BaseUrl           = 'https://codex.anhlaptrinh.vn/v1'
         Model             = 'gpt-6.2-sol'
         OwnerIds          = ''
@@ -106,7 +106,7 @@ if (-not (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore)) {
         CodexInstalled    = [bool]$codexInfo.Available
       }
     }
-    $assistantName = 'Trợ lý OpenClaw'
+    $assistantName = 'Em Trợ Lý'
     $baseUrl = 'https://codex.anhlaptrinh.vn/v1'
     $model = 'gpt-6.2-sol'
     $ownerIds = ''
@@ -670,6 +670,13 @@ function Export-EmTroLySupportReport {
         if ($ak) { $secrets += $ak }
       } catch { }
     }
+  }
+  if (Get-Command -Name 'Get-EmTroLyAllAppEnvSecrets' -ErrorAction Ignore) {
+    try {
+      foreach ($envSec in @(Get-EmTroLyAllAppEnvSecrets -PayloadRoot $PayloadRoot)) {
+        if ($envSec -and $envSec.Length -ge 6) { $secrets += $envSec }
+      }
+    } catch { }
   }
   if (Get-Command -Name 'Get-EmTroLySavedLicenseKey' -ErrorAction Ignore) {
     try {
@@ -1581,6 +1588,468 @@ function Test-EmTroLyCatalogAppInstalled {
   return $false
 }
 
+function Resolve-EmTroLyAppApiKeySpecs {
+  param($App = $null)
+  $specs = @()
+  $rawApiKeys = $null
+  if ($App) {
+    if ($App.PSObject.Properties['api_keys'] -and $App.api_keys) {
+      $rawApiKeys = $App.api_keys
+    } elseif ($App.PSObject.Properties['ApiKeys'] -and $App.ApiKeys) {
+      $rawApiKeys = $App.ApiKeys
+    }
+  }
+  if ($rawApiKeys) {
+    foreach ($entry in @($rawApiKeys | Select-Object -First 3)) {
+      if (-not $entry) { continue }
+      $idx = $specs.Count + 1
+      $rawKey = if ($entry.PSObject.Properties['env_key']) { ([string]$entry.env_key).Trim() } elseif ($entry.PSObject.Properties['EnvKey']) { ([string]$entry.EnvKey).Trim() } else { '' }
+      if ([string]::IsNullOrWhiteSpace($rawKey) -or $rawKey -cnotmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+        $rawKey = "API_KEY_$idx"
+      }
+      $rawLabel = if ($entry.PSObject.Properties['label']) { ([string]$entry.label).Trim() } elseif ($entry.PSObject.Properties['Label']) { ([string]$entry.Label).Trim() } else { '' }
+      if ([string]::IsNullOrWhiteSpace($rawLabel)) {
+        $rawLabel = "API Key $idx"
+      }
+      $specs += [pscustomobject]@{ EnvKey = $rawKey; Label = $rawLabel }
+    }
+  }
+  while ($specs.Count -lt 3) {
+    $idx = $specs.Count + 1
+    $specs += [pscustomobject]@{ EnvKey = "API_KEY_$idx"; Label = "API Key $idx" }
+  }
+  return @($specs)
+}
+
+function Resolve-EmTroLyAppEnvPaths {
+  param($AppOrId)
+  $appId = if ($AppOrId -is [string]) {
+    $AppOrId.Trim()
+  } elseif ($AppOrId -and $AppOrId.PSObject.Properties['Id']) {
+    ([string]$AppOrId.Id).Trim()
+  } elseif ($AppOrId -and $AppOrId.PSObject.Properties['id']) {
+    ([string]$AppOrId.id).Trim()
+  } else {
+    ''
+  }
+
+  $explicit = ''
+  if ($AppOrId -and -not ($AppOrId -is [string])) {
+    if ($AppOrId.PSObject.Properties['EnvPathOverride'] -and $AppOrId.EnvPathOverride) {
+      $explicit = ([string]$AppOrId.EnvPathOverride).Trim()
+    } elseif ($AppOrId.PSObject.Properties['env_path'] -and $AppOrId.env_path) {
+      $explicit = ([string]$AppOrId.env_path).Trim()
+    }
+  }
+  if (-not [string]::IsNullOrWhiteSpace($explicit)) {
+    $expanded = [Environment]::ExpandEnvironmentVariables($explicit)
+    return [pscustomobject]@{ ReadPath = $expanded; WritePath = $expanded }
+  }
+
+  $localBase = if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+    Join-Path $env:LOCALAPPDATA 'EmTroLy'
+  } elseif (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+    Join-Path $env:USERPROFILE '.emtroly'
+  } else {
+    Join-Path ([IO.Path]::GetTempPath()) 'EmTroLy'
+  }
+
+  if ($appId -eq 'codex-cli') {
+    $p = Join-Path $localBase 'Codex\.env'
+    return [pscustomobject]@{ ReadPath = $p; WritePath = $p }
+  }
+  if ($appId -eq 'antigravity-suite') {
+    $p = Join-Path $localBase 'Antigravity\.env'
+    return [pscustomobject]@{ ReadPath = $p; WritePath = $p }
+  }
+  if ($appId -eq 'video-factory-ai') {
+    $fallback = Join-Path $localBase 'Apps\video-factory-ai\.env'
+    if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+      $ocRoot = Join-Path $env:USERPROFILE 'openclaw'
+      $vfDir = Join-Path $ocRoot 'video-factory'
+      $ocCfg = Join-Path $ocRoot 'openclaw.json'
+      $primary = Join-Path $vfDir '.env'
+      if ((Test-Path -LiteralPath $vfDir -PathType Container) -or (Test-Path -LiteralPath $ocCfg -PathType Leaf)) {
+        $rp = if (Test-Path -LiteralPath $primary -PathType Leaf) {
+          $primary
+        } elseif (Test-Path -LiteralPath $fallback -PathType Leaf) {
+          $fallback
+        } else {
+          $primary
+        }
+        return [pscustomobject]@{ ReadPath = $rp; WritePath = $primary }
+      }
+    }
+    return [pscustomobject]@{ ReadPath = $fallback; WritePath = $fallback }
+  }
+
+  $safeId = ($appId -replace '[^A-Za-z0-9_-]+', '_').Trim('_')
+  if ([string]::IsNullOrWhiteSpace($safeId)) { $safeId = 'custom-app' }
+  $p = Join-Path $localBase "Apps\$safeId\.env"
+  return [pscustomobject]@{ ReadPath = $p; WritePath = $p }
+}
+
+function ConvertFrom-EmTroLyEnvText {
+  param([string]$Text = '')
+  $values = [ordered]@{}
+  $slotMeta = @()
+  $records = New-Object System.Collections.ArrayList
+  $lines = if ([string]::IsNullOrEmpty($Text)) { @() } else { $Text -split "\r?\n" }
+  if ($lines.Count -gt 0 -and $lines[$lines.Count - 1] -eq '') {
+    $lines = if ($lines.Count -gt 1) { @($lines[0..($lines.Count - 2)]) } else { @() }
+  }
+
+  foreach ($rawLine in $lines) {
+    $trimmed = $rawLine.Trim()
+    if ($trimmed.StartsWith('# emtroly-slots:')) {
+      $rawList = $trimmed.Substring('# emtroly-slots:'.Length).Trim()
+      $slotMeta = @($rawList -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+      [void]$records.Add(@{ Kind = 'slot_meta'; Raw = $rawLine })
+      continue
+    }
+    if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed.StartsWith('#')) {
+      [void]$records.Add(@{ Kind = 'raw'; Raw = $rawLine })
+      continue
+    }
+    if ($trimmed -match '^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$') {
+      $k = $Matches[1].Trim()
+      $rv = $Matches[2].Trim()
+      if ($rv.Length -ge 2 -and $rv.StartsWith('"') -and $rv.EndsWith('"')) {
+        $inner = $rv.Substring(1, $rv.Length - 2)
+        $sb = New-Object System.Text.StringBuilder
+        for ($i = 0; $i -lt $inner.Length; $i++) {
+          $ch = $inner[$i]
+          if ($ch -eq '\' -and ($i + 1) -lt $inner.Length) {
+            $nxt = $inner[$i + 1]
+            if ($nxt -eq '"' -or $nxt -eq '\') {
+              [void]$sb.Append($nxt); $i++; continue
+            } elseif ($nxt -eq 'n') {
+              [void]$sb.Append("`n"); $i++; continue
+            } elseif ($nxt -eq 'r') {
+              [void]$sb.Append("`r"); $i++; continue
+            }
+          }
+          [void]$sb.Append($ch)
+        }
+        $val = $sb.ToString()
+      } elseif ($rv.Length -ge 2 -and $rv.StartsWith("'") -and $rv.EndsWith("'")) {
+        $val = $rv.Substring(1, $rv.Length - 2)
+      } else {
+        $val = ($rv -split '\s+#', 2)[0].Trim()
+      }
+      $values[$k] = $val
+      [void]$records.Add(@{ Kind = 'kv'; Key = $k; Raw = $rawLine })
+    } else {
+      [void]$records.Add(@{ Kind = 'raw'; Raw = $rawLine })
+    }
+  }
+  return [pscustomobject]@{
+    Values   = $values
+    SlotMeta = @($slotMeta)
+    Records  = @($records.ToArray())
+  }
+}
+
+function Format-EmTroLyEnvValue {
+  param([string]$Value = '')
+  if ($Value.Contains("`r") -or $Value.Contains("`n")) {
+    throw 'Giá trị API Key không được chứa ký tự xuống dòng.'
+  }
+  if ($Value -eq '') { return '' }
+  if ($Value -match '[\s#"''=\\]') {
+    $escaped = $Value.Replace('\', '\\').Replace('"', '\"')
+    return "`"$escaped`""
+  }
+  return $Value
+}
+
+function Merge-EmTroLyEnvText {
+  param(
+    [string]$ExistingText = '',
+    [System.Collections.IDictionary]$Updates = $null,
+    [string[]]$RemoveKeys = @(),
+    [string[]]$SlotNames = $null
+  )
+  $parsed = ConvertFrom-EmTroLyEnvText -Text $ExistingText
+  $removeMap = @{}
+  foreach ($rk in @($RemoveKeys)) {
+    if (-not [string]::IsNullOrWhiteSpace($rk)) { $removeMap[$rk.Trim()] = $true }
+  }
+  $cleanUpdates = [ordered]@{}
+  if ($Updates) {
+    foreach ($k in $Updates.Keys) {
+      $ck = ([string]$k).Trim()
+      if ($ck -cnotmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+        throw "Tên API Key không hợp lệ: $ck"
+      }
+      $cv = [string]$Updates[$k]
+      if ($cv.Contains("`r") -or $cv.Contains("`n")) {
+        throw "Giá trị của $ck không được chứa ký tự xuống dòng."
+      }
+      $cleanUpdates[$ck] = $cv
+    }
+  }
+
+  $metaLine = if ($null -ne $SlotNames) { "# emtroly-slots: $($SlotNames -join ',')" } else { '' }
+  $handled = @{}
+  $outLines = New-Object System.Collections.Generic.List[string]
+  $wroteMeta = $false
+
+  foreach ($rec in $parsed.Records) {
+    if ($rec.Kind -eq 'slot_meta') {
+      if ($null -ne $SlotNames) {
+        if (-not $wroteMeta) {
+          [void]$outLines.Add($metaLine)
+          $wroteMeta = $true
+        }
+      } else {
+        [void]$outLines.Add([string]$rec.Raw)
+      }
+      continue
+    }
+    if ($rec.Kind -eq 'kv') {
+      $key = [string]$rec.Key
+      if ($removeMap.ContainsKey($key) -and -not $cleanUpdates.Contains($key)) {
+        continue
+      }
+      if ($handled.ContainsKey($key)) { continue }
+      $handled[$key] = $true
+      if ($cleanUpdates.Contains($key)) {
+        [void]$outLines.Add("$key=$(Format-EmTroLyEnvValue -Value $cleanUpdates[$key])")
+      } else {
+        [void]$outLines.Add([string]$rec.Raw)
+      }
+      continue
+    }
+    [void]$outLines.Add([string]$rec.Raw)
+  }
+
+  if ($null -ne $SlotNames -and -not $wroteMeta) {
+    $outLines.Insert(0, $metaLine)
+  }
+
+  foreach ($uk in $cleanUpdates.Keys) {
+    if (-not $handled.ContainsKey($uk)) {
+      [void]$outLines.Add("$uk=$(Format-EmTroLyEnvValue -Value $cleanUpdates[$uk])")
+      $handled[$uk] = $true
+    }
+  }
+
+  while ($outLines.Count -gt 0 -and $outLines[$outLines.Count - 1] -eq '') {
+    $outLines.RemoveAt($outLines.Count - 1)
+  }
+  if ($outLines.Count -eq 0) { return '' }
+  return (($outLines -join "`n") + "`n")
+}
+
+function Get-EmTroLyAppEnvState {
+  param($AppOrId)
+  $specs = @(Resolve-EmTroLyAppApiKeySpecs -App $AppOrId)
+  $paths = Resolve-EmTroLyAppEnvPaths -AppOrId $AppOrId
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+  $parsed = ConvertFrom-EmTroLyEnvText -Text ''
+  $targetRead = if (Test-Path -LiteralPath $paths.WritePath -PathType Leaf) {
+    $paths.WritePath
+  } elseif (Test-Path -LiteralPath $paths.ReadPath -PathType Leaf) {
+    $paths.ReadPath
+  } else {
+    ''
+  }
+  if ($targetRead) {
+    try {
+      $rawTxt = [IO.File]::ReadAllText($targetRead, $utf8NoBom)
+      $parsed = ConvertFrom-EmTroLyEnvText -Text $rawTxt
+    } catch { }
+  }
+  if ($paths.WritePath -ne $paths.ReadPath -and
+      (Test-Path -LiteralPath $paths.WritePath -PathType Leaf) -and
+      (Test-Path -LiteralPath $paths.ReadPath -PathType Leaf)) {
+    try {
+      $fbParsed = ConvertFrom-EmTroLyEnvText -Text ([IO.File]::ReadAllText($paths.ReadPath, $utf8NoBom))
+      foreach ($fk in $fbParsed.Values.Keys) {
+        if (-not $parsed.Values.Contains($fk)) { $parsed.Values[$fk] = $fbParsed.Values[$fk] }
+      }
+      if ($parsed.SlotMeta.Count -eq 0 -and $fbParsed.SlotMeta.Count -gt 0) {
+        $parsed.SlotMeta = $fbParsed.SlotMeta
+      }
+    } catch { }
+  }
+
+  $slots = @()
+  $usedUpper = @{}
+  $loadedNames = @()
+  for ($i = 0; $i -lt 3; $i++) {
+    $spec = $specs[$i]
+    $cand = if ($i -lt $parsed.SlotMeta.Count -and $parsed.SlotMeta[$i] -cmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+      $parsed.SlotMeta[$i]
+    } else {
+      $spec.EnvKey
+    }
+    if ($usedUpper.ContainsKey($cand.ToUpperInvariant())) {
+      $cand = $spec.EnvKey
+    }
+    $usedUpper[$cand.ToUpperInvariant()] = $true
+    $val = if ($parsed.Values.Contains($cand)) { [string]$parsed.Values[$cand] } else { '' }
+    $loadedNames += $cand
+    $slots += [pscustomobject]@{
+      Index      = $i
+      KeyName    = $cand
+      KeyValue   = $val
+      DefaultKey = $spec.EnvKey
+      Label      = $spec.Label
+    }
+  }
+
+  $otherVars = [ordered]@{}
+  $slotUpper = @{}
+  foreach ($s in $slots) { $slotUpper[$s.KeyName.ToUpperInvariant()] = $true }
+  foreach ($vk in $parsed.Values.Keys) {
+    if (-not $slotUpper.ContainsKey(([string]$vk).ToUpperInvariant())) {
+      $otherVars[$vk] = $parsed.Values[$vk]
+    }
+  }
+
+  $configuredCount = @($slots | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.KeyValue) }).Count
+  return [pscustomobject]@{
+    ReadPath        = $paths.ReadPath
+    EnvPath         = $paths.WritePath
+    Exists          = [bool]((Test-Path -LiteralPath $paths.WritePath -PathType Leaf) -or (Test-Path -LiteralPath $paths.ReadPath -PathType Leaf))
+    Slots           = $slots
+    LoadedSlotNames = $loadedNames
+    ConfiguredCount = $configuredCount
+    OtherVars       = $otherVars
+    AllValues       = $parsed.Values
+  }
+}
+
+function Save-EmTroLyAppEnvSlots {
+  param(
+    [Parameter(Mandatory=$true)]$AppOrId,
+    [Parameter(Mandatory=$true)][array]$Slots,
+    [string[]]$PreviousSlotNames = @()
+  )
+  $specs = @(Resolve-EmTroLyAppApiKeySpecs -App $AppOrId)
+  $paths = Resolve-EmTroLyAppEnvPaths -AppOrId $AppOrId
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+  $normalized = @()
+  $seenUpper = @{}
+  for ($i = 0; $i -lt 3; $i++) {
+    $entry = if ($i -lt $Slots.Count) { $Slots[$i] } else { $null }
+    $rawVal = ''
+    $rawName = ''
+    if ($entry) {
+      if ($entry -is [System.Collections.IDictionary]) {
+        if ($entry.Contains('KeyValue')) { $rawVal = [string]$entry['KeyValue'] }
+        elseif ($entry.Contains('key_value')) { $rawVal = [string]$entry['key_value'] }
+        if ($entry.Contains('KeyName')) { $rawName = [string]$entry['KeyName'] }
+        elseif ($entry.Contains('key_name')) { $rawName = [string]$entry['key_name'] }
+      } else {
+        if ($entry.PSObject.Properties['KeyValue']) { $rawVal = [string]$entry.KeyValue }
+        elseif ($entry.PSObject.Properties['key_value']) { $rawVal = [string]$entry.key_value }
+        if ($entry.PSObject.Properties['KeyName']) { $rawName = [string]$entry.KeyName }
+        elseif ($entry.PSObject.Properties['key_name']) { $rawName = [string]$entry.key_name }
+      }
+    }
+    if ($rawVal.Contains("`r") -or $rawVal.Contains("`n")) {
+      throw "Mã API Key ở dòng số $($i + 1) không được chứa ký tự xuống dòng."
+    }
+    if ($rawName.Contains("`r") -or $rawName.Contains("`n")) {
+      throw "Tên API Key ở dòng số $($i + 1) không được chứa ký tự xuống dòng."
+    }
+    $val = $rawVal.Trim()
+    $name = $rawName.Trim()
+    if ([string]::IsNullOrWhiteSpace($name)) {
+      if (-not [string]::IsNullOrWhiteSpace($val)) {
+        throw "Vui lòng nhập Tên API Key cho dòng số $($i + 1) (ví dụ: $($specs[$i].EnvKey))."
+      }
+      $name = $specs[$i].EnvKey
+    }
+    if ($name -cnotmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+      throw "Tên API Key ở dòng số $($i + 1) ('$name') chỉ được dùng chữ cái không dấu, số, dấu '_' và không bắt đầu bằng số."
+    }
+    $upper = $name.ToUpperInvariant()
+    if ($seenUpper.ContainsKey($upper)) {
+      throw "Hai ô API Key đang dùng trùng tên '$name'. Vui lòng đặt tên khác nhau."
+    }
+    $seenUpper[$upper] = $true
+    $normalized += [pscustomobject]@{ KeyName = $name; KeyValue = $val }
+  }
+
+  $existingText = ''
+  if (Test-Path -LiteralPath $paths.WritePath -PathType Leaf) {
+    $existingText = [IO.File]::ReadAllText($paths.WritePath, $utf8NoBom)
+  } elseif ($paths.WritePath -ne $paths.ReadPath -and (Test-Path -LiteralPath $paths.ReadPath -PathType Leaf)) {
+    $existingText = [IO.File]::ReadAllText($paths.ReadPath, $utf8NoBom)
+  }
+
+  $existingParsed = ConvertFrom-EmTroLyEnvText -Text $existingText
+  $newNames = @($normalized | ForEach-Object { $_.KeyName })
+  $newNameMap = @{}
+  foreach ($nn in $newNames) { $newNameMap[$nn] = $true }
+
+  $trackedOld = @{}
+  foreach ($om in $existingParsed.SlotMeta) {
+    if (-not [string]::IsNullOrWhiteSpace($om)) { $trackedOld[$om.Trim()] = $true }
+  }
+  foreach ($pm in @($PreviousSlotNames)) {
+    if (-not [string]::IsNullOrWhiteSpace($pm)) { $trackedOld[$pm.Trim()] = $true }
+  }
+
+  $removeKeys = New-Object System.Collections.Generic.List[string]
+  foreach ($ok in $trackedOld.Keys) {
+    if (-not $newNameMap.ContainsKey($ok)) { [void]$removeKeys.Add($ok) }
+  }
+
+  $updates = [ordered]@{}
+  foreach ($pair in $normalized) {
+    if (-not [string]::IsNullOrWhiteSpace($pair.KeyValue)) {
+      $updates[$pair.KeyName] = $pair.KeyValue
+    } else {
+      [void]$removeKeys.Add($pair.KeyName)
+    }
+  }
+
+  $mergedText = Merge-EmTroLyEnvText -ExistingText $existingText -Updates $updates -RemoveKeys ($removeKeys.ToArray()) -SlotNames $newNames
+  $parentDir = Split-Path -Parent $paths.WritePath
+  if ($parentDir -and -not (Test-Path -LiteralPath $parentDir -PathType Container)) {
+    [void][IO.Directory]::CreateDirectory($parentDir)
+  }
+  [IO.File]::WriteAllText($paths.WritePath, $mergedText, $utf8NoBom)
+  Set-EmTroLyPrivateFileAcl $paths.WritePath
+  return (Get-EmTroLyAppEnvState -AppOrId $AppOrId)
+}
+
+function Get-EmTroLyAllAppEnvSecrets {
+  param([string]$PayloadRoot = '')
+  $catalogPath = Resolve-EmTroLyAppCatalogPath -PayloadRoot $PayloadRoot
+  $appList = @()
+  if ($catalogPath) {
+    try {
+      $raw = [IO.File]::ReadAllText($catalogPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+      if ($raw -and $raw.PSObject.Properties['apps'] -and $raw.apps) {
+        $appList = @($raw.apps)
+      }
+    } catch { }
+  }
+  $secrets = New-Object System.Collections.Generic.List[string]
+  $seen = @{}
+  foreach ($ap in $appList) {
+    try {
+      $envState = Get-EmTroLyAppEnvState -AppOrId $ap
+      foreach ($vk in $envState.AllValues.Keys) {
+        $clean = ([string]$envState.AllValues[$vk]).Trim()
+        if ($clean.Length -ge 6 -and -not $seen.ContainsKey($clean)) {
+          $seen[$clean] = $true
+          [void]$secrets.Add($clean)
+        }
+      }
+    } catch { }
+  }
+  return @($secrets.ToArray())
+}
+
 function Get-EmTroLyAppCatalog {
   param(
     [string]$PayloadRoot = ''
@@ -1628,6 +2097,8 @@ function Get-EmTroLyAppCatalog {
     foreach ($ap in @($rawObj.apps)) {
       $isInst = Test-EmTroLyCatalogAppInstalled -App $ap -ModularStatus $ms -InstalledState $st
       $actType = if ($ap.PSObject.Properties['action_type']) { ([string]$ap.action_type).Trim().ToLowerInvariant() } else { 'coming_soon' }
+      $apiSpecs = @(Resolve-EmTroLyAppApiKeySpecs -App $ap)
+      $envState = Get-EmTroLyAppEnvState -AppOrId $ap
       $apps += [pscustomobject]@{
         Id             = [string]$ap.id
         Name           = [string]$ap.name
@@ -1645,6 +2116,9 @@ function Get-EmTroLyAppCatalog {
         LaunchShortcut = if ($ap.PSObject.Properties['launch_shortcut']) { [string]$ap.launch_shortcut } else { '' }
         OpenView       = if ($ap.PSObject.Properties['open_view']) { [string]$ap.open_view } else { '' }
         Note           = if ($ap.PSObject.Properties['note']) { [string]$ap.note } else { '' }
+        ApiKeys        = $apiSpecs
+        EnvPath        = [string]$envState.EnvPath
+        ConfiguredKeyCount = [int]$envState.ConfiguredCount
         Installed      = [bool]$isInst
       }
     }

@@ -115,6 +115,71 @@ class PureUnitTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
                 self.assertIn("CATALOG_AND_VERSION_UNIT_OK", res.stdout)
 
+    @unittest.skipUnless(SHELL and os.name == "nt", "Requires Windows PowerShell")
+    def test_emtroly_branding_and_three_api_keys_env_persistence_windows(self):
+        helpers = ROOT / "windows-installer/wizard-helpers.ps1"
+        manage = ROOT / "windows-installer/manage-instance.ps1"
+        with tempfile.TemporaryDirectory(prefix="emtroly-env-win-") as td:
+            home = Path(td) / "home"
+            local = Path(td) / "local"
+            home.mkdir()
+            local.mkdir()
+            env = {**os.environ, "USERPROFILE": str(home), "LOCALAPPDATA": str(local)}
+            res = run_ps(
+                f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{helpers}", [Text.Encoding]::UTF8)))\n'
+                "$ErrorActionPreference = 'Stop'\n"
+                "$st = Get-EmTroLyInstalledState\n"
+                "if ($st.AssistantName -cne 'Em Trợ Lý') { throw ('bad-default-assistant:' + $st.AssistantName) }\n"
+                f"$mgText = [IO.File]::ReadAllText('{manage}', [Text.Encoding]::UTF8)\n"
+                "if ($mgText -match 'Trợ lý OpenClaw|trợ lý OpenClaw') { throw 'legacy-branding-in-manage-instance' }\n"
+                f"$cat = Get-EmTroLyAppCatalog -PayloadRoot '{ROOT}'\n"
+                "foreach ($ap in @($cat.Apps)) {\n"
+                "  if (@($ap.ApiKeys).Count -ne 3) { throw ('expected-3-api-keys:' + $ap.Id) }\n"
+                "}\n"
+                "# Pre-install Video Factory stores keys in AppData fallback without creating openclaw dir\n"
+                "$vf0 = Get-EmTroLyAppEnvState -AppOrId 'video-factory-ai'\n"
+                "if ($vf0.EnvPath -notmatch 'Apps\\\\video-factory-ai\\\\\\.env$') { throw ('bad-vf-preinstall-path:' + $vf0.EnvPath) }\n"
+                "$savedVf = Save-EmTroLyAppEnvSlots -AppOrId 'video-factory-ai' -Slots @(\n"
+                "  @{ KeyName = 'PEXELS_API_KEY'; KeyValue = 'px-secret-111222' },\n"
+                "  @{ KeyName = 'PIXABAY_API_KEY'; KeyValue = '' },\n"
+                "  @{ KeyName = 'CUSTOM_VOICE_KEY'; KeyValue = 'el-secret-333444' }\n"
+                ") -PreviousSlotNames $vf0.LoadedSlotNames\n"
+                "if (Test-Path -LiteralPath (Join-Path $env:USERPROFILE 'openclaw')) { throw 'must-not-create-openclaw-before-install' }\n"
+                "if ($savedVf.ConfiguredCount -ne 2) { throw 'expected-2-configured-keys' }\n"
+                "$rawBytes = [IO.File]::ReadAllBytes($savedVf.EnvPath)\n"
+                "if ($rawBytes.Length -ge 3 -and $rawBytes[0] -eq 0xEF -and $rawBytes[1] -eq 0xBB -and $rawBytes[2] -eq 0xBF) { throw 'env-must-not-have-bom' }\n"
+                "$rawEnv = [IO.File]::ReadAllText($savedVf.EnvPath, [System.Text.UTF8Encoding]::new($false))\n"
+                "if ($rawEnv.Contains(\"`r\")) { throw 'env-must-use-lf' }\n"
+                "# Append unrelated TOKEN_CODEX_API_KEY, then rename CUSTOM_VOICE_KEY -> RENAMED_THIRD_KEY and change code\n"
+                "[IO.File]::WriteAllText($savedVf.EnvPath, ($rawEnv + \"TOKEN_CODEX_API_KEY=sk-codex-keep-999999`n\"), [System.Text.UTF8Encoding]::new($false))\n"
+                "$savedVf2 = Save-EmTroLyAppEnvSlots -AppOrId 'video-factory-ai' -Slots @(\n"
+                "  @{ KeyName = 'PEXELS_API_KEY'; KeyValue = 'px-updated-777888' },\n"
+                "  @{ KeyName = 'PIXABAY_API_KEY'; KeyValue = 'pix-new-555666' },\n"
+                "  @{ KeyName = 'RENAMED_THIRD_KEY'; KeyValue = 'new-third-secret-000' }\n"
+                ") -PreviousSlotNames $savedVf.LoadedSlotNames\n"
+                "$vfReload = Get-EmTroLyAppEnvState -AppOrId 'video-factory-ai'\n"
+                "if ($vfReload.AllValues.Contains('CUSTOM_VOICE_KEY')) { throw 'old-renamed-key-not-removed' }\n"
+                "if ([string]$vfReload.AllValues['TOKEN_CODEX_API_KEY'] -cne 'sk-codex-keep-999999') { throw 'unrelated-key-clobbered' }\n"
+                "if ([string]$vfReload.AllValues['PEXELS_API_KEY'] -cne 'px-updated-777888') { throw 'updated-value-not-saved' }\n"
+                "if ([string]$vfReload.AllValues['RENAMED_THIRD_KEY'] -cne 'new-third-secret-000') { throw 'renamed-value-not-saved' }\n"
+                "if ($vfReload.ConfiguredCount -ne 3) { throw 'expected-3-configured-keys' }\n"
+                "# Invalid key name must fail cleanly\n"
+                "$badErr = ''\n"
+                "try { [void](Save-EmTroLyAppEnvSlots -AppOrId 'codex-cli' -Slots @(@{ KeyName='9INVALID'; KeyValue='abc' }, @{ KeyName='K2'; KeyValue='' }, @{ KeyName='K3'; KeyValue='' })) } catch { $badErr = $_.Exception.Message }\n"
+                "if (-not $badErr) { throw 'invalid-key-name-accepted' }\n"
+                "# Support report must scrub per-app .env secrets found in logs\n"
+                "$instLogDir = Join-Path $env:LOCALAPPDATA 'EmTroLyUI\\logs'\n"
+                "[void][IO.Directory]::CreateDirectory($instLogDir)\n"
+                "[IO.File]::WriteAllText((Join-Path $instLogDir 'install-latest.log'), 'leak=px-updated-777888 and new-third-secret-000')\n"
+                "$repPath = Export-EmTroLySupportReport -OutputPath (Join-Path $env:USERPROFILE 'report.txt') -PayloadRoot '" + str(ROOT) + "'\n"
+                "$repTxt = [IO.File]::ReadAllText($repPath)\n"
+                "if ($repTxt -match 'px-updated-777888|new-third-secret-000') { throw 'env-secret-leaked-in-support-report' }\n"
+                "Write-Output 'BRANDING_AND_ENV_WIN_UNIT_OK'\n",
+                env=env,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("BRANDING_AND_ENV_WIN_UNIT_OK", res.stdout)
+
     def test_unix_license_gate_pure_unit_tests(self):
         sys.path.insert(0, str(ROOT / "unix-installer"))
         try:
@@ -933,6 +998,77 @@ Write-Output 'SESSION2_RESTORED_AND_CLEARED'
             r2 = run_ps(f'& "{temp / "wiz2.ps1"}" -PayloadRoot "{ROOT}"\n', env=env, sta=True)
             self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
             self.assertIn("SESSION2_RESTORED_AND_CLEARED", r2.stdout)
+
+    @unittest.skipUnless(SHELL and os.name == "nt", "Requires Windows PowerShell")
+    def test_wizard_store_three_api_keys_wpf_and_persist_across_restart(self):
+        wizard_ps1 = ROOT / "windows-installer/wizard.ps1"
+        with tempfile.TemporaryDirectory(prefix="emtroly-store-wpf-") as td:
+            temp = Path(td)
+            home = temp / "home"
+            local = temp / "local"
+            home.mkdir()
+            local.mkdir()
+            for h in ("codex-cli.ps1", "manage-instance.ps1", "auto-heal-codex.ps1", "wizard-helpers.ps1"):
+                (temp / h).write_text((ROOT / "windows-installer" / h).read_text(encoding="utf-8-sig"), encoding="utf-8-sig")
+            wiz_src = wizard_ps1.read_text(encoding="utf-8-sig")
+            env = {
+                **os.environ,
+                "USERPROFILE": str(home),
+                "LOCALAPPDATA": str(local),
+                "EMTROLY_ALLOW_MULTI_INSTANCE": "1",
+            }
+
+            probe1 = """
+Unlock-LicenseGate 'sk-store-license-key-111222'
+if ($assistantBox.Text -cne 'Em Trợ Lý') { throw ('bad-ui-assistant:' + $assistantBox.Text) }
+Set-NavActive 'store'
+$codexApp = @($script:storeCatalogCache.Apps | Where-Object { [string]$_.Id -eq 'codex-cli' } | Select-Object -First 1)[0]
+if (-not $codexApp) { throw 'missing-codex-app-in-store' }
+Show-StoreAppEnvEditor $codexApp
+if ($storeAppEnvPanel.Visibility -ne [System.Windows.Visibility]::Visible) { throw 'env-panel-not-visible' }
+$storeAppEnvShowCheck.IsChecked = $true
+Update-StoreAppEnvRevealState
+$storeAppEnvKeyNames[0].Text = 'MY_OPENROUTER_KEY'
+$storeAppEnvKeyVals[0].Text = 'sk-openrouter-test-123456'
+$storeAppEnvKeyVals[1].Text = 'sk-second-key-654321'
+Invoke-SaveStoreAppEnv
+$window.Close()
+Write-Output 'STORE_SESSION1_SAVED'
+"""
+            (temp / "wiz_store1.ps1").write_text(wiz_src.replace("[void]$window.ShowDialog()", probe1), encoding="utf-8-sig")
+            r1 = run_ps(f'& "{temp / "wiz_store1.ps1"}" -PayloadRoot "{ROOT}"\n', env=env, sta=True)
+            self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+            self.assertIn("STORE_SESSION1_SAVED", r1.stdout)
+
+            env_file = local / "EmTroLy/Codex/.env"
+            self.assertTrue(env_file.is_file(), f"Expected .env at {env_file}")
+            env_txt1 = env_file.read_text(encoding="utf-8")
+            self.assertIn("MY_OPENROUTER_KEY=sk-openrouter-test-123456", env_txt1)
+            self.assertIn("EXTERNAL_API_KEY_2=sk-second-key-654321", env_txt1)
+
+            probe2 = """
+Unlock-LicenseGate 'sk-store-license-key-111222'
+Set-NavActive 'store'
+$codexApp = @($script:storeCatalogCache.Apps | Where-Object { [string]$_.Id -eq 'codex-cli' } | Select-Object -First 1)[0]
+if ([int]$codexApp.ConfiguredKeyCount -ne 2) { throw ('bad-configured-count:' + $codexApp.ConfiguredKeyCount) }
+Show-StoreAppEnvEditor $codexApp
+if ($storeAppEnvKeyNames[0].Text -cne 'MY_OPENROUTER_KEY') { throw ('renamed-key-not-restored:' + $storeAppEnvKeyNames[0].Text) }
+if ($storeAppEnvKeyVals[0].Text -cne 'sk-openrouter-test-123456') { throw 'val1-not-restored' }
+if ($storeAppEnvKeyVals[1].Text -cne 'sk-second-key-654321') { throw 'val2-not-restored' }
+$storeAppEnvKeyVals[0].Text = 'sk-updated-999999'
+$storeAppEnvKeyVals[1].Clear()
+Invoke-SaveStoreAppEnv
+$window.Close()
+Write-Output 'STORE_SESSION2_UPDATED'
+"""
+            (temp / "wiz_store2.ps1").write_text(wiz_src.replace("[void]$window.ShowDialog()", probe2), encoding="utf-8-sig")
+            r2 = run_ps(f'& "{temp / "wiz_store2.ps1"}" -PayloadRoot "{ROOT}"\n', env=env, sta=True)
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            self.assertIn("STORE_SESSION2_UPDATED", r2.stdout)
+
+            env_txt2 = env_file.read_text(encoding="utf-8")
+            self.assertIn("MY_OPENROUTER_KEY=sk-updated-999999", env_txt2)
+            self.assertNotIn("EXTERNAL_API_KEY_2=", env_txt2)
 
     @unittest.skipUnless(NODE, "Requires Node.js")
     def test_zalo_qr_gateway_rpc_fast_path_and_telegram_plugin_auth(self):

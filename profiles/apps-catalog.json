@@ -30,7 +30,12 @@
       "icon_path": "M 5,7 L 10,11 L 5,15 M 11,15 L 17,15",
       "action_type": "modular",
       "components": ["codex-cli"],
-      "open_view": "codex"
+      "open_view": "codex",
+      "api_keys": [
+        { "env_key": "OPENAI_API_KEY", "label": "API Key 1 (OpenAI / Codex ngoài)" },
+        { "env_key": "EXTERNAL_API_KEY_2", "label": "API Key 2 (Ứng dụng ngoài)" },
+        { "env_key": "EXTERNAL_API_KEY_3", "label": "API Key 3 (Dự phòng / Mở rộng)" }
+      ]
     },
     {
       "id": "antigravity-suite",
@@ -43,18 +48,28 @@
       "icon_path": "M 12,3 L 14.5,9.5 L 21,12 L 14.5,14.5 L 12,21 L 9.5,14.5 L 3,12 L 9.5,9.5 Z",
       "action_type": "modular",
       "components": ["antigravity-ide", "codex-extension"],
-      "launch_shortcut": "EmTroLy - Antigravity.lnk"
+      "launch_shortcut": "EmTroLy - Antigravity.lnk",
+      "api_keys": [
+        { "env_key": "GEMINI_API_KEY", "label": "API Key 1 (Gemini / Google AI)" },
+        { "env_key": "OPENAI_API_KEY", "label": "API Key 2 (OpenAI / Codex)" },
+        { "env_key": "EXTERNAL_API_KEY_3", "label": "API Key 3 (Dịch vụ ngoài)" }
+      ]
     },
     {
       "id": "zalo-personal",
       "name": "Zalo cá nhân & Quét QR",
       "category": "core",
-      "description": "Kết nối trợ lý OpenClaw trực tiếp với Zalo cá nhân",
+      "description": "Kết nối Em Trợ Lý trực tiếp với Zalo cá nhân",
       "version": "Tích hợp sẵn",
       "icon_bg": "#ECFDF5",
       "icon_fg": "#059669",
       "icon_path": "M 4,6 L 20,6 L 20,16 L 9,16 L 4,20 Z",
-      "action_type": "zalo-plugin"
+      "action_type": "zalo-plugin",
+      "api_keys": [
+        { "env_key": "ZALO_WEBHOOK_API_KEY", "label": "API Key 1 (Webhook / Zalo ngoài)" },
+        { "env_key": "CRM_API_KEY", "label": "API Key 2 (CRM / Sheet ngoài)" },
+        { "env_key": "EXTERNAL_API_KEY_3", "label": "API Key 3 (Tích hợp mở rộng)" }
+      ]
     },
     {
       "id": "n8n-automation",
@@ -69,7 +84,12 @@
       "action_type": "coming_soon",
       "detect_command": "n8n",
       "launch_url": "http://127.0.0.1:5678",
-      "note": "Để kích hoạt cài đặt thật cho n8n, chỉ cần thêm script cài vào modules/ và đổi action_type thành \"script\" trong profiles/apps-catalog.json."
+      "note": "Để kích hoạt cài đặt thật cho n8n, chỉ cần thêm script cài vào modules/ và đổi action_type thành \"script\" trong profiles/apps-catalog.json.",
+      "api_keys": [
+        { "env_key": "N8N_API_KEY", "label": "API Key 1 (n8n REST API Key)" },
+        { "env_key": "WEBHOOK_API_KEY", "label": "API Key 2 (Webhook / Auth Token)" },
+        { "env_key": "EXTERNAL_API_KEY_3", "label": "API Key 3 (Dịch vụ ngoài)" }
+      ]
     },
     {
       "id": "video-factory-ai",
@@ -83,7 +103,12 @@
       "icon_path": "M 5,5 L 19,12 L 5,19 Z",
       "action_type": "video-factory",
       "detect_path": "%USERPROFILE%\\openclaw\\video-factory\\make_reel.py",
-      "note": "Cấu hình và cài đặt ngay trong Kho ứng dụng. Sau khi cài, toàn bộ lệnh sản xuất video được nhận qua Telegram Bot riêng hoặc Bot OpenClaw hiện có."
+      "note": "Cấu hình và cài đặt ngay trong Kho ứng dụng. Sau khi cài, toàn bộ lệnh sản xuất video được nhận qua Telegram Bot riêng hoặc Bot Em Trợ Lý hiện có.",
+      "api_keys": [
+        { "env_key": "PEXELS_API_KEY", "label": "API Key 1 (Pexels Video/Ảnh)" },
+        { "env_key": "PIXABAY_API_KEY", "label": "API Key 2 (Pixabay Media)" },
+        { "env_key": "ELEVENLABS_API_KEY", "label": "API Key 3 (ElevenLabs / TTS ngoài)" }
+      ]
     },
     {
       "id": "fanpage-auto-reply",
@@ -96,7 +121,12 @@
       "icon_fg": "#0284C7",
       "icon_path": "M 4,4 L 20,4 L 20,20 L 4,20 Z M 4,10 L 20,10 M 10,10 L 10,20",
       "action_type": "coming_soon",
-      "note": "Sẵn sàng tích hợp module chăm sóc Fanpage & báo cáo tự động trong bản cập nhật tiếp theo."
+      "note": "Sẵn sàng tích hợp module chăm sóc Fanpage & báo cáo tự động trong bản cập nhật tiếp theo.",
+      "api_keys": [
+        { "env_key": "META_ACCESS_TOKEN", "label": "API Key 1 (Meta / Page Token)" },
+        { "env_key": "AI_REPLY_API_KEY", "label": "API Key 2 (AI Trả lời ngoài)" },
+        { "env_key": "WEBHOOK_API_KEY", "label": "API Key 3 (Webhook / CRM)" }
+      ]
     }
   ]
 }
