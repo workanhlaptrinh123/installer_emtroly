@@ -221,6 +221,94 @@ class MakeReelEnvTests(unittest.TestCase):
                  mock.patch.object(make_reel, "find_bin", side_effect=lambda name: name):
                 self.assertEqual(make_reel.hyperframes_bin(), ["npx", "--yes", "hyperframes@0.9.106"])
 
+    def test_pro_composition_builds_word_captions_transitions_ducking_and_lower_third(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ws = tmp_path / "ws"
+            (ws / "input").mkdir(parents=True)
+            (ws / "assets" / "sfx").mkdir(parents=True)
+            (ws / "input" / "voice.mp3").write_bytes(b"mp3")
+            bgm = ws / "input" / "bgm.wav"
+            bgm.write_bytes(b"wav" * 500)
+            pop = ws / "assets" / "sfx" / "pop.mp3"
+            whoosh = ws / "assets" / "sfx" / "whoosh-short.mp3"
+            pop.write_bytes(b"sfx")
+            whoosh.write_bytes(b"sfx")
+            for idx in (1, 2):
+                (ws / "input" / f"scene-{idx}.mp4").write_bytes(b"mp4")
+
+            cues = [(0.15, 1.8, "Trợ lý AI siêu nhanh."), (1.9, 3.6, "Tạo video như editor.")]
+            words = make_reel._derive_word_cues_from_phrases(cues)
+            tl = [
+                {"index": 1, "scene": {"text": "Bí quyết AI", "lower_third": {"title": "Em Trợ Lý", "subtitle": "Tự động 100%"}}, "start": 0.0, "duration": 1.9},
+                {"index": 2, "scene": {"stat": {"value": "3x", "label": "Nhanh hơn"}, "transition": "slide_left"}, "start": 1.9, "duration": 1.9},
+            ]
+            sfx_ev = make_reel._build_pro_composition(
+                ws=ws,
+                script={"tag": "MẸO HAY", "show_chapters": True},
+                timeline=tl,
+                total_duration=3.8,
+                audio_dur=3.6,
+                cues=cues,
+                word_cues=words,
+                credits={1: "", 2: ""},
+                aspect="9:16",
+                w=1080,
+                h=1920,
+                title="Bí quyết AI",
+                brand_logo=None,
+                bgm_wav=bgm,
+                sfx_assets={"pop.mp3": pop, "whoosh-short.mp3": whoosh},
+            )
+            html_txt = (ws / "index.html").read_text(encoding="utf-8")
+            css_txt = (ws / "styles.css").read_text(encoding="utf-8")
+            self.assertIn('data-motion-blur="on"', html_txt)
+            self.assertIn('id="audio-bgm"', html_txt)
+            self.assertIn("data-automation=", html_txt)
+            self.assertIn("data-fx-chain=", html_txt)
+            self.assertIn('id="sfx-hook"', html_txt)
+            self.assertIn('id="sfx-cut-2"', html_txt)
+            self.assertIn('id="lt-1"', html_txt)
+            self.assertIn('id="stat-2"', html_txt)
+            self.assertIn('id="sub-0-w-0"', html_txt)
+            self.assertIn('data-track-index="0"', html_txt)
+            self.assertIn('data-track-index="1"', html_txt)
+            self.assertNotIn("__WIDTH__", css_txt)
+            self.assertEqual(len(sfx_ev), 2)
+
+            # Also verify enhanced fast_renderer uses xfade + sidechain BGM ducking + lower-third when extra audio passed
+            final_mp4 = tmp_path / "fast.mp4"
+            captured = {}
+
+            def fake_run(cmd, **_kwargs):
+                if "-filter_complex" in cmd:
+                    captured["cmd"] = cmd
+                    final_mp4.write_bytes(b"ok")
+                return mock.Mock(returncode=0, stdout="", stderr="")
+
+            with mock.patch.object(fast_renderer, "_detect_best_h264_encoder", return_value=["-c:v", "libx264"]), \
+                 mock.patch.object(fast_renderer.subprocess, "run", side_effect=fake_run):
+                fast_renderer.render_fast_reel(
+                    ffmpeg="ffmpeg",
+                    ws=ws,
+                    timeline=tl,
+                    total_duration=3.8,
+                    w=1080,
+                    h=1920,
+                    title="Bí quyết AI",
+                    font_bold=VIDEO_FACTORY_DIR / "assets" / "fonts" / "BeVietnamPro-Bold.ttf",
+                    final_mp4=final_mp4,
+                    cues=cues,
+                    word_cues=words,
+                    bgm_path=bgm,
+                    sfx_events=sfx_ev,
+                    tag_text="MẸO HAY",
+                )
+            fc = captured["cmd"][captured["cmd"].index("-filter_complex") + 1]
+            self.assertIn("xfade=transition=", fc)
+            self.assertIn("sidechaincompress=", fc)
+            self.assertIn("adelay=", fc)
+
 
 if __name__ == "__main__":
     unittest.main()

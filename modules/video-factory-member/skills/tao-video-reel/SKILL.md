@@ -17,9 +17,20 @@ Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, v
    - `voice`: `"vi-VN-NamMinhNeural"` (mặc định giọng nam) hoặc `"vi-VN-HoaiMyNeural"` (giọng nữ nếu người dùng yêu cầu).
    - `rate`: `"+5%"` (mặc định).
    - `aspect_ratio`: `"9:16"` (video dọc TikTok/Reels/Shorts — mặc định), `"16:9"` (video ngang YouTube/Facebook 1920×1080), hoặc `"1:1"` (video vuông 1080×1080).
+   - **Tùy chọn nâng cao chuẩn Editor (HyperFrames 0.9.106)**:
+     - `engine`: `"auto"` (mặc định: tự dùng **Pro HyperFrames** với chuyển cảnh mượt, phụ đề highlight từng từ, nhạc nền ducking & SFX; tự fallback sang `fast` nếu thiếu trình duyệt), `"pro"` (ép dựng HyperFrames Pro), hoặc `"fast"` (dựng siêu tốc ~10–15s có `xfade` & highlight câu).
+     - `tag`: nhãn nổi phía trên hook mở đầu (ví dụ `"MẸO AI HAY"`, `"TIÊU ĐIỂM"`).
+     - `show_chapters`: `true` để hiện badge đếm cảnh (`01/05`, `02/05`...) góc trên phải.
+     - `bgm`: `true` (mặc định tạo nhạc nền êm có auto-ducking giảm âm khi giọng đọc nói), đường dẫn `.mp3`/`.wav` tùy chọn, hoặc `false` để tắt.
+     - `sfx`: `true` (mặc định thêm hiệu ứng chuyển cảnh `pop`/`whoosh` nhẹ), hoặc `false`.
+     - `quality`: `"looks"` (mặc định CRF 16 sắc nét) hoặc `"delivery"` (chất lượng cao nhất).
    - `scenes`: danh sách 4–8 cảnh (mỗi cảnh ~10–18 từ tiếng Việt, khoảng 3–6 giây):
      - `voice`: lời thoại tiếng Việt tự nhiên, rõ câu, kết thúc bằng dấu chấm/hỏi/chấm than.
      - `text`: dòng tiêu đề ngắn cho cảnh 1 (hook mở đầu <= 8 từ, hiển thị 3 giây đầu).
+     - `lower_third` *(tùy chọn)*: `{"title": "Tiêu đề ngắn", "subtitle": "Mô tả phụ"}` trượt mượt góc dưới trái ở cảnh điểm nhấn.
+     - `stat` *(tùy chọn)*: `{"value": "3x", "label": "Nhanh hơn"}` — thẻ KPI/điểm nổi bật góc trên phải.
+     - `transition` *(tùy chọn)*: `"zoom_cut"`, `"slide_left"`, `"slide_up"`, hoặc `"fade"` (mặc định tự luân phiên).
+     - `motion` *(tùy chọn cho ảnh tĩnh)*: `"zoom_in"`, `"pan_right"`, `"zoom_out"`, `"pan_left"`.
      - Một trong 3 nguồn hình ảnh:
        - `video`: đường dẫn file video MP4/MOV do khách gửi qua Telegram hoặc có sẵn trên máy (tự căn khung, cắt/lặp khớp lời thoại và lồng giọng đọc + phụ đề).
        - `image`: đường dẫn file ảnh do khách gửi qua Telegram hoặc có sẵn trên máy (tự tạo chuyển động zoom mượt).

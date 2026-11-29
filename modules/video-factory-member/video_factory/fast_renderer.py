@@ -65,32 +65,55 @@ def _measure_lines(draw: ImageDraw.ImageDraw, lines: List[str], font: ImageFont.
     return metrics
 
 
-def _build_hook_png(text: str, w: int, h: int, font_path: Path, dest: Path) -> Tuple[int, int]:
+def _build_hook_png(text: str, w: int, h: int, font_path: Path, dest: Path, tag_text: str = "") -> Tuple[int, int]:
     """Render opening hook card at 2x resolution and downsample for razor-sharp Vietnamese text."""
     S = 2
     is_land = w > h
     font_sz = (52 if is_land else 58) * S
+    tag_sz = (21 if is_land else 24) * S
     max_text_w = int((w - (360 if is_land else 190)) * S)
     font = _load_font(font_path, font_sz)
+    tag_font = _load_font(font_path, tag_sz)
 
     tmp = Image.new("RGBA", (10, 10))
     td = ImageDraw.Draw(tmp)
     lines = _wrap_text(td, text, font, max_text_w)
     metrics = _measure_lines(td, lines, font)
 
+    tag_clean = (tag_text or "").strip().upper()
+    tag_h = 0
+    tag_w = 0
+    if tag_clean:
+        tb = td.textbbox((0, 0), tag_clean, font=tag_font)
+        tag_w = (tb[2] - tb[0]) + int(36 * S)
+        tag_h = (tb[3] - tb[1]) + int(16 * S)
+
     gap = int(20 * S)
     pad_x, pad_y = int(42 * S), int(30 * S)
-    content_w = max((m[2] for m in metrics), default=200)
-    content_h = sum(m[3] for m in metrics) + gap * max(0, len(lines) - 1)
+    content_w = max(tag_w, max((m[2] for m in metrics), default=200))
+    tag_gap = int(16 * S) if tag_clean else 0
+    content_h = tag_h + tag_gap + sum(m[3] for m in metrics) + gap * max(0, len(lines) - 1)
     card_w = min(int((w - 100) * S), content_w + pad_x * 2)
     card_h = content_h + pad_y * 2
 
     canvas = Image.new("RGBA", (card_w + 16, card_h + 16), (0, 0, 0, 0))
     d = ImageDraw.Draw(canvas)
     rect = [8, 8, card_w + 8, card_h + 8]
-    d.rounded_rectangle(rect, radius=28 * S, fill=(4, 14, 34, 212), outline=(112, 239, 255, 145), width=2 * S)
+    d.rounded_rectangle(rect, radius=28 * S, fill=(6, 18, 44, 224), outline=(56, 189, 248, 165), width=2 * S)
 
     y = 8 + pad_y
+    if tag_clean:
+        tx0 = 8 + (card_w - tag_w) // 2
+        d.rounded_rectangle([tx0, y, tx0 + tag_w, y + tag_h], radius=tag_h // 2, fill=(6, 182, 212, 235))
+        tb = d.textbbox((0, 0), tag_clean, font=tag_font)
+        d.text(
+            (tx0 + (tag_w - (tb[2] - tb[0])) // 2 - tb[0], y + (tag_h - (tb[3] - tb[1])) // 2 - tb[1]),
+            tag_clean,
+            font=tag_font,
+            fill=(255, 255, 255, 255),
+        )
+        y += tag_h + tag_gap
+
     for ln, (bx, by, lw, lh) in zip(lines, metrics):
         x = 8 + (card_w - lw) // 2 - bx
         dy = y - by
@@ -105,8 +128,51 @@ def _build_hook_png(text: str, w: int, h: int, font_path: Path, dest: Path) -> T
     return pos_x, pos_y
 
 
-def _build_subtitle_png(text: str, w: int, h: int, font_path: Path, dest: Path) -> Tuple[int, int]:
-    """Render rounded subtitle pill at 2x resolution and downsample with LANCZOS."""
+def _build_lower_third_png(title: str, subtitle: str, w: int, h: int, font_path: Path, dest: Path) -> Tuple[int, int]:
+    """Render an editor-style left-aligned Lower Third card at 2x resolution."""
+    S = 2
+    is_land = w > h
+    t_sz = (28 if is_land else 31) * S
+    s_sz = (22 if is_land else 24) * S
+    max_w = int((w * (0.45 if is_land else 0.72)) * S)
+    t_font = _load_font(font_path, t_sz)
+    s_font = _load_font(font_path, s_sz)
+
+    tmp = Image.new("RGBA", (10, 10))
+    td = ImageDraw.Draw(tmp)
+    t_lines = _wrap_text(td, title, t_font, max_w)[:1]
+    s_lines = _wrap_text(td, subtitle, s_font, max_w)[:2] if subtitle else []
+    tm = _measure_lines(td, t_lines, t_font)
+    sm = _measure_lines(td, s_lines, s_font)
+
+    content_w = max([m[2] for m in tm] + [m[2] for m in sm] + [160])
+    content_h = sum(m[3] for m in tm) + (int(8 * S) if sm else 0) + sum(m[3] for m in sm) + int(8 * S) * max(0, len(sm) - 1)
+    pad_l, pad_r, pad_y = int(34 * S), int(28 * S), int(18 * S)
+    box_w = min(int(w * 0.82 * S), content_w + pad_l + pad_r)
+    box_h = content_h + pad_y * 2
+
+    canvas = Image.new("RGBA", (box_w + 16, box_h + 16), (0, 0, 0, 0))
+    d = ImageDraw.Draw(canvas)
+    d.rounded_rectangle([8, 8, box_w + 8, box_h + 8], radius=18 * S, fill=(6, 15, 35, 224), outline=(255, 255, 255, 45), width=S)
+    d.rounded_rectangle([8, 8 + int(6 * S), 8 + int(8 * S), box_h + 8 - int(6 * S)], radius=4 * S, fill=(255, 216, 77, 255))
+
+    y = 8 + pad_y
+    for ln, (bx, by, _lw, lh) in zip(t_lines, tm):
+        d.text((8 + pad_l - bx, y - by), ln, font=t_font, fill=(255, 216, 77, 255))
+        y += lh + int(8 * S)
+    for ln, (bx, by, _lw, lh) in zip(s_lines, sm):
+        d.text((8 + pad_l - bx, y - by), ln, font=s_font, fill=(226, 232, 240, 255))
+        y += lh + int(6 * S)
+
+    final = canvas.resize((canvas.width // S, canvas.height // S), Image.Resampling.LANCZOS)
+    final.save(dest, "PNG")
+    pos_x = int(w * (0.04 if is_land else 0.055))
+    pos_y = int(h * (0.72 if is_land else 0.67))
+    return pos_x, pos_y
+
+
+def _build_subtitle_png(text: str, w: int, h: int, font_path: Path, dest: Path, accent_word_idx: int = -1) -> Tuple[int, int]:
+    """Render rounded subtitle pill at 2x resolution with optional highlighted keyword."""
     S = 2
     is_land = w > h
     font_sz = (34 if is_land else 35) * S
@@ -129,20 +195,36 @@ def _build_subtitle_png(text: str, w: int, h: int, font_path: Path, dest: Path) 
     canvas = Image.new("RGBA", (pill_w + 12, pill_h + 12), (0, 0, 0, 0))
     d = ImageDraw.Draw(canvas)
     rect = [6, 6, pill_w + 6, pill_h + 6]
-    d.rounded_rectangle(rect, radius=radius, fill=(2, 10, 22, 222), outline=(255, 255, 255, 48), width=S)
+    d.rounded_rectangle(rect, radius=radius, fill=(2, 10, 22, 222), outline=(255, 255, 255, 52), width=S)
 
+    space_w = td.textbbox((0, 0), "a b", font=font)[2] - td.textbbox((0, 0), "ab", font=font)[2]
+    word_cursor = 0
     y = 6 + pad_y
     for ln, (bx, by, lw, lh) in zip(lines, metrics):
-        x = 6 + (pill_w - lw) // 2 - bx
+        x_start = 6 + (pill_w - lw) // 2
         dy = y - by
-        d.text((x + 1, dy + 2), ln, font=font, fill=(0, 0, 0, 170))
-        d.text((x, dy), ln, font=font, fill=(255, 255, 255, 255))
+        if accent_word_idx >= 0:
+            tokens = ln.split()
+            cx = x_start
+            for tok in tokens:
+                tb = d.textbbox((0, 0), tok, font=font)
+                tw = tb[2] - tb[0]
+                is_hi = word_cursor == accent_word_idx
+                fill_col = (255, 216, 77, 255) if is_hi else (255, 255, 255, 255)
+                d.text((cx - tb[0] + 1, dy + 2), tok, font=font, fill=(0, 0, 0, 175))
+                d.text((cx - tb[0], dy), tok, font=font, fill=fill_col)
+                cx += tw + max(6, space_w)
+                word_cursor += 1
+        else:
+            x = x_start - bx
+            d.text((x + 1, dy + 2), ln, font=font, fill=(0, 0, 0, 170))
+            d.text((x, dy), ln, font=font, fill=(255, 255, 255, 255))
         y += lh + gap
 
     final = canvas.resize((canvas.width // S, canvas.height // S), Image.Resampling.LANCZOS)
     final.save(dest, "PNG")
     pos_x = (w - final.width) // 2
-    bottom_margin = int(h * (0.065 if is_land else 0.075))
+    bottom_margin = int(h * (0.065 if is_land else 0.14))
     pos_y = h - bottom_margin - final.height
     return pos_x, pos_y
 
@@ -248,30 +330,85 @@ def render_fast_reel(
     final_mp4: Path,
     logo_path: Path = None,
     cues: list = None,
+    word_cues: list = None,
+    bgm_path: Path = None,
+    sfx_events: list = None,
+    tag_text: str = "",
 ):
-    """Compose scenes, single continuous audio track, scrims, hook, and subtitles in one fast Full HD FFmpeg pass."""
+    """Compose scenes with smooth transitions, single continuous audio mix + BGM ducking, lower-thirds, hook, and highlighted subtitles."""
     ov_dir = ws / "overlays"
     ov_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Build base concatenated visual video + ONE continuous audio stream (no multi-clip audio stitch)
+    # 1. Build concatenated or xfade-blended visual timeline + ONE continuous voice track
     n = len(timeline)
     inputs = []
     v_filters = []
     a_filters = []
     single_voice_mp3 = ws / "input" / "voice.mp3"
     use_single_audio = single_voice_mp3.is_file() or cues is not None
+    has_extra_audio = bool((bgm_path and Path(bgm_path).is_file()) or (sfx_events and len(sfx_events) > 0))
+    use_xfade = use_single_audio and n >= 2 and all(float(it["duration"]) >= 1.15 for it in timeline)
+    trans_dur = 0.35
 
     if use_single_audio:
+        xfade_styles = ["fade", "slideleft", "smoothup", "circleopen"]
         for idx, item in enumerate(timeline):
             i = item["index"]
-            dur = item["duration"]
+            dur = float(item["duration"])
+            clip_len = dur + (trans_dur if (use_xfade and idx < n - 1) else 0.0)
             inputs += ["-i", str(ws / "input" / f"scene-{i}.mp4")]
-            v_filters.append(f"[{idx}:v]trim=0:{dur:.3f},setpts=PTS-STARTPTS,fps=30,scale={w}:{h},setsar=1,format=yuv420p[v{idx}]")
-        v_concat = "".join(f"[v{idx}]" for idx in range(n)) + f"concat=n={n}:v=1:a=0[vbase]"
+            v_filters.append(f"[{idx}:v]trim=0:{clip_len:.3f},setpts=PTS-STARTPTS,fps=30,scale={w}:{h},setsar=1,format=yuv420p[v{idx}]")
+        if use_xfade:
+            cur_v = "[v0]"
+            offset_cursor = 0.0
+            for idx in range(n - 1):
+                offset_cursor += float(timeline[idx]["duration"])
+                xf_offset = max(0.1, round(offset_cursor - trans_dur, 3))
+                out_lbl = "[vbase]" if idx == n - 2 else f"[vxf{idx}]"
+                xf_style = xfade_styles[idx % len(xfade_styles)]
+                v_filters.append(f"{cur_v}[v{idx + 1}]xfade=transition={xf_style}:duration={trans_dur:.2f}:offset={xf_offset:.3f}{out_lbl}")
+                cur_v = out_lbl
+            v_concat = None
+        else:
+            v_concat = "".join(f"[v{idx}]" for idx in range(n)) + f"concat=n={n}:v=1:a=0[vbase]"
+
         inputs += ["-i", str(single_voice_mp3)]
         a_in = n
-        a_filters.append(f"[{a_in}:a]apad,atrim=0:{total_duration:.3f},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo[amaster]")
-        base_input_idx = n + 1
+        voice_out_label = "[avoice]" if has_extra_audio else "[amaster]"
+        a_filters.append(f"[{a_in}:a]apad,atrim=0:{total_duration:.3f},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo{voice_out_label}")
+        next_in_idx = n + 1
+
+        if has_extra_audio:
+            mix_labels = ["[avoice]"]
+            if bgm_path and Path(bgm_path).is_file():
+                inputs += ["-stream_loop", "-1", "-i", str(bgm_path)]
+                b_idx = next_in_idx
+                next_in_idx += 1
+                a_filters.append(f"[avoice]asplit=2[av_main][av_sc]")
+                a_filters.append(
+                    f"[{b_idx}:a]atrim=0:{total_duration:.3f},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume=0.26,"
+                    f"afade=t=in:st=0:d=0.6,afade=t=out:st={max(0.0, total_duration - 1.1):.3f}:d=1.1[abgm_raw]"
+                )
+                a_filters.append("[abgm_raw][av_sc]sidechaincompress=threshold=0.025:ratio=5:attack=60:release=420[abgm_duck]")
+                mix_labels = ["[av_main]", "[abgm_duck]"]
+
+            for s_idx, ev in enumerate(sfx_events or []):
+                spath = Path(ev["path"])
+                if not spath.is_file():
+                    continue
+                delay_ms = max(0, int(round(float(ev.get("start", 0.0)) * 1000)))
+                vol = float(ev.get("volume", 0.20))
+                inputs += ["-i", str(spath)]
+                cur_sfx_idx = next_in_idx
+                next_in_idx += 1
+                s_lbl = f"[asfx{s_idx}]"
+                a_filters.append(
+                    f"[{cur_sfx_idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={vol:.2f},adelay={delay_ms}|{delay_ms}{s_lbl}"
+                )
+                mix_labels.append(s_lbl)
+
+            a_filters.append(f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:normalize=0,alimiter=limit=0.95[amaster]")
+        base_input_idx = next_in_idx
     else:
         for idx, item in enumerate(timeline):
             i = item["index"]
@@ -301,9 +438,29 @@ def render_fast_reel(
     hook_text = str((timeline[0]["scene"].get("text") or title)).strip()
     if hook_text:
         hook_png = ov_dir / "hook.png"
-        hx, hy = _build_hook_png(hook_text, w, h, font_bold, hook_png)
+        hx, hy = _build_hook_png(hook_text, w, h, font_bold, hook_png, tag_text=tag_text)
         hook_end = min(3.2, timeline[0]["duration"])
         overlay_specs.append((hook_png, hx, hy, (0.0, hook_end)))
+
+    # Optional Lower Third cards per scene
+    for idx, item in enumerate(timeline):
+        sc = item["scene"]
+        lt = sc.get("lower_third")
+        if not lt:
+            continue
+        if isinstance(lt, dict):
+            lt_title = str(lt.get("title") or "").strip()
+            lt_sub = str(lt.get("subtitle") or "").strip()
+        else:
+            lt_title = str(lt).strip()
+            lt_sub = ""
+        if lt_title:
+            lt_png = ov_dir / f"lt-{idx}.png"
+            lx, ly = _build_lower_third_png(lt_title, lt_sub, w, h, font_bold, lt_png)
+            l_start = round(float(item["start"]) + 0.25, 3)
+            l_end = round(min(float(item["start"]) + float(item["duration"]) - 0.15, l_start + 3.4), 3)
+            if l_end > l_start + 0.5:
+                overlay_specs.append((lt_png, lx, ly, (l_start, l_end)))
 
     global_cues = []
     if cues is not None:
@@ -314,7 +471,7 @@ def render_fast_reel(
             for a, b, ctext in item.get("cues") or []:
                 global_cues.append((st + float(a), st + float(b), ctext))
 
-    short_cues = _split_short_cues(global_cues, max_words=6)
+    short_cues = _split_short_cues(global_cues, max_words=5)
     for k, (a, b, ctext) in enumerate(short_cues):
         ctext = (ctext or "").strip()
         if not ctext:
@@ -322,7 +479,9 @@ def render_fast_reel(
         cstart = round(max(0.0, float(a)), 3)
         cend = round(max(cstart + 0.15, float(b)), 3)
         spng = ov_dir / f"sub-{k}.png"
-        sx, sy = _build_subtitle_png(ctext, w, h, font_bold, spng)
+        words_in_chunk = ctext.split()
+        accent_idx = (len(words_in_chunk) - 1) if (word_cues and len(words_in_chunk) >= 2) else (-1 if not word_cues else 0)
+        sx, sy = _build_subtitle_png(ctext, w, h, font_bold, spng, accent_word_idx=accent_idx)
         overlay_specs.append((spng, sx, sy, (cstart, cend)))
 
     # 3. Chain overlays cleanly in FFmpeg filter_complex
@@ -339,7 +498,7 @@ def render_fast_reel(
             ov_filters.append(f"{cur_label}[{in_idx}:v]overlay={ox}:{oy}:format=auto:enable='between(t,{s0:.3f},{s1:.3f})'{next_label}")
         cur_label = next_label
 
-    # Smooth animated cyan progress bar along bottom edge (height 7px)
+    # Smooth animated cyan-gold progress bar along bottom edge (height 7px)
     prog_h = 7
     ov_filters.append(
         f"color=c=0x0ed4e7@0.95:s={w}x{prog_h}:r=30:d={max(0.1, total_duration):.3f}[pbar]"
@@ -348,7 +507,8 @@ def render_fast_reel(
         f"{cur_label}[pbar]overlay=x='-w+w*t/{max(0.1, total_duration):.3f}':y={h - prog_h}:format=auto[vout]"
     )
 
-    fc = ";".join(v_filters + a_filters + [v_concat] + ov_filters)
+    chain_parts = v_filters + a_filters + ([v_concat] if v_concat else []) + ov_filters
+    fc = ";".join(chain_parts)
 
     v_enc_flags = _detect_best_h264_encoder(ffmpeg)
     cmd = [
