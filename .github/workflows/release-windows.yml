@@ -147,13 +147,35 @@ jobs:
           if (-not $version -or -not $url -or $hash -notmatch '^[a-f0-9]{64}$') { throw 'Unable to resolve pinned Codex Extension metadata.' }
           $asset = Join-Path $PWD "release-assets\codex-extension-$version-win32-x64.vsix"
           $headers = @{
-            User-Agent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
-            Accept = 'application/octet-stream'
+            'User-Agent' = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
+            'Accept' = 'application/octet-stream'
           }
-          Invoke-WebRequest -UseBasicParsing -Uri $url -Headers $headers -OutFile $asset -TimeoutSec 1800
-          $actual = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $hash) { Remove-Item -LiteralPath $asset -Force; throw "Codex Extension SHA-256 mismatch (expected $hash, got $actual)." }
-          "$actual  $(Split-Path -Leaf $asset)" | Set-Content -LiteralPath ($asset + '.sha256') -Encoding ascii
+          $downloadUrls = @($url)
+          if ($url -match '^https://open-vsx\.org/api/(.+)/file/(.+)$') {
+            $downloadUrls += "https://openvsx.eclipsecontent.org/$($Matches[1])/$($Matches[2])"
+          }
+          $downloaded = $false
+          $errors = @()
+          foreach ($downloadUrl in $downloadUrls) {
+            try {
+              if (Test-Path -LiteralPath $asset -PathType Leaf) { Remove-Item -LiteralPath $asset -Force }
+              Write-Host "Downloading Codex Extension from $downloadUrl"
+              Invoke-WebRequest -UseBasicParsing -Uri $downloadUrl -Headers $headers -MaximumRedirection 10 -OutFile $asset -TimeoutSec 1800
+              $actual = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($actual -eq $hash) {
+                $downloaded = $true
+                break
+              }
+              $errors += "SHA-256 mismatch from $downloadUrl (expected $hash, got $actual)"
+            } catch {
+              $errors += "Download failed from ${downloadUrl}: $($_.Exception.Message)"
+            }
+          }
+          if (-not $downloaded) {
+            if (Test-Path -LiteralPath $asset -PathType Leaf) { Remove-Item -LiteralPath $asset -Force -ErrorAction SilentlyContinue }
+            throw ('Codex Extension download failed. ' + ($errors -join ' | '))
+          }
+          "$hash  $(Split-Path -Leaf $asset)" | Set-Content -LiteralPath ($asset + '.sha256') -Encoding ascii
 
       - name: Run installer tests
         run: |

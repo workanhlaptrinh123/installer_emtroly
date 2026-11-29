@@ -36,6 +36,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -74,7 +75,7 @@ jobs:
           python3 -m pip install 'pyinstaller==6.17.0'
 
       - name: Configure macOS Developer ID signing
-        if: runner.os == 'macOS' && github.event_name != 'pull_request' && env.MACOS_CERTIFICATE_P12_BASE64 != ''
+        if: runner.os == 'macOS' && github.event_name != 'pull_request' && env.MACOS_CERTIFICATE_P12_BASE64 != '' && env.MACOS_CERTIFICATE_PASSWORD != ''
         shell: bash
         env:
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -101,6 +102,22 @@ jobs:
           } >> "$GITHUB_ENV"
           rm -f "$cert_path"
 
+      - name: Resolve macOS notarization mode
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" && -n "$MACOS_CERTIFICATE_P12_BASE64" && -n "$MACOS_CERTIFICATE_PASSWORD" && -n "$APPLE_ID" && -n "$APPLE_TEAM_ID" && -n "$APPLE_APP_SPECIFIC_PASSWORD" ]]; then
+            printf 'MACOS_NOTARIZE_REQUIRED=1\n' >> "$GITHUB_ENV"
+          else
+            printf 'MACOS_NOTARIZE_REQUIRED=0\n' >> "$GITHUB_ENV"
+          fi
+
       - name: Run Unix installer unit tests
         shell: bash
         run: |
@@ -115,7 +132,6 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          MACOS_NOTARIZE_REQUIRED: ${{ github.ref_type == 'tag' && '1' || '0' }}
         run: bash ./build-unix-installer.sh
 
       - name: Package Debian / Ubuntu .deb installer
