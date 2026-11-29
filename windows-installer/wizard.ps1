@@ -1680,15 +1680,15 @@ $xamlText = @'
                     </ComboBox>
                   </StackPanel>
                   <StackPanel Grid.Column="2">
-                    <TextBlock x:Name="StoreVideoTokenLabel" Style="{StaticResource FieldLabel}" Text="Telegram Bot Token riêng"/>
-                    <PasswordBox x:Name="StoreVideoTokenBox" Style="{StaticResource ModernPassword}" IsEnabled="False"/>
+                    <TextBlock x:Name="StoreVideoTokenLabel" Style="{StaticResource FieldLabel}" Text="Telegram Bot Token riêng (để trống để giữ token hiện có)" TextWrapping="Wrap"/>
+                    <PasswordBox x:Name="StoreVideoTokenBox" Style="{StaticResource ModernPassword}" IsEnabled="False" ToolTip="Để trống khi cập nhật để dùng token đã lưu"/>
                   </StackPanel>
                 </Grid>
                 <Grid Margin="0,10,0,0">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                   <StackPanel Grid.Column="0">
                     <TextBlock Style="{StaticResource FieldLabel}" Text="Telegram Owner ID"/>
-                    <TextBox x:Name="StoreVideoOwnerBox" Style="{StaticResource ModernInput}" ToolTip="Có thể nhập nhiều ID, cách nhau bằng dấu phẩy"/>
+                    <TextBox x:Name="StoreVideoOwnerBox" Style="{StaticResource ModernInput}" ToolTip="Có thể nhập nhiều ID, cách nhau bằng dấu phẩy hoặc dấu chấm phẩy"/>
                   </StackPanel>
                   <StackPanel Grid.Column="2">
                     <TextBlock Style="{StaticResource FieldLabel}" Text="Telegram Group ID (tùy chọn)"/>
@@ -1698,8 +1698,8 @@ $xamlText = @'
                 <Grid Margin="0,10,0,0">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                   <StackPanel Grid.Column="0">
-                    <TextBlock Style="{StaticResource FieldLabel}" Text="Provider API Key (tùy chọn · để trống dùng khóa đã xác minh)"/>
-                    <PasswordBox x:Name="StoreVideoApiKeyBox" Style="{StaticResource ModernPassword}"/>
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="Provider API Key (để trống dùng khóa đã xác minh hoặc khóa hiện có)" TextWrapping="Wrap"/>
+                    <PasswordBox x:Name="StoreVideoApiKeyBox" Style="{StaticResource ModernPassword}" ToolTip="Có thể nhập lại để thay khóa đang dùng"/>
                   </StackPanel>
                   <StackPanel Grid.Column="2" VerticalAlignment="Bottom">
                     <CheckBox x:Name="StoreVideoCoreCheck" Content="Cài lõi Xưởng Video AI" IsChecked="True" IsEnabled="False" FontSize="12.5" FontWeight="SemiBold" Foreground="#0F172A"/>
@@ -1713,7 +1713,11 @@ $xamlText = @'
                     <Grid Margin="0,7,0,0">
                       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                       <StackPanel Grid.Column="0"><TextBlock Style="{StaticResource FieldLabel}" Text="Link Google Sheet"/><TextBox x:Name="StoreVideoGoogleSheetBox" Style="{StaticResource ModernInput}"/></StackPanel>
-                      <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource FieldLabel}" Text="Tệp credentials JSON"/><TextBox x:Name="StoreVideoGoogleCredBox" Style="{StaticResource ModernInput}"/></StackPanel>
+                      <StackPanel Grid.Column="2">
+                        <TextBlock Style="{StaticResource FieldLabel}" Text="Credentials JSON hoặc đường dẫn tệp"/>
+                        <TextBox x:Name="StoreVideoGoogleCredBox" Style="{StaticResource ModernInput}" Height="62" ToolTip="Dán nội dung JSON hoặc nhập đường dẫn tệp JSON trên máy hiện tại"/>
+                        <TextBlock Text="Có thể dán JSON nhiều dòng hoặc nhập đường dẫn tệp .json." FontSize="10.5" Foreground="#64748B" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                      </StackPanel>
                     </Grid>
                     <TextBlock Style="{StaticResource FieldLabel}" Text="Link thư mục Google Drive" Margin="0,8,0,4"/>
                     <TextBox x:Name="StoreVideoGoogleDriveBox" Style="{StaticResource ModernInput}"/>
@@ -1722,7 +1726,7 @@ $xamlText = @'
                     <Grid Margin="0,7,0,0">
                       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                       <StackPanel Grid.Column="0"><TextBlock Style="{StaticResource FieldLabel}" Text="Facebook Page ID"/><TextBox x:Name="StoreVideoFacebookPageBox" Style="{StaticResource ModernInput}"/></StackPanel>
-                      <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource FieldLabel}" Text="Page Access Token"/><PasswordBox x:Name="StoreVideoFacebookTokenBox" Style="{StaticResource ModernPassword}"/></StackPanel>
+                      <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource FieldLabel}" Text="Page Access Token (để trống để giữ token hiện có)" TextWrapping="Wrap"/><PasswordBox x:Name="StoreVideoFacebookTokenBox" Style="{StaticResource ModernPassword}" ToolTip="Để trống khi cập nhật để giữ token đã lưu"/></StackPanel>
                     </Grid>
 
                     <CheckBox x:Name="StoreVideoYoutubeCheck" Content="Tự động đăng YouTube Shorts / Video" FontSize="12.5" FontWeight="SemiBold" Foreground="#0F172A" Margin="0,14,0,0"/>
@@ -1731,8 +1735,8 @@ $xamlText = @'
                       <StackPanel Grid.Column="0"><TextBlock Style="{StaticResource FieldLabel}" Text="Link kênh YouTube"/><TextBox x:Name="StoreVideoYoutubeChannelBox" Style="{StaticResource ModernInput}"/></StackPanel>
                       <StackPanel Grid.Column="2"><TextBlock Style="{StaticResource FieldLabel}" Text="YouTube Client ID"/><TextBox x:Name="StoreVideoYoutubeClientBox" Style="{StaticResource ModernInput}"/></StackPanel>
                     </Grid>
-                    <TextBlock Style="{StaticResource FieldLabel}" Text="YouTube Client Secret" Margin="0,8,0,4"/>
-                    <PasswordBox x:Name="StoreVideoYoutubeSecretBox" Style="{StaticResource ModernPassword}"/>
+                    <TextBlock Style="{StaticResource FieldLabel}" Text="YouTube Client Secret (để trống để giữ secret hiện có)" Margin="0,8,0,4" TextWrapping="Wrap"/>
+                    <PasswordBox x:Name="StoreVideoYoutubeSecretBox" Style="{StaticResource ModernPassword}" ToolTip="Để trống khi cập nhật để giữ secret đã lưu"/>
                   </StackPanel>
                 </Expander>
                 <DockPanel Margin="0,14,0,0">
@@ -2184,6 +2188,11 @@ if ($codexPromptBox) {
 if ($codexOutputBox) {
   $codexOutputBox.IsReadOnly = $true
   $codexOutputBox.VerticalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Auto
+}
+if ($storeVideoGoogleCredBox) {
+  $storeVideoGoogleCredBox.AcceptsReturn = $true
+  $storeVideoGoogleCredBox.TextWrapping = [System.Windows.TextWrapping]::Wrap
+  $storeVideoGoogleCredBox.VerticalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Auto
 }
 
 $modProgressCard      = Get-Ui 'ModProgressCard'
@@ -2946,13 +2955,58 @@ function Resolve-StoreVideoApiKey {
   return ''
 }
 
+function Read-StoreVideoJson([string]$Path) {
+  if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+  try { return ([IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8) | ConvertFrom-Json) } catch { return $null }
+}
+
+function Set-StoreVideoMode([string]$Mode) {
+  if (-not $storeVideoModeBox) { return }
+  $wanted = if ($Mode -eq 'separate_bot') { 'separate_bot' } else { 'existing_bot' }
+  for ($i = 0; $i -lt $storeVideoModeBox.Items.Count; $i++) {
+    $item = $storeVideoModeBox.Items[$i]
+    if ([string]$item.Tag -eq $wanted) {
+      $storeVideoModeBox.SelectedIndex = $i
+      break
+    }
+  }
+}
+
 function Show-StoreVideoConfig($App, [switch]$ForceReinstall) {
   if (-not $storeAppConfigPanel) { return }
   $script:storeConfigApp = $App
   $st = Get-EmTroLyInstalledState
-  if (-not $App.Installed -or $ForceReinstall) { Clear-StoreVideoConfig }
+  $videoInstalled = [bool]($App.Installed -or ($st -and $st.Root -and (Test-Path -LiteralPath (Join-Path ([string]$st.Root) 'video-factory\make_reel.py') -PathType Leaf)))
+  if (-not $videoInstalled) { Clear-StoreVideoConfig }
   if ($storeVideoOwnerBox -and $st -and $st.OwnerIds) { $storeVideoOwnerBox.Text = [string]$st.OwnerIds }
   if ($storeVideoGroupBox -and $st -and $st.GroupId) { $storeVideoGroupBox.Text = [string]$st.GroupId }
+  if ($videoInstalled -and $st -and $st.Root) {
+    $moduleCfg = Read-StoreVideoJson (Join-Path ([string]$st.Root) 'video-factory\config\telegram.json')
+    if ($moduleCfg) {
+      Set-StoreVideoMode ([string]$moduleCfg.mode)
+      if ($storeVideoOwnerBox -and $moduleCfg.owner_ids) { $storeVideoOwnerBox.Text = (@($moduleCfg.owner_ids) -join ',') }
+      if ($storeVideoGroupBox -and $moduleCfg.group_ids) { $storeVideoGroupBox.Text = (@($moduleCfg.group_ids) -join ',') }
+    }
+    $social = Read-StoreVideoJson (Join-Path ([string]$st.Root) 'video-factory\social_config.json')
+    if ($social) {
+      $google = $social.google_sheet
+      $drive = $social.google_drive
+      $facebook = $social.facebook
+      $youtube = $social.youtube
+      if ($storeVideoGoogleSheetBox -and $google.url) { $storeVideoGoogleSheetBox.Text = [string]$google.url }
+      if ($storeVideoGoogleCredBox -and $google.credentials_file) { $storeVideoGoogleCredBox.Text = [string]$google.credentials_file }
+      if ($storeVideoGoogleDriveBox -and $drive.folder_url) { $storeVideoGoogleDriveBox.Text = [string]$drive.folder_url }
+      if ($storeVideoFacebookPageBox -and $facebook.page_id) { $storeVideoFacebookPageBox.Text = [string]$facebook.page_id }
+      if ($storeVideoYoutubeChannelBox -and $youtube.channel_url) { $storeVideoYoutubeChannelBox.Text = [string]$youtube.channel_url }
+      if ($storeVideoYoutubeClientBox -and $youtube.client_config_file) {
+        $ytClient = Read-StoreVideoJson ([string]$youtube.client_config_file)
+        if ($ytClient -and $ytClient.client_id) { $storeVideoYoutubeClientBox.Text = [string]$ytClient.client_id }
+      }
+      if ($storeVideoGoogleCheck) { $storeVideoGoogleCheck.IsChecked = [bool]($google -or $drive) }
+      if ($storeVideoFacebookCheck) { $storeVideoFacebookCheck.IsChecked = [bool]($facebook -and $facebook.enabled) }
+      if ($storeVideoYoutubeCheck) { $storeVideoYoutubeCheck.IsChecked = [bool]($youtube -and $youtube.enabled) }
+    }
+  }
   if ($storeVideoApiKeyBox -and [string]::IsNullOrWhiteSpace($storeVideoApiKeyBox.Password)) {
     $resolvedKey = Resolve-StoreVideoApiKey
     if ($resolvedKey) { $storeVideoApiKeyBox.Password = $resolvedKey }
@@ -2972,13 +3026,27 @@ function Get-StoreVideoInstallConfig {
   $mode = Get-StoreVideoComboTag $storeVideoModeBox
   $token = if ($storeVideoTokenBox) { $storeVideoTokenBox.Password.Trim() } else { '' }
   $owners = if ($storeVideoOwnerBox) { ([string]$storeVideoOwnerBox.Text).Trim() } else { '' }
-  if ([string]::IsNullOrWhiteSpace($owners)) { throw 'Vui lòng nhập Telegram Owner ID để giới hạn quyền sử dụng bot video.' }
-  if ($mode -eq 'separate_bot' -and [string]::IsNullOrWhiteSpace($token)) { throw 'Chế độ Bot Video riêng yêu cầu nhập Telegram Bot Token.' }
+  $ownerValues = @($owners -split '[,;]' | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+  if ($ownerValues.Count -eq 0) { throw 'Vui lòng nhập Telegram Owner ID để giới hạn quyền sử dụng bot video.' }
+  $badOwners = @($ownerValues | Where-Object { $_ -notmatch '^[1-9][0-9]*$' })
+  if ($badOwners.Count -gt 0) { throw "Telegram Owner ID không hợp lệ: $($badOwners -join ', ')" }
+  $ownerValues = @($ownerValues | Select-Object -Unique)
+  $groupText = if ($storeVideoGroupBox) { ([string]$storeVideoGroupBox.Text).Trim() } else { '' }
+  $groupValues = @($groupText -split '[,;]' | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+  $badGroups = @($groupValues | Where-Object { $_ -notmatch '^-[1-9][0-9]*$' })
+  if ($badGroups.Count -gt 0) { throw "Telegram Group ID không hợp lệ: $($badGroups -join ', ')" }
+  $groupValues = @($groupValues | Select-Object -Unique)
+  $stNow = Get-EmTroLyInstalledState
+  $updateOnly = [bool]($script:storeConfigApp -and $script:storeConfigApp.Installed)
+  if (-not $updateOnly -and $stNow -and $stNow.Root) {
+    $updateOnly = Test-Path -LiteralPath (Join-Path ([string]$stNow.Root) 'video-factory\.venv\Scripts\python.exe') -PathType Leaf
+  }
+  if ($mode -eq 'separate_bot' -and [string]::IsNullOrWhiteSpace($token) -and -not $updateOnly) { throw 'Chế độ Bot Video riêng yêu cầu nhập Telegram Bot Token.' }
   return [ordered]@{
     mode = $mode
     bot_token = $token
-    owner_ids = $owners
-    group_ids = if ($storeVideoGroupBox) { ([string]$storeVideoGroupBox.Text).Trim() } else { '' }
+    owner_ids = ($ownerValues -join ',')
+    group_ids = ($groupValues -join ',')
     api_key = Resolve-StoreVideoApiKey
     enable_codex_heal = $true
     install_video_core = $true
@@ -2993,6 +3061,7 @@ function Get-StoreVideoInstallConfig {
     yt_channel_url = if ($storeVideoYoutubeChannelBox) { ([string]$storeVideoYoutubeChannelBox.Text).Trim() } else { '' }
     yt_client_id = if ($storeVideoYoutubeClientBox) { ([string]$storeVideoYoutubeClientBox.Text).Trim() } else { '' }
     yt_client_secret = if ($storeVideoYoutubeSecretBox) { $storeVideoYoutubeSecretBox.Password.Trim() } else { '' }
+    update_only = $updateOnly
   }
 }
 

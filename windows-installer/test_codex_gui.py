@@ -31,6 +31,8 @@ class CodexGuiContractTests(unittest.TestCase):
         self.assertTrue((ROOT / "windows-installer/alt.ico").is_file(), "alt.ico brand icon must exist")
         self.assertIn('cp "$BASE/alt.png" "$payload/"', build)
         self.assertIn('cp "$BASE/windows-installer/alt.ico" "$payload/windows-installer/"', build)
+        self.assertIn('build-emtroly-host.ps1', build)
+        self.assertIn('EmTroLyHost.exe', build)
         self.assertIn('-D"ICON_FILE=$BASE/windows-installer/alt.ico"', build)
         self.assertIn('Icon "${ICON_FILE}"', nsi)
         self.assertIn('VIAddVersionKey "FileDescription" "Anh Lap Trinh - Em Tro Ly"', nsi)

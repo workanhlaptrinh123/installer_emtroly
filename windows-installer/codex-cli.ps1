@@ -1160,7 +1160,7 @@ function Sync-EmTroLyUiPayload {
     Copy-EmTroLyFileIfChanged -SourcePath (Join-Path $PayloadRoot ('windows-installer\' + $assetName)) -DestinationPath (Join-Path $emWinDir $assetName)
   }
   Copy-EmTroLyDirectoryTreeIfChanged -SourceDir (Join-Path $PayloadRoot 'windows-installer\activation-probe') -DestinationDir (Join-Path $emWinDir 'activation-probe')
-  foreach ($rf in @('alt.png', 'MANIFEST.txt', 'configure.py')) {
+  foreach ($rf in @('alt.png', 'MANIFEST.txt', 'configure.py', 'EmTroLyHost.exe')) {
     Copy-EmTroLyFileIfChanged -SourcePath (Join-Path $PayloadRoot $rf) -DestinationPath (Join-Path $emUiDir $rf)
   }
   Write-EmTroLyUtf8BomIfChanged -SourcePath (Join-Path $PayloadRoot 'install-native-windows.ps1') -DestinationPath (Join-Path $emUiDir 'install-native-windows.ps1')
@@ -1232,6 +1232,7 @@ function Register-EmTroLyCodexCli {
       $emUiDir = Join-Path $env:LOCALAPPDATA 'EmTroLyUI'
       $emWinDir = Join-Path $emUiDir 'windows-installer'
       Sync-EmTroLyUiPayload -PayloadRoot $PayloadRoot -UiDir $emUiDir
+      $nativeHost = Join-Path $emUiDir 'EmTroLyHost.exe'
       $uiLauncher = Join-Path $binDir 'emtroly-ui.cmd'
       $uiWizard = Join-Path $emWinDir 'wizard.ps1'
       $uiVbs = Join-Path $emUiDir 'launch-emtroly-codex-ui.vbs'
@@ -1248,7 +1249,12 @@ Set shell = Nothing
 "@
         [IO.File]::WriteAllText($uiVbs, $codexVbsBody, [System.Text.Encoding]::Unicode)
         $escapedUiVbs = Escape-BatchLiteralValue $uiVbs
-        $uiBody = "@echo off`r`n`"%SystemRoot%\System32\chcp.com`" 65001 >nul`r`nsetlocal DisableDelayedExpansion`r`n`"%SystemRoot%\System32\wscript.exe`" //B //Nologo `"$escapedUiVbs`"`r`n"
+        if ($nativeHost -and (Test-Path -LiteralPath $nativeHost -PathType Leaf)) {
+          $escapedHost = Escape-BatchLiteralValue $nativeHost
+          $uiBody = "@echo off`r`n`"%SystemRoot%\System32\chcp.com`" 65001 >nul`r`nsetlocal DisableDelayedExpansion`r`nstart `"`" `"$escapedHost`" -CodexMode`r`n"
+        } else {
+          $uiBody = "@echo off`r`n`"%SystemRoot%\System32\chcp.com`" 65001 >nul`r`nsetlocal DisableDelayedExpansion`r`n`"%SystemRoot%\System32\wscript.exe`" //B //Nologo `"$escapedUiVbs`"`r`n"
+        }
         $uiEnc = if ($uiBody -match '[^\u0000-\u007F]') { $utf8NoBom } else { $asciiEnc }
         [IO.File]::WriteAllText($uiLauncher, $uiBody, $uiEnc)
       }

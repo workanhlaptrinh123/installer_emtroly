@@ -55,6 +55,8 @@ class InstallOptions:
     yt_client_id: str = ""
     yt_client_secret: str = ""
     yt_enabled: bool = False
+    # Reuse the existing runtime and only synchronize files/configuration.
+    update_only: bool = False
 
 
 def extract_sheet_id(url_or_id: str) -> str:
@@ -101,6 +103,91 @@ def _run(cmd, cwd=None, timeout=300, env=None):
     )
 
 
+def _find_message_id(value) -> str:
+    if isinstance(value, dict):
+        for key in ("messageId", "message_id", "primaryPlatformMessageId", "id"):
+            candidate = value.get(key)
+            if candidate not in (None, "") and isinstance(candidate, (str, int)):
+                return str(candidate)
+        for child in value.values():
+            found = _find_message_id(child)
+            if found:
+                return found
+    elif isinstance(value, list):
+        for child in value:
+            found = _find_message_id(child)
+            if found:
+                return found
+    return ""
+
+
+def _telegram_notice_account(state_dir: Path, mode: str) -> str:
+    if mode == "separate_bot":
+        return "trolyvideo"
+    try:
+        cfg = json.loads((state_dir / "openclaw.json").read_text(encoding="utf-8-sig"))
+        telegram = (cfg.get("channels") or {}).get("telegram") or {}
+        account = str(telegram.get("defaultAccount") or "").strip()
+        if account:
+            return account
+        accounts = telegram.get("accounts") or {}
+        if isinstance(accounts, dict) and accounts:
+            return str(next(iter(accounts)))
+    except (OSError, json.JSONDecodeError):
+        pass
+    return ""
+
+
+def _send_install_completion_notice(
+    opts: InstallOptions,
+    state_dir: Path,
+    owner_ids: list[str],
+    on_log: Callable[[str], None],
+) -> bool:
+    account = _telegram_notice_account(state_dir, opts.mode)
+    action = "cập nhật" if opts.update_only else "cài đặt"
+    message = (
+        f"✅ Xưởng Video AI đã {action} hoàn tất.\n\n"
+        "Anh/chị vào Telegram của bot và gửi thử:\n"
+        "Tạo video dọc 9:16 về chủ đề ...\n\n"
+        "Có thể mở Kho ứng dụng → Xưởng Video AI để chỉnh Owner ID, Group ID, API Key "
+        "hoặc các kênh đăng bài rồi bấm cập nhật."
+    )
+    delivered = True
+    for owner in owner_ids:
+        command = [
+            opts.env.openclaw_cmd,
+            "message",
+            "send",
+            "--channel",
+            "telegram",
+        ]
+        if account:
+            command.extend(["--account", account])
+        command.extend(["--target", owner, "--message", message, "--json"])
+        try:
+            result = _run(command, cwd=state_dir, timeout=45)
+        except Exception as exc:
+            delivered = False
+            on_log(f"  ⚠ Chưa gửi được tin nhắn tới Owner {owner}: {str(exc)[-240:]}")
+            continue
+        payload = None
+        for line in reversed((result.stdout or "").splitlines()):
+            try:
+                payload = json.loads(line)
+                break
+            except json.JSONDecodeError:
+                continue
+        message_id = _find_message_id(payload)
+        if result.returncode == 0 and message_id:
+            on_log(f"  ✓ Đã gửi tin nhắn hoàn tất tới Owner {owner} (messageId {message_id}).")
+        else:
+            delivered = False
+            detail = (result.stderr or result.stdout or "Không có biên nhận gửi Telegram").strip()
+            on_log(f"  ⚠ Chưa gửi được tin nhắn tới Owner {owner}: {detail[-240:]}")
+    return delivered
+
+
 def _find_python312() -> str:
     local_app = Path(os.environ.get("LOCALAPPDATA", ""))
     candidates = [
@@ -118,6 +205,29 @@ def _find_python312() -> str:
     return py or ""
 
 
+def _write_google_credentials(value: str, destination: Path) -> None:
+    """Accept either a local credentials path or pasted JSON content."""
+    raw = (value or "").strip()
+    if not raw:
+        return
+    text = raw
+    if "\n" not in raw and "\r" not in raw and len(raw) < 512:
+        try:
+            source = Path(raw).expanduser()
+            if source.is_file():
+                text = source.read_text(encoding="utf-8-sig")
+        except OSError:
+            text = raw
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Credentials Google JSON không hợp lệ hoặc không tìm thấy tệp.") from exc
+    if not isinstance(data, dict):
+        raise ValueError("Credentials Google phải là một JSON object.")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def run_install(
     opts: InstallOptions,
     on_step: Callable[[int, str, str], None],
@@ -130,6 +240,7 @@ def run_install(
     vf_dir = sd / "video-factory"
     secrets = [opts.bot_token, opts.api_key, opts.pixabay_key]
     py_exe = {"path": ""}
+    gateway_ready = {"value": False}
 
     def exec_with_heal(idx: int, fn: Callable[[], None]):
         title = STEPS[idx]
@@ -169,7 +280,7 @@ def run_install(
                 raise RuntimeError("Vui lòng tích chọn ít nhất 1 module để cài đặt.")
             if not opts.env.found or not Path(opts.env.config_path).is_file():
                 raise RuntimeError("Không tìm thấy OpenClaw trên máy này. Vui lòng cài OpenClaw trước.")
-            if opts.install_video_core and opts.mode == "separate_bot" and not opts.bot_token.strip():
+            if opts.install_video_core and opts.mode == "separate_bot" and not opts.bot_token.strip() and not opts.update_only:
                 raise RuntimeError("Chế độ Bot riêng yêu cầu nhập Telegram Bot Token.")
             mods = [name for flag, name in [
                 (opts.install_video_core, "Tạo Video 9:16"),
@@ -187,6 +298,15 @@ def run_install(
         # Step 2: Check Python 3.12, Node, FFmpeg
         def s2():
             py = _find_python312()
+            if opts.update_only:
+                if not py:
+                    raise RuntimeError("Không tìm thấy Python hiện có để cập nhật Xưởng Video AI.")
+                py_exe["path"] = py
+                venv_py = vf_dir / ".venv" / "Scripts" / "python.exe"
+                if not venv_py.is_file():
+                    raise RuntimeError("Chưa tìm thấy môi trường Xưởng Video AI. Hãy cài mới một lần trước.")
+                on_log("  Cập nhật tại chỗ: giữ nguyên Python, npm, FFmpeg và thư viện đã cài.")
+                return
             if not py:
                 on_log("  Không thấy Python 3.12 — đang cài tự động qua winget...")
                 r = _run(["winget", "install", "-e", "--id", "Python.Python.3.12", "--scope", "user",
@@ -264,15 +384,21 @@ def run_install(
 
             if opts.install_google:
                 cred_dst = vf_dir / "secrets" / "googlesheetcn.json"
-                if opts.google_cred_json.strip() and Path(opts.google_cred_json.strip()).is_file():
-                    shutil.copy2(Path(opts.google_cred_json.strip()), cred_dst)
+                if opts.google_cred_json.strip():
+                    _write_google_credentials(opts.google_cred_json, cred_dst)
+                previous_google = social_cfg.get("google_sheet") if isinstance(social_cfg.get("google_sheet"), dict) else {}
+                previous_drive = social_cfg.get("google_drive") if isinstance(social_cfg.get("google_drive"), dict) else {}
+                sheet_url = opts.google_sheet_url.strip() or str(previous_google.get("url") or "").strip()
+                credentials_file = str(cred_dst) if cred_dst.is_file() else str(previous_google.get("credentials_file") or "").strip()
                 social_cfg["google_sheet"] = {
-                    "url": opts.google_sheet_url.strip(),
-                    "sheet_id": extract_sheet_id(opts.google_sheet_url),
-                    "tab": "aid_video",
-                    "credentials_file": str(cred_dst),
+                    "url": sheet_url,
+                    "sheet_id": extract_sheet_id(sheet_url),
+                    "tab": str(previous_google.get("tab") or "aid_video"),
+                    "credentials_file": credentials_file,
                 }
-                social_cfg["google_drive"] = {"folder_url": opts.google_drive_url.strip()}
+                social_cfg["google_drive"] = {
+                    "folder_url": opts.google_drive_url.strip() or str(previous_drive.get("folder_url") or "").strip()
+                }
                 on_log("  Đã lưu cấu hình Google Sheet / Drive.")
 
             if opts.install_facebook:
@@ -283,29 +409,33 @@ def run_install(
                         fb_secret.chmod(0o600)
                     except OSError:
                         pass
+                previous_fb = social_cfg.get("facebook") if isinstance(social_cfg.get("facebook"), dict) else {}
                 social_cfg["facebook"] = {
                     "enabled": True,
-                    "page_id": opts.fb_page_id.strip(),
-                    "page_access_token_file": str(fb_secret),
+                    "page_id": opts.fb_page_id.strip() or str(previous_fb.get("page_id") or "").strip(),
+                    "page_access_token_file": str(fb_secret) if fb_secret.is_file() else str(previous_fb.get("page_access_token_file") or "").strip(),
                 }
                 on_log("  Đã lưu cấu hình tự động đăng Facebook Fanpage.")
 
             if opts.install_youtube:
                 yt_secret = vf_dir / "secrets" / "youtube-client.json"
-                yt_secret.write_text(
-                    json.dumps(
-                        {"client_id": opts.yt_client_id.strip(), "client_secret": opts.yt_client_secret.strip()},
-                        ensure_ascii=False,
-                        indent=2,
-                    )
-                    + "\n",
-                    encoding="utf-8",
-                )
+                yt_cfg = {}
+                if yt_secret.is_file():
+                    try:
+                        yt_cfg = json.loads(yt_secret.read_text(encoding="utf-8-sig"))
+                    except (OSError, json.JSONDecodeError):
+                        yt_cfg = {}
+                if opts.yt_client_id.strip():
+                    yt_cfg["client_id"] = opts.yt_client_id.strip()
+                if opts.yt_client_secret.strip():
+                    yt_cfg["client_secret"] = opts.yt_client_secret.strip()
+                yt_secret.write_text(json.dumps(yt_cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                previous_yt = social_cfg.get("youtube") if isinstance(social_cfg.get("youtube"), dict) else {}
                 social_cfg["youtube"] = {
                     "enabled": True,
-                    "channel_url": opts.yt_channel_url.strip(),
-                    "client_config_file": str(yt_secret),
-                    "token_file": str(vf_dir / "secrets" / "token_youtube_oauth.json"),
+                    "channel_url": opts.yt_channel_url.strip() or str(previous_yt.get("channel_url") or "").strip(),
+                    "client_config_file": str(yt_secret) if yt_secret.is_file() else str(previous_yt.get("client_config_file") or "").strip(),
+                    "token_file": str(previous_yt.get("token_file") or vf_dir / "secrets" / "token_youtube_oauth.json"),
                 }
                 on_log("  Đã lưu cấu hình tự động đăng YouTube Shorts.")
 
@@ -364,6 +494,9 @@ def run_install(
 
         # Step 4: Selective Python venv packages + npm install hyperframes (only if needed)
         def s4():
+            if opts.update_only:
+                on_log("  Bỏ qua cài lại thư viện vì đây là cập nhật cấu hình tại chỗ.")
+                return
             venv_py = vf_dir / ".venv" / "Scripts" / "python.exe"
             if not venv_py.is_file():
                 on_log("  Đang tạo môi trường ảo Python (.venv)...")
@@ -460,6 +593,7 @@ def run_install(
                             if "Telegram" in ln:
                                 on_log("  " + ln.strip())
                         ready = True
+                        gateway_ready["value"] = True
                         break
                     rem = max(0, int(deadline - time.time()))
                     on_log(f"  ...Gateway vẫn đang khởi động các plugin (chờ thêm, còn tối đa {rem}s)")
@@ -470,6 +604,11 @@ def run_install(
                     on_log("  Lưu ý: Gateway đang hoàn tất khởi động nền, vui lòng đợi thêm ~30s rồi nhắn cho bot.")
 
             exec_with_heal(6, s7)
+            owners = [x.strip() for x in (opts.owner_ids or []) if x.strip()]
+            if gateway_ready["value"] and owners:
+                _send_install_completion_notice(opts, sd, owners, on_log)
+            elif owners:
+                on_log("  ⚠ Chưa gửi tin nhắn hoàn tất vì Gateway/Telegram chưa xác nhận sẵn sàng.")
         else:
             on_step(4, "skipped", "Giữ nguyên OpenClaw cũ")
             on_step(5, "skipped", "Không cần khởi động lại Gateway")

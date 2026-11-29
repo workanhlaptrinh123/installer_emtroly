@@ -48,6 +48,14 @@ Section
   !else
   File /r "${PAYLOAD_DIR}/*"
   !endif
+  ${If} ${FileExists} "$PLUGINSDIR\EmTroLyHost.exe"
+    ClearErrors
+    ExecWait '"$PLUGINSDIR\EmTroLyHost.exe" -PayloadRoot "$PLUGINSDIR"' $0
+    IfErrors legacy_host
+    SetErrorLevel $0
+    Goto done
+  ${EndIf}
+  legacy_host:
   Delete "$PLUGINSDIR\wsh.ok"
   ClearErrors
   ExecWait '"$WINDIR\Sysnative\wscript.exe" //B //Nologo "$PLUGINSDIR\windows-installer\launch-wizard.vbs" "$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" "$PLUGINSDIR\windows-installer\wizard.ps1" "$PLUGINSDIR" "-WindowStyle Hidden"' $0

@@ -3,6 +3,7 @@
 import ctypes
 import datetime as dt
 import importlib
+import json
 import os
 import re
 import subprocess
@@ -759,6 +760,8 @@ class InstallerApp(tk.Tk):
             self.sb_status_lbl.config(text="● OpenClaw: Sẵn sàng", fg=SUCCESS)
             if self.env.existing_owners:
                 self.owner_var.set(", ".join(self.env.existing_owners))
+            if self.env.existing_groups:
+                self.group_var.set(", ".join(self.env.existing_groups))
             if self.env.existing_api_key:
                 self.use_existing_api_btn.pack(side="right")
                 self._append_log("Phát hiện OpenClaw có sẵn API key — khách có thể nhập key riêng hoặc bấm 'Lấy key sẵn từ OpenClaw'.")
@@ -780,14 +783,28 @@ class InstallerApp(tk.Tk):
         if prefill:
             cfg = st.get("social_cfg") or {}
             gs, gd, fb, yt = cfg.get("google_sheet") or {}, cfg.get("google_drive") or {}, cfg.get("facebook") or {}, cfg.get("youtube") or {}
+            self.mod_video_var.set(bool(st.get("video")) or self.mod_video_var.get())
+            self.mod_google_var.set(bool(st.get("google")) or self.mod_google_var.get())
+            self.mod_fb_var.set(bool(st.get("facebook")) or self.mod_fb_var.get())
+            self.mod_yt_var.set(bool(st.get("youtube")) or self.mod_yt_var.get())
             if gs.get("url") and not self.gs_url_var.get():
                 self.gs_url_var.set(gs["url"])
+            if gs.get("credentials_file") and not self.gs_cred_var.get():
+                self.gs_cred_var.set(gs["credentials_file"])
             if gd.get("folder_url") and not self.gd_url_var.get():
                 self.gd_url_var.set(gd["folder_url"])
             if fb.get("page_id") and not self.fb_id_var.get():
                 self.fb_id_var.set(fb["page_id"])
             if yt.get("channel_url") and not self.yt_url_var.get():
                 self.yt_url_var.set(yt["channel_url"])
+            if yt.get("client_config_file") and not self.yt_cid_var.get():
+                try:
+                    client_cfg = json.loads(Path(yt["client_config_file"]).read_text(encoding="utf-8-sig"))
+                    if client_cfg.get("client_id"):
+                        self.yt_cid_var.set(str(client_cfg["client_id"]))
+                except (OSError, json.JSONDecodeError, TypeError):
+                    pass
+            self._refresh_modular_ui()
 
     def _refresh_modular_ui(self):
         for w in (self.soc_empty_card, self.google_card, self.fb_card, self.yt_card):
@@ -964,11 +981,13 @@ class InstallerApp(tk.Tk):
             self._show_page("overview")
             return
         mode = self.mode_var.get()
-        if self.mod_video_var.get() and mode == "separate_bot" and not self.token_var.get().strip():
+        vf_dir = self._video_factory_dir()
+        update_only = (vf_dir / "make_reel.py").is_file() and (vf_dir / ".venv" / "Scripts" / "python.exe").is_file()
+        if self.mod_video_var.get() and mode == "separate_bot" and not self.token_var.get().strip() and not update_only:
             messagebox.showwarning("Thiếu Bot Token", "Vui lòng nhập Telegram Bot Token (hoặc chọn 'Gắn vào Bot hiện có').")
             self._show_page("video")
             return
-        if self.mod_video_var.get() and not self.api_var.get().strip():
+        if self.mod_video_var.get() and not (self.api_var.get().strip() or self.env.existing_api_key.strip()):
             messagebox.showwarning("Thiếu API Key", "Vui lòng nhập API Key cá nhân (hoặc bấm 'Lấy key sẵn từ OpenClaw').")
             self._show_page("video")
             return
@@ -1007,6 +1026,7 @@ class InstallerApp(tk.Tk):
             yt_client_id=self.yt_cid_var.get().strip(),
             yt_client_secret=self.yt_csec_var.get().strip(),
             yt_enabled=self.mod_yt_var.get(),
+            update_only=update_only,
         )
 
         def worker():

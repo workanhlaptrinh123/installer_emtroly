@@ -20,6 +20,7 @@ class OpenClawEnv:
     profile: str = ""
     existing_api_key: str = ""
     existing_owners: List[str] = field(default_factory=list)
+    existing_groups: List[str] = field(default_factory=list)
     existing_agents: List[str] = field(default_factory=list)
     has_instance_ps1: bool = False
     startup_vbs: str = ""
@@ -108,13 +109,22 @@ def detect_openclaw() -> OpenClawEnv:
         try:
             cfg = json.loads(Path(config_path).read_text(encoding="utf-8-sig"))
             owners = set()
+            groups = set()
             for item in (cfg.get("commands") or {}).get("ownerAllowFrom") or []:
                 s = str(item)
                 if s.startswith("telegram:"):
                     owners.add(s.split(":", 1)[1])
-            for item in ((cfg.get("channels") or {}).get("telegram") or {}).get("allowFrom") or []:
+            telegram_cfg = (cfg.get("channels") or {}).get("telegram") or {}
+            for item in telegram_cfg.get("allowFrom") or []:
                 owners.add(str(item))
+            for account in (telegram_cfg.get("accounts") or {}).values():
+                if not isinstance(account, dict):
+                    continue
+                for item in account.get("groupAllowFrom") or []:
+                    if re.fullmatch(r"-[1-9][0-9]*", str(item).strip()):
+                        groups.add(str(item).strip())
             env.existing_owners = sorted(o for o in owners if o and o != "*")
+            env.existing_groups = sorted(groups)
 
             entries = (cfg.get("agents") or {}).get("entries") or {}
             env.existing_agents = list(entries.keys())
