@@ -141,13 +141,20 @@ if (-not (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore)) {
         }
         if ($cfg.channels.telegram.accounts -and $cfg.channels.telegram.accounts.$accountName) {
           $account = $cfg.channels.telegram.accounts.$accountName
+          $detectedGroups = New-Object System.Collections.Generic.List[string]
           if ($account.groups) {
-            $grpProps = @($account.groups.PSObject.Properties | Where-Object { $_.Name -match '^-[1-9][0-9]*$' } | Select-Object -First 1)
-            if ($grpProps.Count -gt 0) { $groupId = [string]$grpProps[0].Name }
+            foreach ($grpProp in @($account.groups.PSObject.Properties | Where-Object { $_.Name -match '^-[1-9][0-9]*$' })) {
+              $gid = [string]$grpProp.Name
+              if (-not $detectedGroups.Contains($gid)) { [void]$detectedGroups.Add($gid) }
+            }
           }
-          if ([string]::IsNullOrWhiteSpace($groupId) -and $account.groupAllowFrom) {
-            $groupId = [string]@($account.groupAllowFrom | Where-Object { [string]$_ -match '^-[1-9][0-9]*$' } | Select-Object -First 1)
+          if ($detectedGroups.Count -eq 0 -and $account.groupAllowFrom) {
+            foreach ($gItem in @($account.groupAllowFrom | Where-Object { [string]$_ -match '^-[1-9][0-9]*$' })) {
+              $gid = ([string]$gItem).Trim()
+              if (-not $detectedGroups.Contains($gid)) { [void]$detectedGroups.Add($gid) }
+            }
           }
+          if ($detectedGroups.Count -gt 0) { $groupId = ($detectedGroups -join ',') }
         }
       }
       $ownersList = @()
@@ -255,9 +262,16 @@ function Normalize-EmTroLyCustomerInputs {
   }
   $ownersClean = ($ownerList -join ',')
 
-  $rawGroup = Remove-EmTroLyInvisibleChars ([string](Get-SafeProp $Inputs 'group_id'))
-  $groupClean = [regex]::Replace($rawGroup, '\s+', '')
-  $groupClean = [regex]::Replace($groupClean, '^[\u2010\u2011\u2012\u2013\u2014\u2212]+', '-')
+  $rawGroup = (Remove-EmTroLyInvisibleChars ([string](Get-SafeProp $Inputs 'group_id'))).Trim()
+  $groupTokens = New-Object System.Collections.Generic.List[string]
+  foreach ($seg in [regex]::Split($rawGroup, '[,;\r\n]+|\s+(?=[\-\u2010\u2011\u2012\u2013\u2014\u2212])')) {
+    $grpTok = [regex]::Replace($seg, '\s+', '')
+    $grpTok = [regex]::Replace($grpTok, '^[\u2010\u2011\u2012\u2013\u2014\u2212]+', '-')
+    if (-not [string]::IsNullOrWhiteSpace($grpTok) -and -not $groupTokens.Contains($grpTok)) {
+      [void]$groupTokens.Add($grpTok)
+    }
+  }
+  $groupClean = ($groupTokens -join ',')
 
   $rawUrl = Remove-EmTroLyInvisibleChars ([string](Get-SafeProp $Inputs 'base_url'))
   if ($rawUrl -match '^\[[^\]]*\]\((https?://[^)\s]+)\)$') { $rawUrl = $Matches[1].Trim() }
@@ -380,6 +394,7 @@ function Get-TelegramIdsFromBotUpdates {
     $groupItems = @($groupMap.Keys | ForEach-Object { [pscustomobject]@{ Id = $_; Label = $groupMap[$_] } })
     $firstOwner = if ($ownerItems.Count -gt 0) { [string]$ownerItems[0].Id } else { '' }
     $firstGroup = if ($groupItems.Count -gt 0) { [string]$groupItems[0].Id } else { '' }
+    $allGroupsCsv = (@($groupItems | ForEach-Object { [string]$_.Id }) -join ',')
 
     if ($ownerItems.Count -eq 0 -and $groupItems.Count -eq 0) {
       $emptyMsg = "Đã tìm thấy bot $botUser nhưng chưa có tin nhắn gần đây. Hãy mở Telegram nhắn /start cho $botUser (hoặc nhắn trong nhóm nếu muốn gắn nhóm), sau đó bấm lại nút này!"
@@ -399,8 +414,12 @@ function Get-TelegramIdsFromBotUpdates {
 
     $summaryParts = @("Bot $botUser hợp lệ.")
     if ($firstOwner) { $summaryParts += "Owner ID: $firstOwner ($($ownerMap[$firstOwner]))." }
-    if ($firstGroup) {
+    if ($groupItems.Count -eq 1) {
       $summaryParts += "Group ID: $firstGroup ($($groupMap[$firstGroup]))."
+      if ($privWarning) { $summaryParts += $privWarning }
+    } elseif ($groupItems.Count -gt 1) {
+      $grpLabels = (@($groupItems | ForEach-Object { "$($_.Id) ($($_.Label))" }) -join '; ')
+      $summaryParts += "Group IDs ($($groupItems.Count)): $grpLabels."
       if ($privWarning) { $summaryParts += $privWarning }
     } else {
       $summaryParts += 'Group ID: bỏ qua (không bắt buộc — có thể thêm nhóm sau bất cứ lúc nào).'
@@ -410,7 +429,7 @@ function Get-TelegramIdsFromBotUpdates {
       Ok                      = $true
       BotUsername             = $botUser
       SuggestedOwnerId        = $firstOwner
-      SuggestedGroupId        = $firstGroup
+      SuggestedGroupId        = $allGroupsCsv
       Owners                  = $ownerItems
       Groups                  = $groupItems
       CanReadAllGroupMessages = $canReadAll

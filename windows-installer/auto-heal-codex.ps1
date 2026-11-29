@@ -309,7 +309,7 @@ THÔNG SỐ CÀI ĐẶT CHUẨN CỦA EM TRỢ LÝ:
 - Phiên bản OpenClaw yêu cầu: 2026.11.4 (CLI tại: $OpenClawRoot\runtime\2026.11.4\node_modules\openclaw\openclaw.mjs)
 - Tên tài khoản Telegram (member): emtroly
 - Telegram Owner IDs: $ownersText
-- Telegram Group ID: $groupText
+- Telegram Group IDs (trả lời không cần tag/mention): $groupText
 - Model AI: $modelText
 - Cổng Gateway yêu cầu: $portText (0 = tự chọn cổng trống từ 19789)
 - Cài đặt Zalo (/zaloqr): $zaloFlag

@@ -35,6 +35,36 @@ def _normalize_owner_ids(values: List[str]) -> list[str]:
     return owners
 
 
+def _apply_telegram_no_mention_groups(account: dict, group_ids: list[str]) -> None:
+    """Apply no-mention (requireMention=False) + group tools to all declared Telegram groups."""
+    existing_groups = account.get("groups")
+    groups_cfg = dict(existing_groups) if isinstance(existing_groups, dict) else {}
+
+    target_gids: list[str] = []
+    for raw_gid in list(groups_cfg.keys()) + list(group_ids or []):
+        gid = str(raw_gid).strip()
+        if re.fullmatch(r"-[1-9][0-9]*", gid) and gid not in target_gids:
+            target_gids.append(gid)
+
+    for gid in target_gids:
+        entry = dict(groups_cfg[gid]) if isinstance(groups_cfg.get(gid), dict) else {}
+        entry["groupPolicy"] = "allowlist"
+        entry["requireMention"] = False
+        if not isinstance(entry.get("tools"), dict):
+            entry["tools"] = {"allow": ["*"]}
+        else:
+            entry["tools"] = {**entry["tools"], "allow": _merge_unique(entry["tools"].get("allow"), ["*"])}
+        tbs = dict(entry.get("toolsBySender")) if isinstance(entry.get("toolsBySender"), dict) else {}
+        star = dict(tbs.get("*")) if isinstance(tbs.get("*"), dict) else {}
+        star["alsoAllow"] = _merge_unique(star.get("alsoAllow"), ["exec", "process"])
+        tbs["*"] = star
+        entry["toolsBySender"] = tbs
+        groups_cfg[gid] = entry
+
+    if groups_cfg or target_gids:
+        account["groups"] = groups_cfg
+
+
 def _agent_objects(cfg: dict) -> list[dict]:
     agents = cfg.setdefault("agents", {})
     result = []
@@ -73,6 +103,7 @@ def _apply_global_owner_access(cfg: dict, owner_ids: list[str], group_ids: list[
         account_exec["target"] = "dm"
         account["groupAllowFrom"] = list(group_ids)
         account["groupPolicy"] = "allowlist"
+        _apply_telegram_no_mention_groups(account, group_ids)
 
     global_tools = cfg.setdefault("tools", {})
     elevated = global_tools.setdefault("elevated", {})
@@ -195,6 +226,7 @@ def merge_openclaw_config(
             "groupPolicy": "allowlist",
             "dmPolicy": "allowlist",
             "groupAllowFrom": group_ids,
+            "groups": {},
             "tokenFile": str(token_file),
             "enabled": True,
             "mediaMaxMb": 50,
@@ -204,6 +236,7 @@ def merge_openclaw_config(
                 "target": "dm",
             },
         }
+        _apply_telegram_no_mention_groups(account_config, group_ids)
         if not bot_token.strip() and existing_account:
             account_config["tokenFile"] = existing_account.get("tokenFile") or str(token_file)
         accounts[account_id] = account_config

@@ -306,7 +306,7 @@ class PureUnitTests(unittest.TestCase):
             "# Valid boundary ports, all 3 models, and optional empty group_id\n"
             "foreach ($p in @('0', '1024', '65000')) { Test-MemberInstallerSettings (New-ValidSettings @{ gateway_port = $p }) }\n"
             "foreach ($m in @('gpt-6.2-sol', 'GPT-6.1-terra', 'gpt-6.2-astra')) { Test-MemberInstallerSettings (New-ValidSettings @{ model = $m }) }\n"
-            "foreach ($g in @('', '   ', '-1001234567890')) { Test-MemberInstallerSettings (New-ValidSettings @{ group_id = $g }) }\n"
+            "foreach ($g in @('', '   ', '-1001234567890', '-100111,-100222', '-100111,-100222,-100333')) { Test-MemberInstallerSettings (New-ValidSettings @{ group_id = $g }) }\n"
             "# Invalid cases must throw exact error codes\n"
             "$cases = @(\n"
             "  @{ Over = @{ member = 'BadUpper' }; Expect = 'invalid-member' },\n"
@@ -314,6 +314,7 @@ class PureUnitTests(unittest.TestCase):
             "  @{ Over = @{ owner_ids = '0' }; Expect = 'invalid-owners' },\n"
             "  @{ Over = @{ owner_ids = '-12345' }; Expect = 'invalid-owners' },\n"
             "  @{ Over = @{ group_id = '10012345' }; Expect = 'invalid-group' },\n"
+            "  @{ Over = @{ group_id = '-100111,100222' }; Expect = 'invalid-group' },\n"
             "  @{ Over = @{ group_id = '*' }; Expect = 'invalid-group' },\n"
             "  @{ Over = @{ group_id = '-0' }; Expect = 'invalid-group' },\n"
             "  @{ Over = @{ telegram_token = 'bad-token' }; Expect = 'invalid-telegram-token' },\n"
@@ -2689,6 +2690,61 @@ class Step3CleanPcAndFailureUiTests(unittest.TestCase):
                 if not os.path.exists(td):
                     break
                 _time.sleep(0.25)
+
+
+    def test_multi_group_normalization_and_configure_py_no_mention(self):
+        helpers = ROOT / "windows-installer/wizard-helpers.ps1"
+        native_install = ROOT / "install-native-windows.ps1"
+        res = run_ps(
+            f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{helpers}", [Text.Encoding]::UTF8)))\n'
+            "$norm = Normalize-EmTroLyCustomerInputs -Inputs ([pscustomobject]@{\n"
+            "  telegram_token = '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ12345'; ai_api_key = 'sk-test'; owner_ids = '123456789';\n"
+            "  group_id = \" -100111222 , \u2013100 333 444; -100555 -100111222 \"; base_url = 'https://codex.anhlaptrinh.vn/v1';\n"
+            "  model = 'gpt-6.2-sol'; assistant_name = 'Em Tro Ly'; gateway_port = '0'; configure_zalo = $false\n"
+            "})\n"
+            "if ($norm.group_id -cne '-100111222,-100333444,-100555') { throw ('norm-group:' + $norm.group_id) }\n"
+            "if ($norm.telegram_token -cne '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ12345') { throw ('norm-tok:' + $norm.telegram_token) }\n"
+            f"& '{native_install}' -Name emtroly -OwnerIds '123456789' -GroupId '-100111222, \u2013100 333 444' -TelegramToken '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ12345' -AiApiKey 'sk-test' -Model 'gpt-6.2-sol' -BaseUrl 'https://codex.anhlaptrinh.vn/v1' -AcceptFullAccess -DryRun\n"
+            "Write-Output 'MULTI_GROUP_NATIVE_DRYRUN_OK'\n"
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("MULTI_GROUP_NATIVE_DRYRUN_OK", res.stdout)
+
+        with tempfile.TemporaryDirectory(prefix="emtroly-configure-multigrp-") as td:
+            temp = Path(td)
+            settings_p = temp / "settings.json"
+            out_root = temp / "oc_root"
+            ws_dir = temp / "ws"
+            settings_p.write_text(
+                json.dumps(
+                    {
+                        "member": "emtroly",
+                        "assistant_name": "Em Trợ Lý",
+                        "telegram_token": "123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ12345",
+                        "api_key": "sk-configure-test",
+                        "base_url": "https://codex.anhlaptrinh.vn/v1",
+                        "model": "gpt-6.2-sol",
+                        "owner_ids": ["123456789"],
+                        "group_id": "-100111222, -100333444",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            cfg_res = subprocess.run(
+                [sys.executable, str(ROOT / "configure.py"), "--settings", str(settings_p), "--root", str(out_root), "--workspace-dir", str(ws_dir)],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(cfg_res.returncode, 0, cfg_res.stdout + cfg_res.stderr)
+            cfg = json.loads((out_root / "openclaw.json").read_text(encoding="utf-8"))
+            groups = cfg["channels"]["telegram"]["accounts"]["emtroly"]["groups"]
+            self.assertEqual(set(groups.keys()), {"-100111222", "-100333444"})
+            for gid in ("-100111222", "-100333444"):
+                self.assertEqual(groups[gid]["groupPolicy"], "allowlist")
+                self.assertIs(groups[gid]["requireMention"], False)
+                self.assertEqual(groups[gid]["tools"], {"allow": ["*"]})
+                self.assertEqual(groups[gid]["toolsBySender"]["*"]["alsoAllow"], ["exec", "process"])
 
 
 if __name__ == "__main__":

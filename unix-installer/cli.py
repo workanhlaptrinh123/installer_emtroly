@@ -80,7 +80,7 @@ def collect():
     }
     values["owner_ids"] = ",".join(owner.strip() for owner in values["owner_ids"].split(","))
     first_owner = values["owner_ids"].split(",", 1)[0].strip()
-    group_id = prompt("Telegram group ID (tùy chọn, số âm — Enter để bỏ qua)")
+    group_id = prompt("Telegram group IDs (tùy chọn, số âm, cách bởi dấu phẩy — không cần tag/mention; Enter để bỏ qua)")
     print("Token và API key sẽ hiện trên màn hình khi nhập; không chia sẻ màn hình hoặc ảnh chụp.")
     values.update({
         "qr_owner_id": first_owner,

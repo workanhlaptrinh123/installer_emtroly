@@ -386,7 +386,7 @@ def main():
         ("ai_api_key", "Provider API Key", "", True),
         ("owner_ids", "Telegram Owner IDs (dấu phẩy)", "", False),
         ("qr_owner_id", "Owner ID nhận QR Zalo", "", False),
-        ("group_id", "Telegram Group ID (tùy chọn, số âm — có thể bỏ trống)", "", False),
+        ("group_id", "Telegram Group IDs (tùy chọn, số âm, cách bởi dấu phẩy — không cần tag/mention)", "", False),
         ("base_url", "Địa chỉ Provider (HTTPS)", "https://codex.anhlaptrinh.vn/v1", False),
         ("model", "Mô hình AI (Model)", "gpt-6.2-sol", False),
         ("gateway_port", "Cổng Gateway (0 = tự động)", "0", False),

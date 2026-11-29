@@ -100,7 +100,7 @@ def fetch_ids_from_updates(token):
     return {
         "bot_username": bot_name,
         "owner_id": owners[0] if owners else "",
-        "group_id": groups[0] if groups else "",
+        "group_id": ",".join(groups),
         "owners": owners,
         "groups": groups,
         "can_read_all_group_messages": me.get("can_read_all_group_messages"),

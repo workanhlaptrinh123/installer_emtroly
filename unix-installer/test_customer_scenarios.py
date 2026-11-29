@@ -424,6 +424,43 @@ class UnixCustomerScenarioTests(unittest.TestCase):
                 self.assertIn("export EDITOR=vim", rc_after)
                 self.assertNotIn("installer_emtroly PATH", rc_after)
 
+    def test_multi_group_normalization_validation_and_no_mention_config(self):
+        from . import configuration
+
+        raw = {
+            "member": "emtroly",
+            "assistant_name": "Em Trợ Lý",
+            "owner_ids": "8764883034",
+            "qr_owner_id": "8764883034",
+            "group_id": " \u2013100 111 222 , -100333444 ; -100111222 ",
+            "telegram_token": "123456:" + ("x" * 30),
+            "base_url": "https://codex.anhlaptrinh.vn/v1",
+            "ai_api_key": "sk-test-multi-group",
+            "model": "gpt-6.2-sol",
+            "gateway_port": "18789",
+            "accept_full_access": True,
+        }
+        cleaned = settings.normalize(raw)
+        self.assertEqual(cleaned["group_id"], "-100111222,-100333444")
+        validated = settings.validate(cleaned)
+        self.assertEqual(validated["group_id"], "-100111222,-100333444")
+
+        bad = dict(cleaned)
+        bad["group_id"] = "-100111222,12345"
+        with self.assertRaisesRegex(ValueError, "invalid-group"):
+            settings.validate(bad)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            cfg = configuration.create_config(validated, Path(temporary).resolve() / ".openclaw-member-emtroly", 18789)
+        account = cfg["channels"]["telegram"]["accounts"]["emtroly"]
+        self.assertEqual(set(account["groups"].keys()), {"-100111222", "-100333444"})
+        for gid in ("-100111222", "-100333444"):
+            self.assertIs(account["groups"][gid]["requireMention"], False)
+            self.assertEqual(account["groups"][gid]["groupPolicy"], "allowlist")
+            self.assertEqual(account["groups"][gid]["tools"], {"allow": ["*"]})
+            self.assertEqual(account["groups"][gid]["toolsBySender"]["*"]["alsoAllow"], ["exec", "process"])
+        self.assertNotIn("*", account["groups"])
+
 
 if __name__ == "__main__":
     unittest.main()
