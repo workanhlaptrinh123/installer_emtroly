@@ -254,7 +254,7 @@ async function finishConnected(opts, cliEntry, childEnv, ownerId, tgToken, qrHan
       opts.telegramApiBase,
       tgToken,
       ownerId,
-      "✅ Đăng nhập Zalo thành công! Trợ lý OpenClaw đã kết nối tài khoản Zalo cá nhân của bạn.",
+      "✅ Đăng nhập Zalo thành công! Em Trợ Lý đã kết nối tài khoản Zalo cá nhân của bạn.",
     );
   }
   writeState(opts.stateFile, {
@@ -389,7 +389,7 @@ async function main() {
           tgToken,
           ownerId,
           opts.qrOut,
-          "Mã QR đăng nhập Zalo cá nhân cho trợ lý OpenClaw (Anh Lập Trình).\nHãy mở Zalo trên điện thoại → Quét mã QR và bấm Đăng nhập ngay nhé!",
+          "Mã QR đăng nhập Zalo cá nhân cho Em Trợ Lý (Anh Lập Trình).\nHãy mở Zalo trên điện thoại → Quét mã QR và bấm Đăng nhập ngay nhé!",
         );
         if (!cancelled) {
           writeState(opts.stateFile, {
@@ -518,7 +518,7 @@ async function main() {
           tgToken,
           ownerId,
           opts.qrOut,
-          "Mã QR đăng nhập Zalo cá nhân cho trợ lý OpenClaw (Anh Lập Trình).\nHãy mở Zalo trên điện thoại → Quét mã QR và bấm Đăng nhập ngay nhé!",
+          "Mã QR đăng nhập Zalo cá nhân cho Em Trợ Lý (Anh Lập Trình).\nHãy mở Zalo trên điện thoại → Quét mã QR và bấm Đăng nhập ngay nhé!",
         ).then((res) => {
           tgDeliveryState = res;
           if (!settled) {

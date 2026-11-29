@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
   [Parameter(Mandatory=$true)][string]$Name,
   [Parameter(Mandatory=$true)][string]$TelegramToken,
@@ -7,7 +7,7 @@ param(
   [Parameter(Mandatory=$true)][string]$Model,
   [Parameter(Mandatory=$true)][string]$OwnerIds,
   [string]$GroupId = '',
-  [string]$AssistantName = 'Trợ lý OpenClaw',
+  [string]$AssistantName = 'Em Trợ Lý',
   [int]$SshPort = 2222,
   [int]$WebPort = 3025,
   [string]$ReleaseDir = $PSScriptRoot,

@@ -3,7 +3,7 @@ param(
   [Parameter(Mandatory=$true)][string]$Name,
   [string]$OwnerIds = '',
   [string]$GroupId = '',
-  [string]$AssistantName = 'Trợ lý OpenClaw',
+  [string]$AssistantName = 'Em Trợ Lý',
   [string]$BaseUrl = 'https://codex.anhlaptrinh.vn/v1',
   [string]$Model = 'gpt-6.2-sol',
   [string]$Profile = 'basic-assistant-full',

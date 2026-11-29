@@ -852,7 +852,7 @@ requires_openai_auth = true
 
       if ($wantOpenClaw -and $openClawSkipUpToDate) {
         $stage = 'install'
-        Write-SafeStatus "✓ Trợ lý OpenClaw đã ở phiên bản mới nhất (v$expectedVersion) — bỏ qua không cài lại."
+        Write-SafeStatus "✓ Em Trợ Lý (OpenClaw) đã ở phiên bản mới nhất (v$expectedVersion) — bỏ qua không cài lại."
         $skippedLabels += 'OpenClaw'
         $wantOpenClaw = $false
       }

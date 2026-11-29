@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-BUNDLE_URL=""; SHA256=""; NAME=""; OWNER_IDS=""; GROUP_ID=""; ASSISTANT_NAME="Trợ lý OpenClaw"; BASE_URL="https://provider.example/v1"; MODEL=""; PROFILE="basic-assistant-full"; MODULES=(); FULL_BUNDLE=0; DRY_RUN=0
+BUNDLE_URL=""; SHA256=""; NAME=""; OWNER_IDS=""; GROUP_ID=""; ASSISTANT_NAME="Em Trợ Lý"; BASE_URL="https://provider.example/v1"; MODEL=""; PROFILE="basic-assistant-full"; MODULES=(); FULL_BUNDLE=0; DRY_RUN=0
 AUDIENCE=""; ADDRESSING=""; STYLE=""; SECRET_URL=""; SECRET_TOKEN=""
 usage(){ echo "Usage: $0 --bundle-url URL --sha256 HASH --name NAME --owner-ids ID[,ID] --model MODEL [--profile PROFILE] [--module ID] [--full-bundle] [--group-id ID] [--base-url URL] [--dry-run]"; }
 while (($#)); do case "$1" in
