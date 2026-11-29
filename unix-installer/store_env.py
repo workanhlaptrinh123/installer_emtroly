@@ -1,14 +1,16 @@
-"""Per-app 3-slot API key (.env) management for Kho ung dung (Em Tro Ly)."""
+"""Per-app 3 API key + 3 Base URL (.env) management for Kho ung dung (Em Tro Ly)."""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
 import re
+from urllib.parse import urlsplit
 
 
 SLOT_COUNT = 3
 SLOT_META_PREFIX = "# emtroly-slots:"
+URL_SLOT_META_PREFIX = "# emtroly-url-slots:"
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 ENV_ASSIGN_RE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 SAFE_APP_ID_RE = re.compile(r"[^A-Za-z0-9_-]+")
@@ -43,23 +45,36 @@ def _expand_catalog_path(raw_path: str, home: Path) -> Path:
     return Path(os.path.expanduser(text))
 
 
-def normalize_app_api_key_specs(app_item: dict | str | None) -> list[dict[str, str]]:
-    """Return exactly 3 normalized API key slot definitions for an app."""
-    raw_specs = app_item.get("api_keys") if isinstance(app_item, dict) else None
+def _normalize_slot_specs(
+    app_item: dict | str | None,
+    field_name: str,
+    default_prefix: str,
+    label_prefix: str,
+) -> list[dict[str, str]]:
+    """Return exact 3 normalized .env slot definitions for either api_keys or base_urls."""
+    raw_specs = app_item.get(field_name) if isinstance(app_item, dict) else None
     specs: list[dict[str, str]] = []
     if isinstance(raw_specs, list):
         for idx, entry in enumerate(raw_specs[:SLOT_COUNT]):
             if not isinstance(entry, dict):
                 continue
-            raw_key = str(entry.get("env_key") or f"API_KEY_{idx + 1}").strip()
+            raw_key = str(entry.get("env_key") or f"{default_prefix}_{idx + 1}").strip()
             if not ENV_KEY_RE.fullmatch(raw_key):
-                raw_key = f"API_KEY_{idx + 1}"
-            raw_label = str(entry.get("label") or f"API Key {idx + 1}").strip() or f"API Key {idx + 1}"
+                raw_key = f"{default_prefix}_{idx + 1}"
+            raw_label = str(entry.get("label") or f"{label_prefix} {idx + 1}").strip() or f"{label_prefix} {idx + 1}"
             specs.append({"env_key": raw_key, "label": raw_label})
     while len(specs) < SLOT_COUNT:
         idx = len(specs) + 1
-        specs.append({"env_key": f"API_KEY_{idx}", "label": f"API Key {idx}"})
+        specs.append({"env_key": f"{default_prefix}_{idx}", "label": f"{label_prefix} {idx}"})
     return specs
+
+
+def normalize_app_api_key_specs(app_item: dict | str | None) -> list[dict[str, str]]:
+    return _normalize_slot_specs(app_item, "api_keys", "API_KEY", "API Key")
+
+
+def normalize_app_base_url_specs(app_item: dict | str | None) -> list[dict[str, str]]:
+    return _normalize_slot_specs(app_item, "base_urls", "BASE_URL", "Base URL")
 
 
 def resolve_app_env_paths(
@@ -131,14 +146,13 @@ def _unquote_env_value(raw_val: str) -> str:
         return "".join(out)
     if len(val) >= 2 and val[0] == "'" and val[-1] == "'":
         return val[1:-1]
-    # Strip trailing inline comment on unquoted value only after whitespace + #
     comment_split = re.split(r"\s+#", val, maxsplit=1)
     return comment_split[0].strip()
 
 
 def format_env_value(value: str) -> str:
     if "\r" in value or "\n" in value:
-        raise ValueError("Giá trị API Key không được chứa ký tự xuống dòng.")
+        raise ValueError("Giá trị không được chứa ký tự xuống dòng.")
     if value == "":
         return ""
     needs_quotes = any(ch.isspace() or ch in '#"\'=\\' for ch in value)
@@ -148,10 +162,11 @@ def format_env_value(value: str) -> str:
     return f'"{escaped}"'
 
 
-def parse_env_text(text: str) -> tuple[dict[str, str], list[str], list[dict[str, str]]]:
-    """Parse .env content preserving comments, ordering, and # emtroly-slots metadata."""
+def parse_env_document(text: str) -> dict:
+    """Parse .env content preserving comments, ordering, and both API key & Base URL slot headers."""
     values: dict[str, str] = {}
     slot_meta: list[str] = []
+    url_slot_meta: list[str] = []
     records: list[dict[str, str]] = []
     for raw_line in (text or "").splitlines():
         stripped = raw_line.strip()
@@ -159,6 +174,11 @@ def parse_env_text(text: str) -> tuple[dict[str, str], list[str], list[dict[str,
             raw_list = stripped[len(SLOT_META_PREFIX):].strip()
             slot_meta = [item.strip() for item in raw_list.split(",") if item.strip()]
             records.append({"kind": "slot_meta", "raw": raw_line})
+            continue
+        if stripped.startswith(URL_SLOT_META_PREFIX):
+            raw_list = stripped[len(URL_SLOT_META_PREFIX):].strip()
+            url_slot_meta = [item.strip() for item in raw_list.split(",") if item.strip()]
+            records.append({"kind": "url_slot_meta", "raw": raw_line})
             continue
         if not stripped or stripped.startswith("#"):
             records.append({"kind": "raw", "raw": raw_line})
@@ -171,7 +191,17 @@ def parse_env_text(text: str) -> tuple[dict[str, str], list[str], list[dict[str,
             records.append({"kind": "kv", "key": key, "raw": raw_line})
         else:
             records.append({"kind": "raw", "raw": raw_line})
-    return values, slot_meta, records
+    return {
+        "values": values,
+        "slot_meta": slot_meta,
+        "url_slot_meta": url_slot_meta,
+        "records": records,
+    }
+
+
+def parse_env_text(text: str) -> tuple[dict[str, str], list[str], list[dict[str, str]]]:
+    doc = parse_env_document(text)
+    return doc["values"], doc["slot_meta"], doc["records"]
 
 
 def merge_env_text(
@@ -179,38 +209,37 @@ def merge_env_text(
     updates: dict[str, str],
     remove_keys: set[str] | list[str] | tuple[str, ...] = (),
     slot_names: list[str] | None = None,
+    url_slot_names: list[str] | None = None,
 ) -> str:
     """Update/remove variables in existing .env text while preserving unrelated entries."""
-    values, _, records = parse_env_text(existing_text)
+    doc = parse_env_document(existing_text)
     remove_set = {k.strip() for k in remove_keys if k and k.strip()}
-    for k in remove_set:
-        values.pop(k, None)
     clean_updates: dict[str, str] = {}
     for k, v in updates.items():
         clean_k = str(k or "").strip()
         if not ENV_KEY_RE.fullmatch(clean_k):
-            raise ValueError(f"Tên API Key không hợp lệ: {clean_k}")
+            raise ValueError(f"Tên biến .env không hợp lệ: {clean_k}")
         if "\r" in v or "\n" in v:
             raise ValueError(f"Giá trị của {clean_k} không được chứa ký tự xuống dòng.")
         clean_updates[clean_k] = v
-        values[clean_k] = v
 
     handled: set[str] = set()
     out_lines: list[str] = []
-    wrote_slot_meta = False
+    meta_specs = [
+        ("slot_meta", SLOT_META_PREFIX, slot_names),
+        ("url_slot_meta", URL_SLOT_META_PREFIX, url_slot_names),
+    ]
+    wrote_meta: set[str] = set()
 
-    if slot_names is not None:
-        meta_line = f"{SLOT_META_PREFIX} {','.join(slot_names)}"
-    else:
-        meta_line = ""
-
-    for rec in records:
+    for rec in doc["records"]:
         kind = rec.get("kind")
-        if kind == "slot_meta":
-            if slot_names is not None:
-                if not wrote_slot_meta:
-                    out_lines.append(meta_line)
-                    wrote_slot_meta = True
+        matched_meta = next((item for item in meta_specs if item[0] == kind), None)
+        if matched_meta is not None:
+            mkind, mprefix, mnames = matched_meta
+            if mnames is not None:
+                if mkind not in wrote_meta:
+                    out_lines.append(f"{mprefix} {','.join(mnames)}")
+                    wrote_meta.add(mkind)
             else:
                 out_lines.append(rec["raw"])
             continue
@@ -222,15 +251,17 @@ def merge_env_text(
                 continue
             handled.add(key)
             if key in clean_updates:
-                val = clean_updates[key]
-                out_lines.append(f"{key}={format_env_value(val)}")
+                out_lines.append(f"{key}={format_env_value(clean_updates[key])}")
             else:
                 out_lines.append(rec["raw"])
             continue
         out_lines.append(rec["raw"])
 
-    if slot_names is not None and not wrote_slot_meta:
-        out_lines.insert(0, meta_line)
+    insert_at = 0
+    for mkind, mprefix, mnames in meta_specs:
+        if mnames is not None and mkind not in wrote_meta:
+            out_lines.insert(insert_at, f"{mprefix} {','.join(mnames)}")
+            insert_at += 1
 
     for key, val in clean_updates.items():
         if key not in handled:
@@ -277,41 +308,23 @@ def load_app_env_dict(
     read_path, write_path = resolve_app_env_paths(app_or_id, home=home, preferred_member=preferred_member)
     merged: dict[str, str] = {}
     if read_path != write_path and read_path.is_file():
-        vals, _, _ = parse_env_text(read_path.read_text(encoding="utf-8", errors="ignore"))
-        merged.update(vals)
+        merged.update(parse_env_document(read_path.read_text(encoding="utf-8", errors="ignore"))["values"])
     if write_path.is_file():
-        vals, _, _ = parse_env_text(write_path.read_text(encoding="utf-8", errors="ignore"))
-        merged.update(vals)
+        merged.update(parse_env_document(write_path.read_text(encoding="utf-8", errors="ignore"))["values"])
     return merged
 
 
-def read_app_env_state(
-    app_or_id: dict | str,
-    home: Path | None = None,
-    preferred_member: str = "emtroly",
-) -> dict:
-    """Load the 3 managed API key slots + metadata for UI display/editing."""
-    specs = normalize_app_api_key_specs(app_or_id)
-    read_path, write_path = resolve_app_env_paths(app_or_id, home=home, preferred_member=preferred_member)
-
-    parsed_vals: dict[str, str] = {}
-    slot_meta: list[str] = []
-    target_to_read = write_path if write_path.is_file() else (read_path if read_path.is_file() else None)
-    if target_to_read is not None:
-        parsed_vals, slot_meta, _ = parse_env_text(target_to_read.read_text(encoding="utf-8", errors="ignore"))
-    if write_path != read_path and write_path.is_file() and read_path.is_file():
-        fb_vals, fb_meta, _ = parse_env_text(read_path.read_text(encoding="utf-8", errors="ignore"))
-        for k, v in fb_vals.items():
-            parsed_vals.setdefault(k, v)
-        if not slot_meta and fb_meta:
-            slot_meta = fb_meta
-
+def _build_slots_list(
+    specs: list[dict[str, str]],
+    meta_names: list[str],
+    parsed_vals: dict[str, str],
+    used_names: set[str],
+) -> tuple[list[dict[str, str | int]], list[str]]:
     slots: list[dict[str, str | int]] = []
-    used_names: set[str] = set()
     loaded_names: list[str] = []
     for idx in range(SLOT_COUNT):
         spec = specs[idx]
-        candidate = slot_meta[idx] if idx < len(slot_meta) and ENV_KEY_RE.fullmatch(slot_meta[idx]) else spec["env_key"]
+        candidate = meta_names[idx] if idx < len(meta_names) and ENV_KEY_RE.fullmatch(meta_names[idx]) else spec["env_key"]
         if candidate.upper() in used_names:
             candidate = spec["env_key"]
         used_names.add(candidate.upper())
@@ -326,10 +339,45 @@ def read_app_env_state(
                 "label": spec["label"],
             }
         )
+    return slots, loaded_names
 
-    slot_set = {s["key_name"] for s in slots}
-    other_vars = {k: v for k, v in parsed_vals.items() if k not in slot_set}
+
+def read_app_env_state(
+    app_or_id: dict | str,
+    home: Path | None = None,
+    preferred_member: str = "emtroly",
+) -> dict:
+    """Load the 3 managed API key slots + 3 Base URL slots + metadata for UI editing."""
+    key_specs = normalize_app_api_key_specs(app_or_id)
+    url_specs = normalize_app_base_url_specs(app_or_id)
+    read_path, write_path = resolve_app_env_paths(app_or_id, home=home, preferred_member=preferred_member)
+
+    parsed_vals: dict[str, str] = {}
+    slot_meta: list[str] = []
+    url_slot_meta: list[str] = []
+    target_to_read = write_path if write_path.is_file() else (read_path if read_path.is_file() else None)
+    if target_to_read is not None:
+        doc = parse_env_document(target_to_read.read_text(encoding="utf-8", errors="ignore"))
+        parsed_vals = doc["values"]
+        slot_meta = doc["slot_meta"]
+        url_slot_meta = doc["url_slot_meta"]
+    if write_path != read_path and write_path.is_file() and read_path.is_file():
+        fb_doc = parse_env_document(read_path.read_text(encoding="utf-8", errors="ignore"))
+        for k, v in fb_doc["values"].items():
+            parsed_vals.setdefault(k, v)
+        if not slot_meta and fb_doc["slot_meta"]:
+            slot_meta = fb_doc["slot_meta"]
+        if not url_slot_meta and fb_doc["url_slot_meta"]:
+            url_slot_meta = fb_doc["url_slot_meta"]
+
+    used_names: set[str] = set()
+    slots, loaded_names = _build_slots_list(key_specs, slot_meta, parsed_vals, used_names)
+    url_slots, loaded_url_names = _build_slots_list(url_specs, url_slot_meta, parsed_vals, used_names)
+
+    managed_upper = {s["key_name"].upper() for s in slots + url_slots}
+    other_vars = {k: v for k, v in parsed_vals.items() if k.upper() not in managed_upper}
     configured_count = sum(1 for s in slots if str(s["key_value"]).strip())
+    configured_url_count = sum(1 for s in url_slots if str(s["key_value"]).strip())
     return {
         "read_path": read_path,
         "env_path": write_path,
@@ -337,50 +385,76 @@ def read_app_env_state(
         "slots": slots,
         "loaded_slot_names": loaded_names,
         "configured_count": configured_count,
+        "url_slots": url_slots,
+        "loaded_url_slot_names": loaded_url_names,
+        "configured_url_count": configured_url_count,
         "other_vars": other_vars,
     }
+
+
+def _validate_base_url_value(url_val: str, line_num: int) -> None:
+    if any(ch.isspace() for ch in url_val):
+        raise ValueError(f"Base URL ở dòng số {line_num} không được chứa khoảng trắng.")
+    parts = urlsplit(url_val)
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+        raise ValueError(
+            f"Base URL ở dòng số {line_num} phải bắt đầu bằng http:// hoặc https:// (ví dụ: https://api.openai.com/v1)."
+        )
+
+
+def _normalize_slots_input(
+    raw_slots: list[dict[str, str]],
+    specs: list[dict[str, str]],
+    kind_label: str,
+    seen_upper: set[str],
+    is_url: bool = False,
+) -> list[tuple[str, str]]:
+    padded = list(raw_slots or [])[:SLOT_COUNT]
+    while len(padded) < SLOT_COUNT:
+        i = len(padded)
+        padded.append({"key_name": specs[i]["env_key"], "key_value": ""})
+
+    normalized: list[tuple[str, str]] = []
+    for idx in range(SLOT_COUNT):
+        entry = padded[idx] if isinstance(padded[idx], dict) else {}
+        raw_val = str(entry.get("key_value") or "")
+        if "\r" in raw_val or "\n" in raw_val:
+            raise ValueError(f"Giá trị {kind_label} ở dòng số {idx + 1} không được chứa ký tự xuống dòng.")
+        raw_name = str(entry.get("key_name") or "")
+        if "\r" in raw_name or "\n" in raw_name:
+            raise ValueError(f"Tên {kind_label} ở dòng số {idx + 1} không được chứa ký tự xuống dòng.")
+        key_val = raw_val.strip()
+        key_name = raw_name.strip()
+        if not key_name:
+            if key_val:
+                raise ValueError(f"Vui lòng nhập Tên {kind_label} cho dòng số {idx + 1} (ví dụ: {specs[idx]['env_key']}).")
+            key_name = specs[idx]["env_key"]
+        if not ENV_KEY_RE.fullmatch(key_name):
+            raise ValueError(
+                f"Tên {kind_label} ở dòng số {idx + 1} ('{key_name}') chỉ được dùng chữ cái không dấu, số, dấu '_' và không bắt đầu bằng số."
+            )
+        if key_name.upper() in seen_upper:
+            raise ValueError(f"Các ô .env đang dùng trùng tên '{key_name}'. Vui lòng đặt tên khác nhau.")
+        if is_url and key_val:
+            _validate_base_url_value(key_val, idx + 1)
+        seen_upper.add(key_name.upper())
+        normalized.append((key_name, key_val))
+    return normalized
 
 
 def save_app_env_slots(
     app_or_id: dict | str,
     slots: list[dict[str, str]],
     previous_slot_names: list[str] | tuple[str, ...] | None = None,
+    url_slots: list[dict[str, str]] | None = None,
+    previous_url_slot_names: list[str] | tuple[str, ...] | None = None,
     home: Path | None = None,
     preferred_member: str = "emtroly",
 ) -> dict:
-    """Validate and save 3 (key_name, key_value) pairs to the app's .env file."""
-    specs = normalize_app_api_key_specs(app_or_id)
+    """Validate and save 3 API key pairs and optional 3 Base URL pairs to the app's .env file."""
+    key_specs = normalize_app_api_key_specs(app_or_id)
+    url_specs = normalize_app_base_url_specs(app_or_id)
     read_path, write_path = resolve_app_env_paths(app_or_id, home=home, preferred_member=preferred_member)
-
-    padded = list(slots or [])[:SLOT_COUNT]
-    while len(padded) < SLOT_COUNT:
-        i = len(padded)
-        padded.append({"key_name": specs[i]["env_key"], "key_value": ""})
-
-    normalized_slots: list[tuple[str, str]] = []
-    seen_upper: set[str] = set()
-    for idx in range(SLOT_COUNT):
-        entry = padded[idx] if isinstance(padded[idx], dict) else {}
-        raw_val = str(entry.get("key_value") or "")
-        if "\r" in raw_val or "\n" in raw_val:
-            raise ValueError(f"Mã API Key ở dòng số {idx + 1} không được chứa ký tự xuống dòng.")
-        raw_name = str(entry.get("key_name") or "")
-        if "\r" in raw_name or "\n" in raw_name:
-            raise ValueError(f"Tên API Key ở dòng số {idx + 1} không được chứa ký tự xuống dòng.")
-        key_val = raw_val.strip()
-        key_name = raw_name.strip()
-        if not key_name:
-            if key_val:
-                raise ValueError(f"Vui lòng nhập Tên API Key cho dòng số {idx + 1} (ví dụ: {specs[idx]['env_key']}).")
-            key_name = specs[idx]["env_key"]
-        if not ENV_KEY_RE.fullmatch(key_name):
-            raise ValueError(
-                f"Tên API Key ở dòng số {idx + 1} ('{key_name}') chỉ được dùng chữ cái không dấu, số, dấu '_' và không bắt đầu bằng số."
-            )
-        if key_name.upper() in seen_upper:
-            raise ValueError(f"Hai ô API Key đang dùng trùng tên '{key_name}'. Vui lòng đặt tên khác nhau.")
-        seen_upper.add(key_name.upper())
-        normalized_slots.append((key_name, key_val))
 
     existing_text = ""
     if write_path.is_file():
@@ -388,17 +462,31 @@ def save_app_env_slots(
     elif read_path != write_path and read_path.is_file():
         existing_text = read_path.read_text(encoding="utf-8", errors="ignore")
 
-    _, old_meta, _ = parse_env_text(existing_text)
-    new_names = [pair[0] for pair in normalized_slots]
-    new_name_set = set(new_names)
+    existing_doc = parse_env_document(existing_text)
+    if url_slots is None:
+        current_state = read_app_env_state(app_or_id, home=home, preferred_member=preferred_member)
+        effective_url_slots = current_state["url_slots"]
+        prev_url_names = current_state["loaded_url_slot_names"]
+    else:
+        effective_url_slots = url_slots
+        prev_url_names = previous_url_slot_names or []
 
-    tracked_old = set(old_meta)
-    if previous_slot_names:
-        tracked_old.update(str(n).strip() for n in previous_slot_names if str(n or "").strip())
+    seen_upper: set[str] = set()
+    norm_keys = _normalize_slots_input(slots, key_specs, "API Key", seen_upper, is_url=False)
+    norm_urls = _normalize_slots_input(effective_url_slots, url_specs, "Base URL", seen_upper, is_url=True)
 
-    remove_keys = {old_name for old_name in tracked_old if old_name not in new_name_set}
+    new_key_names = [p[0] for p in norm_keys]
+    new_url_names = [p[0] for p in norm_urls]
+    new_all_names = set(new_key_names + new_url_names)
+
+    tracked_old = set(existing_doc["slot_meta"]) | set(existing_doc["url_slot_meta"])
+    for prev_list in (previous_slot_names, prev_url_names):
+        if prev_list:
+            tracked_old.update(str(n).strip() for n in prev_list if str(n or "").strip())
+
+    remove_keys = {old_name for old_name in tracked_old if old_name not in new_all_names}
     updates: dict[str, str] = {}
-    for key_name, key_val in normalized_slots:
+    for key_name, key_val in norm_keys + norm_urls:
         if key_val:
             updates[key_name] = key_val
         else:
@@ -408,7 +496,8 @@ def save_app_env_slots(
         existing_text=existing_text,
         updates=updates,
         remove_keys=remove_keys,
-        slot_names=new_names,
+        slot_names=new_key_names,
+        url_slot_names=new_url_names,
     )
     _write_private_env_file(write_path, merged_text)
     return read_app_env_state(app_or_id, home=home, preferred_member=preferred_member)
@@ -419,12 +508,18 @@ def collect_all_app_env_secrets(
     home: Path | None = None,
     preferred_member: str = "emtroly",
 ) -> list[str]:
+    """Gather sensitive secrets from app .env files (skips plain endpoint URLs without '@' userinfo)."""
     secrets: list[str] = []
     seen: set[str] = set()
     for app_item in apps or ():
-        env_map = load_app_env_dict(app_item, home=home, preferred_member=preferred_member)
-        for val in env_map.values():
-            clean = str(val or "").strip()
+        state = read_app_env_state(app_item, home=home, preferred_member=preferred_member)
+        candidates = [str(s["key_value"] or "").strip() for s in state["slots"]]
+        for u in state["url_slots"]:
+            uval = str(u["key_value"] or "").strip()
+            if "@" in urlsplit(uval).netloc:
+                candidates.append(uval)
+        candidates.extend(str(v or "").strip() for v in state["other_vars"].values())
+        for clean in candidates:
             if len(clean) >= 6 and clean not in seen:
                 seen.add(clean)
                 secrets.append(clean)

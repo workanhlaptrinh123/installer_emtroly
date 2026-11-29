@@ -1588,37 +1588,53 @@ function Test-EmTroLyCatalogAppInstalled {
   return $false
 }
 
-function Resolve-EmTroLyAppApiKeySpecs {
-  param($App = $null)
+function Resolve-EmTroLyAppSlotSpecs {
+  param(
+    $App = $null,
+    [string]$FieldName = 'api_keys',
+    [string]$CamelFieldName = 'ApiKeys',
+    [string]$DefaultPrefix = 'API_KEY',
+    [string]$LabelPrefix = 'API Key'
+  )
   $specs = @()
-  $rawApiKeys = $null
+  $rawItems = $null
   if ($App) {
-    if ($App.PSObject.Properties['api_keys'] -and $App.api_keys) {
-      $rawApiKeys = $App.api_keys
-    } elseif ($App.PSObject.Properties['ApiKeys'] -and $App.ApiKeys) {
-      $rawApiKeys = $App.ApiKeys
+    if ($App.PSObject.Properties[$FieldName] -and $App.$FieldName) {
+      $rawItems = $App.$FieldName
+    } elseif ($App.PSObject.Properties[$CamelFieldName] -and $App.$CamelFieldName) {
+      $rawItems = $App.$CamelFieldName
     }
   }
-  if ($rawApiKeys) {
-    foreach ($entry in @($rawApiKeys | Select-Object -First 3)) {
+  if ($rawItems) {
+    foreach ($entry in @($rawItems | Select-Object -First 3)) {
       if (-not $entry) { continue }
       $idx = $specs.Count + 1
       $rawKey = if ($entry.PSObject.Properties['env_key']) { ([string]$entry.env_key).Trim() } elseif ($entry.PSObject.Properties['EnvKey']) { ([string]$entry.EnvKey).Trim() } else { '' }
       if ([string]::IsNullOrWhiteSpace($rawKey) -or $rawKey -cnotmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
-        $rawKey = "API_KEY_$idx"
+        $rawKey = "${DefaultPrefix}_$idx"
       }
       $rawLabel = if ($entry.PSObject.Properties['label']) { ([string]$entry.label).Trim() } elseif ($entry.PSObject.Properties['Label']) { ([string]$entry.Label).Trim() } else { '' }
       if ([string]::IsNullOrWhiteSpace($rawLabel)) {
-        $rawLabel = "API Key $idx"
+        $rawLabel = "$LabelPrefix $idx"
       }
       $specs += [pscustomobject]@{ EnvKey = $rawKey; Label = $rawLabel }
     }
   }
   while ($specs.Count -lt 3) {
     $idx = $specs.Count + 1
-    $specs += [pscustomobject]@{ EnvKey = "API_KEY_$idx"; Label = "API Key $idx" }
+    $specs += [pscustomobject]@{ EnvKey = "${DefaultPrefix}_$idx"; Label = "$LabelPrefix $idx" }
   }
   return @($specs)
+}
+
+function Resolve-EmTroLyAppApiKeySpecs {
+  param($App = $null)
+  return @(Resolve-EmTroLyAppSlotSpecs -App $App -FieldName 'api_keys' -CamelFieldName 'ApiKeys' -DefaultPrefix 'API_KEY' -LabelPrefix 'API Key')
+}
+
+function Resolve-EmTroLyAppBaseUrlSpecs {
+  param($App = $null)
+  return @(Resolve-EmTroLyAppSlotSpecs -App $App -FieldName 'base_urls' -CamelFieldName 'BaseUrls' -DefaultPrefix 'BASE_URL' -LabelPrefix 'Base URL')
 }
 
 function Resolve-EmTroLyAppEnvPaths {
@@ -1693,6 +1709,7 @@ function ConvertFrom-EmTroLyEnvText {
   param([string]$Text = '')
   $values = [ordered]@{}
   $slotMeta = @()
+  $urlSlotMeta = @()
   $records = New-Object System.Collections.ArrayList
   $lines = if ([string]::IsNullOrEmpty($Text)) { @() } else { $Text -split "\r?\n" }
   if ($lines.Count -gt 0 -and $lines[$lines.Count - 1] -eq '') {
@@ -1705,6 +1722,12 @@ function ConvertFrom-EmTroLyEnvText {
       $rawList = $trimmed.Substring('# emtroly-slots:'.Length).Trim()
       $slotMeta = @($rawList -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
       [void]$records.Add(@{ Kind = 'slot_meta'; Raw = $rawLine })
+      continue
+    }
+    if ($trimmed.StartsWith('# emtroly-url-slots:')) {
+      $rawList = $trimmed.Substring('# emtroly-url-slots:'.Length).Trim()
+      $urlSlotMeta = @($rawList -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+      [void]$records.Add(@{ Kind = 'url_slot_meta'; Raw = $rawLine })
       continue
     }
     if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed.StartsWith('#')) {
@@ -1744,16 +1767,17 @@ function ConvertFrom-EmTroLyEnvText {
     }
   }
   return [pscustomobject]@{
-    Values   = $values
-    SlotMeta = @($slotMeta)
-    Records  = @($records.ToArray())
+    Values      = $values
+    SlotMeta    = @($slotMeta)
+    UrlSlotMeta = @($urlSlotMeta)
+    Records     = @($records.ToArray())
   }
 }
 
 function Format-EmTroLyEnvValue {
   param([string]$Value = '')
   if ($Value.Contains("`r") -or $Value.Contains("`n")) {
-    throw 'Giá trị API Key không được chứa ký tự xuống dòng.'
+    throw 'Giá trị biến .env không được chứa ký tự xuống dòng.'
   }
   if ($Value -eq '') { return '' }
   if ($Value -match '[\s#"''=\\]') {
@@ -1768,7 +1792,8 @@ function Merge-EmTroLyEnvText {
     [string]$ExistingText = '',
     [System.Collections.IDictionary]$Updates = $null,
     [string[]]$RemoveKeys = @(),
-    [string[]]$SlotNames = $null
+    [string[]]$SlotNames = $null,
+    [string[]]$UrlSlotNames = $null
   )
   $parsed = ConvertFrom-EmTroLyEnvText -Text $ExistingText
   $removeMap = @{}
@@ -1780,7 +1805,7 @@ function Merge-EmTroLyEnvText {
     foreach ($k in $Updates.Keys) {
       $ck = ([string]$k).Trim()
       if ($ck -cnotmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
-        throw "Tên API Key không hợp lệ: $ck"
+        throw "Tên biến .env không hợp lệ: $ck"
       }
       $cv = [string]$Updates[$k]
       if ($cv.Contains("`r") -or $cv.Contains("`n")) {
@@ -1790,17 +1815,24 @@ function Merge-EmTroLyEnvText {
     }
   }
 
-  $metaLine = if ($null -ne $SlotNames) { "# emtroly-slots: $($SlotNames -join ',')" } else { '' }
+  $metaSpecs = @(
+    @{ Kind = 'slot_meta'; Prefix = '# emtroly-slots:'; Names = $SlotNames },
+    @{ Kind = 'url_slot_meta'; Prefix = '# emtroly-url-slots:'; Names = $UrlSlotNames }
+  )
   $handled = @{}
+  $wroteMeta = @{}
   $outLines = New-Object System.Collections.Generic.List[string]
-  $wroteMeta = $false
 
   foreach ($rec in $parsed.Records) {
-    if ($rec.Kind -eq 'slot_meta') {
-      if ($null -ne $SlotNames) {
-        if (-not $wroteMeta) {
-          [void]$outLines.Add($metaLine)
-          $wroteMeta = $true
+    $matchedMeta = $null
+    foreach ($ms in $metaSpecs) {
+      if ($rec.Kind -eq $ms.Kind) { $matchedMeta = $ms; break }
+    }
+    if ($matchedMeta) {
+      if ($null -ne $matchedMeta.Names) {
+        if (-not $wroteMeta.ContainsKey($matchedMeta.Kind)) {
+          [void]$outLines.Add("$($matchedMeta.Prefix) $($matchedMeta.Names -join ',')")
+          $wroteMeta[$matchedMeta.Kind] = $true
         }
       } else {
         [void]$outLines.Add([string]$rec.Raw)
@@ -1824,8 +1856,12 @@ function Merge-EmTroLyEnvText {
     [void]$outLines.Add([string]$rec.Raw)
   }
 
-  if ($null -ne $SlotNames -and -not $wroteMeta) {
-    $outLines.Insert(0, $metaLine)
+  $insertAt = 0
+  foreach ($ms in $metaSpecs) {
+    if ($null -ne $ms.Names -and -not $wroteMeta.ContainsKey($ms.Kind)) {
+      $outLines.Insert($insertAt, "$($ms.Prefix) $($ms.Names -join ',')")
+      $insertAt++
+    }
   }
 
   foreach ($uk in $cleanUpdates.Keys) {
@@ -1842,9 +1878,43 @@ function Merge-EmTroLyEnvText {
   return (($outLines -join "`n") + "`n")
 }
 
+function Build-EmTroLyAppSlotList {
+  param(
+    [array]$Specs,
+    [string[]]$MetaNames,
+    [System.Collections.IDictionary]$ParsedValues,
+    [hashtable]$UsedUpper
+  )
+  $slots = @()
+  $loadedNames = @()
+  for ($i = 0; $i -lt 3; $i++) {
+    $spec = $Specs[$i]
+    $cand = if ($i -lt $MetaNames.Count -and $MetaNames[$i] -cmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+      $MetaNames[$i]
+    } else {
+      $spec.EnvKey
+    }
+    if ($UsedUpper.ContainsKey($cand.ToUpperInvariant())) {
+      $cand = $spec.EnvKey
+    }
+    $UsedUpper[$cand.ToUpperInvariant()] = $true
+    $val = if ($ParsedValues.Contains($cand)) { [string]$ParsedValues[$cand] } else { '' }
+    $loadedNames += $cand
+    $slots += [pscustomobject]@{
+      Index      = $i
+      KeyName    = $cand
+      KeyValue   = $val
+      DefaultKey = $spec.EnvKey
+      Label      = $spec.Label
+    }
+  }
+  return [pscustomobject]@{ Slots = $slots; LoadedNames = $loadedNames }
+}
+
 function Get-EmTroLyAppEnvState {
   param($AppOrId)
-  $specs = @(Resolve-EmTroLyAppApiKeySpecs -App $AppOrId)
+  $keySpecs = @(Resolve-EmTroLyAppApiKeySpecs -App $AppOrId)
+  $urlSpecs = @(Resolve-EmTroLyAppBaseUrlSpecs -App $AppOrId)
   $paths = Resolve-EmTroLyAppEnvPaths -AppOrId $AppOrId
   $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
@@ -1873,70 +1943,53 @@ function Get-EmTroLyAppEnvState {
       if ($parsed.SlotMeta.Count -eq 0 -and $fbParsed.SlotMeta.Count -gt 0) {
         $parsed.SlotMeta = $fbParsed.SlotMeta
       }
+      if ($parsed.UrlSlotMeta.Count -eq 0 -and $fbParsed.UrlSlotMeta.Count -gt 0) {
+        $parsed.UrlSlotMeta = $fbParsed.UrlSlotMeta
+      }
     } catch { }
   }
 
-  $slots = @()
   $usedUpper = @{}
-  $loadedNames = @()
-  for ($i = 0; $i -lt 3; $i++) {
-    $spec = $specs[$i]
-    $cand = if ($i -lt $parsed.SlotMeta.Count -and $parsed.SlotMeta[$i] -cmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
-      $parsed.SlotMeta[$i]
-    } else {
-      $spec.EnvKey
-    }
-    if ($usedUpper.ContainsKey($cand.ToUpperInvariant())) {
-      $cand = $spec.EnvKey
-    }
-    $usedUpper[$cand.ToUpperInvariant()] = $true
-    $val = if ($parsed.Values.Contains($cand)) { [string]$parsed.Values[$cand] } else { '' }
-    $loadedNames += $cand
-    $slots += [pscustomobject]@{
-      Index      = $i
-      KeyName    = $cand
-      KeyValue   = $val
-      DefaultKey = $spec.EnvKey
-      Label      = $spec.Label
-    }
-  }
+  $builtKeys = Build-EmTroLyAppSlotList -Specs $keySpecs -MetaNames $parsed.SlotMeta -ParsedValues $parsed.Values -UsedUpper $usedUpper
+  $builtUrls = Build-EmTroLyAppSlotList -Specs $urlSpecs -MetaNames $parsed.UrlSlotMeta -ParsedValues $parsed.Values -UsedUpper $usedUpper
 
   $otherVars = [ordered]@{}
-  $slotUpper = @{}
-  foreach ($s in $slots) { $slotUpper[$s.KeyName.ToUpperInvariant()] = $true }
+  $managedUpper = @{}
+  foreach ($s in @($builtKeys.Slots + $builtUrls.Slots)) { $managedUpper[$s.KeyName.ToUpperInvariant()] = $true }
   foreach ($vk in $parsed.Values.Keys) {
-    if (-not $slotUpper.ContainsKey(([string]$vk).ToUpperInvariant())) {
+    if (-not $managedUpper.ContainsKey(([string]$vk).ToUpperInvariant())) {
       $otherVars[$vk] = $parsed.Values[$vk]
     }
   }
 
-  $configuredCount = @($slots | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.KeyValue) }).Count
+  $configuredCount = @($builtKeys.Slots | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.KeyValue) }).Count
+  $configuredUrlCount = @($builtUrls.Slots | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.KeyValue) }).Count
   return [pscustomobject]@{
-    ReadPath        = $paths.ReadPath
-    EnvPath         = $paths.WritePath
-    Exists          = [bool]((Test-Path -LiteralPath $paths.WritePath -PathType Leaf) -or (Test-Path -LiteralPath $paths.ReadPath -PathType Leaf))
-    Slots           = $slots
-    LoadedSlotNames = $loadedNames
-    ConfiguredCount = $configuredCount
-    OtherVars       = $otherVars
-    AllValues       = $parsed.Values
+    ReadPath           = $paths.ReadPath
+    EnvPath            = $paths.WritePath
+    Exists             = [bool]((Test-Path -LiteralPath $paths.WritePath -PathType Leaf) -or (Test-Path -LiteralPath $paths.ReadPath -PathType Leaf))
+    Slots              = $builtKeys.Slots
+    LoadedSlotNames    = $builtKeys.LoadedNames
+    ConfiguredCount    = $configuredCount
+    UrlSlots           = $builtUrls.Slots
+    LoadedUrlSlotNames = $builtUrls.LoadedNames
+    ConfiguredUrlCount = $configuredUrlCount
+    OtherVars          = $otherVars
+    AllValues          = $parsed.Values
   }
 }
 
-function Save-EmTroLyAppEnvSlots {
+function ConvertTo-EmTroLyValidatedEnvSlots {
   param(
-    [Parameter(Mandatory=$true)]$AppOrId,
-    [Parameter(Mandatory=$true)][array]$Slots,
-    [string[]]$PreviousSlotNames = @()
+    [array]$RawSlots,
+    [array]$Specs,
+    [string]$KindLabel,
+    [hashtable]$SeenUpper,
+    [bool]$IsUrl = $false
   )
-  $specs = @(Resolve-EmTroLyAppApiKeySpecs -App $AppOrId)
-  $paths = Resolve-EmTroLyAppEnvPaths -AppOrId $AppOrId
-  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-
   $normalized = @()
-  $seenUpper = @{}
   for ($i = 0; $i -lt 3; $i++) {
-    $entry = if ($i -lt $Slots.Count) { $Slots[$i] } else { $null }
+    $entry = if ($RawSlots -and $i -lt $RawSlots.Count) { $RawSlots[$i] } else { $null }
     $rawVal = ''
     $rawName = ''
     if ($entry) {
@@ -1953,29 +2006,55 @@ function Save-EmTroLyAppEnvSlots {
       }
     }
     if ($rawVal.Contains("`r") -or $rawVal.Contains("`n")) {
-      throw "Mã API Key ở dòng số $($i + 1) không được chứa ký tự xuống dòng."
+      throw "Giá trị $KindLabel ở dòng số $($i + 1) không được chứa ký tự xuống dòng."
     }
     if ($rawName.Contains("`r") -or $rawName.Contains("`n")) {
-      throw "Tên API Key ở dòng số $($i + 1) không được chứa ký tự xuống dòng."
+      throw "Tên $KindLabel ở dòng số $($i + 1) không được chứa ký tự xuống dòng."
     }
     $val = $rawVal.Trim()
     $name = $rawName.Trim()
     if ([string]::IsNullOrWhiteSpace($name)) {
       if (-not [string]::IsNullOrWhiteSpace($val)) {
-        throw "Vui lòng nhập Tên API Key cho dòng số $($i + 1) (ví dụ: $($specs[$i].EnvKey))."
+        throw "Vui lòng nhập Tên $KindLabel cho dòng số $($i + 1) (ví dụ: $($Specs[$i].EnvKey))."
       }
-      $name = $specs[$i].EnvKey
+      $name = $Specs[$i].EnvKey
     }
     if ($name -cnotmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
-      throw "Tên API Key ở dòng số $($i + 1) ('$name') chỉ được dùng chữ cái không dấu, số, dấu '_' và không bắt đầu bằng số."
+      throw "Tên $KindLabel ở dòng số $($i + 1) ('$name') chỉ được dùng chữ cái không dấu, số, dấu '_' và không bắt đầu bằng số."
     }
     $upper = $name.ToUpperInvariant()
-    if ($seenUpper.ContainsKey($upper)) {
-      throw "Hai ô API Key đang dùng trùng tên '$name'. Vui lòng đặt tên khác nhau."
+    if ($SeenUpper.ContainsKey($upper)) {
+      throw "Các ô .env đang dùng trùng tên '$name'. Vui lòng đặt tên khác nhau."
     }
-    $seenUpper[$upper] = $true
+    if ($IsUrl -and -not [string]::IsNullOrWhiteSpace($val)) {
+      if ($val -match '\s') {
+        throw "Base URL ở dòng số $($i + 1) không được chứa khoảng trắng."
+      }
+      $parsedUri = $null
+      if (-not [System.Uri]::TryCreate($val, [System.UriKind]::Absolute, [ref]$parsedUri) -or
+          $parsedUri.Scheme -notin @('http', 'https') -or
+          [string]::IsNullOrWhiteSpace($parsedUri.Host)) {
+        throw "Base URL ở dòng số $($i + 1) phải bắt đầu bằng http:// hoặc https:// (ví dụ: https://api.openai.com/v1)."
+      }
+    }
+    $SeenUpper[$upper] = $true
     $normalized += [pscustomobject]@{ KeyName = $name; KeyValue = $val }
   }
+  return @($normalized)
+}
+
+function Save-EmTroLyAppEnvSlots {
+  param(
+    [Parameter(Mandatory=$true)]$AppOrId,
+    [Parameter(Mandatory=$true)][array]$Slots,
+    [string[]]$PreviousSlotNames = @(),
+    [array]$UrlSlots = $null,
+    [string[]]$PreviousUrlSlotNames = @()
+  )
+  $keySpecs = @(Resolve-EmTroLyAppApiKeySpecs -App $AppOrId)
+  $urlSpecs = @(Resolve-EmTroLyAppBaseUrlSpecs -App $AppOrId)
+  $paths = Resolve-EmTroLyAppEnvPaths -AppOrId $AppOrId
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
   $existingText = ''
   if (Test-Path -LiteralPath $paths.WritePath -PathType Leaf) {
@@ -1985,25 +2064,35 @@ function Save-EmTroLyAppEnvSlots {
   }
 
   $existingParsed = ConvertFrom-EmTroLyEnvText -Text $existingText
-  $newNames = @($normalized | ForEach-Object { $_.KeyName })
-  $newNameMap = @{}
-  foreach ($nn in $newNames) { $newNameMap[$nn] = $true }
+  $effectiveUrlSlots = $UrlSlots
+  $effectivePrevUrls = $PreviousUrlSlotNames
+  if ($null -eq $effectiveUrlSlots) {
+    $curState = Get-EmTroLyAppEnvState -AppOrId $AppOrId
+    $effectiveUrlSlots = $curState.UrlSlots
+    $effectivePrevUrls = $curState.LoadedUrlSlotNames
+  }
+
+  $seenUpper = @{}
+  $normKeys = @(ConvertTo-EmTroLyValidatedEnvSlots -RawSlots $Slots -Specs $keySpecs -KindLabel 'API Key' -SeenUpper $seenUpper -IsUrl $false)
+  $normUrls = @(ConvertTo-EmTroLyValidatedEnvSlots -RawSlots $effectiveUrlSlots -Specs $urlSpecs -KindLabel 'Base URL' -SeenUpper $seenUpper -IsUrl $true)
+
+  $newKeyNames = @($normKeys | ForEach-Object { $_.KeyName })
+  $newUrlNames = @($normUrls | ForEach-Object { $_.KeyName })
+  $newAllMap = @{}
+  foreach ($nn in @($newKeyNames + $newUrlNames)) { $newAllMap[$nn] = $true }
 
   $trackedOld = @{}
-  foreach ($om in $existingParsed.SlotMeta) {
+  foreach ($om in @($existingParsed.SlotMeta + $existingParsed.UrlSlotMeta + $PreviousSlotNames + $effectivePrevUrls)) {
     if (-not [string]::IsNullOrWhiteSpace($om)) { $trackedOld[$om.Trim()] = $true }
-  }
-  foreach ($pm in @($PreviousSlotNames)) {
-    if (-not [string]::IsNullOrWhiteSpace($pm)) { $trackedOld[$pm.Trim()] = $true }
   }
 
   $removeKeys = New-Object System.Collections.Generic.List[string]
   foreach ($ok in $trackedOld.Keys) {
-    if (-not $newNameMap.ContainsKey($ok)) { [void]$removeKeys.Add($ok) }
+    if (-not $newAllMap.ContainsKey($ok)) { [void]$removeKeys.Add($ok) }
   }
 
   $updates = [ordered]@{}
-  foreach ($pair in $normalized) {
+  foreach ($pair in @($normKeys + $normUrls)) {
     if (-not [string]::IsNullOrWhiteSpace($pair.KeyValue)) {
       $updates[$pair.KeyName] = $pair.KeyValue
     } else {
@@ -2011,7 +2100,7 @@ function Save-EmTroLyAppEnvSlots {
     }
   }
 
-  $mergedText = Merge-EmTroLyEnvText -ExistingText $existingText -Updates $updates -RemoveKeys ($removeKeys.ToArray()) -SlotNames $newNames
+  $mergedText = Merge-EmTroLyEnvText -ExistingText $existingText -Updates $updates -RemoveKeys ($removeKeys.ToArray()) -SlotNames $newKeyNames -UrlSlotNames $newUrlNames
   $parentDir = Split-Path -Parent $paths.WritePath
   if ($parentDir -and -not (Test-Path -LiteralPath $parentDir -PathType Container)) {
     [void][IO.Directory]::CreateDirectory($parentDir)
@@ -2038,8 +2127,15 @@ function Get-EmTroLyAllAppEnvSecrets {
   foreach ($ap in $appList) {
     try {
       $envState = Get-EmTroLyAppEnvState -AppOrId $ap
-      foreach ($vk in $envState.AllValues.Keys) {
-        $clean = ([string]$envState.AllValues[$vk]).Trim()
+      $cands = New-Object System.Collections.Generic.List[string]
+      foreach ($s in @($envState.Slots)) { [void]$cands.Add([string]$s.KeyValue) }
+      foreach ($u in @($envState.UrlSlots)) {
+        $uv = ([string]$u.KeyValue).Trim()
+        if ($uv -and $uv -match '^https?://[^/@\s]+@') { [void]$cands.Add($uv) }
+      }
+      foreach ($ok in $envState.OtherVars.Keys) { [void]$cands.Add([string]$envState.OtherVars[$ok]) }
+      foreach ($c in $cands) {
+        $clean = ([string]$c).Trim()
         if ($clean.Length -ge 6 -and -not $seen.ContainsKey($clean)) {
           $seen[$clean] = $true
           [void]$secrets.Add($clean)
@@ -2098,6 +2194,7 @@ function Get-EmTroLyAppCatalog {
       $isInst = Test-EmTroLyCatalogAppInstalled -App $ap -ModularStatus $ms -InstalledState $st
       $actType = if ($ap.PSObject.Properties['action_type']) { ([string]$ap.action_type).Trim().ToLowerInvariant() } else { 'coming_soon' }
       $apiSpecs = @(Resolve-EmTroLyAppApiKeySpecs -App $ap)
+      $urlSpecs = @(Resolve-EmTroLyAppBaseUrlSpecs -App $ap)
       $envState = Get-EmTroLyAppEnvState -AppOrId $ap
       $apps += [pscustomobject]@{
         Id             = [string]$ap.id
@@ -2117,8 +2214,10 @@ function Get-EmTroLyAppCatalog {
         OpenView       = if ($ap.PSObject.Properties['open_view']) { [string]$ap.open_view } else { '' }
         Note           = if ($ap.PSObject.Properties['note']) { [string]$ap.note } else { '' }
         ApiKeys        = $apiSpecs
+        BaseUrls       = $urlSpecs
         EnvPath        = [string]$envState.EnvPath
         ConfiguredKeyCount = [int]$envState.ConfiguredCount
+        ConfiguredUrlCount = [int]$envState.ConfiguredUrlCount
         Installed      = [bool]$isInst
       }
     }

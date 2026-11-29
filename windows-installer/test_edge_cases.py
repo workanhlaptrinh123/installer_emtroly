@@ -135,45 +135,60 @@ class PureUnitTests(unittest.TestCase):
                 f"$cat = Get-EmTroLyAppCatalog -PayloadRoot '{ROOT}'\n"
                 "foreach ($ap in @($cat.Apps)) {\n"
                 "  if (@($ap.ApiKeys).Count -ne 3) { throw ('expected-3-api-keys:' + $ap.Id) }\n"
+                "  if (@($ap.BaseUrls).Count -ne 3) { throw ('expected-3-base-urls:' + $ap.Id) }\n"
                 "}\n"
-                "# Pre-install Video Factory stores keys in AppData fallback without creating openclaw dir\n"
+                "# Pre-install Video Factory stores keys + Base URLs in AppData fallback without creating openclaw dir\n"
                 "$vf0 = Get-EmTroLyAppEnvState -AppOrId 'video-factory-ai'\n"
                 "if ($vf0.EnvPath -notmatch 'Apps\\\\video-factory-ai\\\\\\.env$') { throw ('bad-vf-preinstall-path:' + $vf0.EnvPath) }\n"
                 "$savedVf = Save-EmTroLyAppEnvSlots -AppOrId 'video-factory-ai' -Slots @(\n"
                 "  @{ KeyName = 'PEXELS_API_KEY'; KeyValue = 'px-secret-111222' },\n"
                 "  @{ KeyName = 'PIXABAY_API_KEY'; KeyValue = '' },\n"
                 "  @{ KeyName = 'CUSTOM_VOICE_KEY'; KeyValue = 'el-secret-333444' }\n"
-                ") -PreviousSlotNames $vf0.LoadedSlotNames\n"
+                ") -PreviousSlotNames $vf0.LoadedSlotNames -UrlSlots @(\n"
+                "  @{ KeyName = 'OPENAI_BASE_URL'; KeyValue = 'https://proxy.example.com/v1' },\n"
+                "  @{ KeyName = 'ELEVENLABS_BASE_URL'; KeyValue = '' },\n"
+                "  @{ KeyName = 'EXTERNAL_BASE_URL_3'; KeyValue = 'http://127.0.0.1:8188' }\n"
+                ") -PreviousUrlSlotNames $vf0.LoadedUrlSlotNames\n"
                 "if (Test-Path -LiteralPath (Join-Path $env:USERPROFILE 'openclaw')) { throw 'must-not-create-openclaw-before-install' }\n"
-                "if ($savedVf.ConfiguredCount -ne 2) { throw 'expected-2-configured-keys' }\n"
+                "if ($savedVf.ConfiguredCount -ne 2 -or $savedVf.ConfiguredUrlCount -ne 2) { throw 'expected-2-keys-and-2-urls' }\n"
                 "$rawBytes = [IO.File]::ReadAllBytes($savedVf.EnvPath)\n"
                 "if ($rawBytes.Length -ge 3 -and $rawBytes[0] -eq 0xEF -and $rawBytes[1] -eq 0xBB -and $rawBytes[2] -eq 0xBF) { throw 'env-must-not-have-bom' }\n"
                 "$rawEnv = [IO.File]::ReadAllText($savedVf.EnvPath, [System.Text.UTF8Encoding]::new($false))\n"
                 "if ($rawEnv.Contains(\"`r\")) { throw 'env-must-use-lf' }\n"
-                "# Append unrelated TOKEN_CODEX_API_KEY, then rename CUSTOM_VOICE_KEY -> RENAMED_THIRD_KEY and change code\n"
+                "# Append unrelated TOKEN_CODEX_API_KEY, then rename CUSTOM_VOICE_KEY -> RENAMED_THIRD_KEY and OPENAI_BASE_URL -> RENAMED_BASE_URL\n"
                 "[IO.File]::WriteAllText($savedVf.EnvPath, ($rawEnv + \"TOKEN_CODEX_API_KEY=sk-codex-keep-999999`n\"), [System.Text.UTF8Encoding]::new($false))\n"
                 "$savedVf2 = Save-EmTroLyAppEnvSlots -AppOrId 'video-factory-ai' -Slots @(\n"
                 "  @{ KeyName = 'PEXELS_API_KEY'; KeyValue = 'px-updated-777888' },\n"
                 "  @{ KeyName = 'PIXABAY_API_KEY'; KeyValue = 'pix-new-555666' },\n"
                 "  @{ KeyName = 'RENAMED_THIRD_KEY'; KeyValue = 'new-third-secret-000' }\n"
-                ") -PreviousSlotNames $savedVf.LoadedSlotNames\n"
+                ") -PreviousSlotNames $savedVf.LoadedSlotNames -UrlSlots @(\n"
+                "  @{ KeyName = 'RENAMED_BASE_URL'; KeyValue = 'https://new-endpoint.example.com/v2' },\n"
+                "  @{ KeyName = 'ELEVENLABS_BASE_URL'; KeyValue = 'https://api.elevenlabs.io/v1' },\n"
+                "  @{ KeyName = 'EXTERNAL_BASE_URL_3'; KeyValue = '' }\n"
+                ") -PreviousUrlSlotNames $savedVf.LoadedUrlSlotNames\n"
                 "$vfReload = Get-EmTroLyAppEnvState -AppOrId 'video-factory-ai'\n"
-                "if ($vfReload.AllValues.Contains('CUSTOM_VOICE_KEY')) { throw 'old-renamed-key-not-removed' }\n"
+                "if ($vfReload.AllValues.Contains('CUSTOM_VOICE_KEY') -or $vfReload.AllValues.Contains('OPENAI_BASE_URL')) { throw 'old-renamed-var-not-removed' }\n"
+                "if ($vfReload.AllValues.Contains('EXTERNAL_BASE_URL_3')) { throw 'cleared-url-not-removed' }\n"
                 "if ([string]$vfReload.AllValues['TOKEN_CODEX_API_KEY'] -cne 'sk-codex-keep-999999') { throw 'unrelated-key-clobbered' }\n"
                 "if ([string]$vfReload.AllValues['PEXELS_API_KEY'] -cne 'px-updated-777888') { throw 'updated-value-not-saved' }\n"
                 "if ([string]$vfReload.AllValues['RENAMED_THIRD_KEY'] -cne 'new-third-secret-000') { throw 'renamed-value-not-saved' }\n"
-                "if ($vfReload.ConfiguredCount -ne 3) { throw 'expected-3-configured-keys' }\n"
-                "# Invalid key name must fail cleanly\n"
+                "if ([string]$vfReload.AllValues['RENAMED_BASE_URL'] -cne 'https://new-endpoint.example.com/v2') { throw 'renamed-url-not-saved' }\n"
+                "if ($vfReload.ConfiguredCount -ne 3 -or $vfReload.ConfiguredUrlCount -ne 2) { throw 'expected-3-keys-and-2-urls' }\n"
+                "# Invalid key name and invalid Base URL must fail cleanly\n"
                 "$badErr = ''\n"
                 "try { [void](Save-EmTroLyAppEnvSlots -AppOrId 'codex-cli' -Slots @(@{ KeyName='9INVALID'; KeyValue='abc' }, @{ KeyName='K2'; KeyValue='' }, @{ KeyName='K3'; KeyValue='' })) } catch { $badErr = $_.Exception.Message }\n"
                 "if (-not $badErr) { throw 'invalid-key-name-accepted' }\n"
-                "# Support report must scrub per-app .env secrets found in logs\n"
+                "$badUrlErr = ''\n"
+                "try { [void](Save-EmTroLyAppEnvSlots -AppOrId 'codex-cli' -Slots @(@{ KeyName='K1'; KeyValue='abc' }, @{ KeyName='K2'; KeyValue='' }, @{ KeyName='K3'; KeyValue='' }) -UrlSlots @(@{ KeyName='U1'; KeyValue='not-a-url' }, @{ KeyName='U2'; KeyValue='' }, @{ KeyName='U3'; KeyValue='' })) } catch { $badUrlErr = $_.Exception.Message }\n"
+                "if (-not $badUrlErr) { throw 'invalid-base-url-accepted' }\n"
+                "# Support report must scrub per-app .env secrets found in logs while keeping non-credential Base URLs legible\n"
                 "$instLogDir = Join-Path $env:LOCALAPPDATA 'EmTroLyUI\\logs'\n"
                 "[void][IO.Directory]::CreateDirectory($instLogDir)\n"
-                "[IO.File]::WriteAllText((Join-Path $instLogDir 'install-latest.log'), 'leak=px-updated-777888 and new-third-secret-000')\n"
+                "[IO.File]::WriteAllText((Join-Path $instLogDir 'install-latest.log'), 'leak=px-updated-777888 and new-third-secret-000 url=https://new-endpoint.example.com/v2')\n"
                 "$repPath = Export-EmTroLySupportReport -OutputPath (Join-Path $env:USERPROFILE 'report.txt') -PayloadRoot '" + str(ROOT) + "'\n"
                 "$repTxt = [IO.File]::ReadAllText($repPath)\n"
                 "if ($repTxt -match 'px-updated-777888|new-third-secret-000') { throw 'env-secret-leaked-in-support-report' }\n"
+                "if ($repTxt -notmatch 'https://new-endpoint\\.example\\.com/v2') { throw 'public-base-url-over-redacted' }\n"
                 "Write-Output 'BRANDING_AND_ENV_WIN_UNIT_OK'\n",
                 env=env,
             )
@@ -1031,6 +1046,9 @@ Update-StoreAppEnvRevealState
 $storeAppEnvKeyNames[0].Text = 'MY_OPENROUTER_KEY'
 $storeAppEnvKeyVals[0].Text = 'sk-openrouter-test-123456'
 $storeAppEnvKeyVals[1].Text = 'sk-second-key-654321'
+$storeAppEnvUrlNames[0].Text = 'MY_OPENROUTER_BASE_URL'
+$storeAppEnvUrlVals[0].Text = 'https://openrouter.example.com/api/v1'
+$storeAppEnvUrlVals[1].Text = 'http://127.0.0.1:8787/v1'
 Invoke-SaveStoreAppEnv
 $window.Close()
 Write-Output 'STORE_SESSION1_SAVED'
@@ -1045,18 +1063,26 @@ Write-Output 'STORE_SESSION1_SAVED'
             env_txt1 = env_file.read_text(encoding="utf-8")
             self.assertIn("MY_OPENROUTER_KEY=sk-openrouter-test-123456", env_txt1)
             self.assertIn("EXTERNAL_API_KEY_2=sk-second-key-654321", env_txt1)
+            self.assertIn("MY_OPENROUTER_BASE_URL=https://openrouter.example.com/api/v1", env_txt1)
+            self.assertIn("EXTERNAL_BASE_URL_2=http://127.0.0.1:8787/v1", env_txt1)
 
             probe2 = """
 Unlock-LicenseGate 'sk-store-license-key-111222'
 Set-NavActive 'store'
 $codexApp = @($script:storeCatalogCache.Apps | Where-Object { [string]$_.Id -eq 'codex-cli' } | Select-Object -First 1)[0]
 if ([int]$codexApp.ConfiguredKeyCount -ne 2) { throw ('bad-configured-count:' + $codexApp.ConfiguredKeyCount) }
+if ([int]$codexApp.ConfiguredUrlCount -ne 2) { throw ('bad-configured-url-count:' + $codexApp.ConfiguredUrlCount) }
 Show-StoreAppEnvEditor $codexApp
 if ($storeAppEnvKeyNames[0].Text -cne 'MY_OPENROUTER_KEY') { throw ('renamed-key-not-restored:' + $storeAppEnvKeyNames[0].Text) }
 if ($storeAppEnvKeyVals[0].Text -cne 'sk-openrouter-test-123456') { throw 'val1-not-restored' }
 if ($storeAppEnvKeyVals[1].Text -cne 'sk-second-key-654321') { throw 'val2-not-restored' }
+if ($storeAppEnvUrlNames[0].Text -cne 'MY_OPENROUTER_BASE_URL') { throw ('renamed-url-not-restored:' + $storeAppEnvUrlNames[0].Text) }
+if ($storeAppEnvUrlVals[0].Text -cne 'https://openrouter.example.com/api/v1') { throw 'url1-not-restored' }
+if ($storeAppEnvUrlVals[1].Text -cne 'http://127.0.0.1:8787/v1') { throw 'url2-not-restored' }
 $storeAppEnvKeyVals[0].Text = 'sk-updated-999999'
 $storeAppEnvKeyVals[1].Clear()
+$storeAppEnvUrlVals[0].Text = 'https://openrouter.example.com/api/v2'
+$storeAppEnvUrlVals[1].Text = ''
 Invoke-SaveStoreAppEnv
 $window.Close()
 Write-Output 'STORE_SESSION2_UPDATED'
@@ -1069,6 +1095,8 @@ Write-Output 'STORE_SESSION2_UPDATED'
             env_txt2 = env_file.read_text(encoding="utf-8")
             self.assertIn("MY_OPENROUTER_KEY=sk-updated-999999", env_txt2)
             self.assertNotIn("EXTERNAL_API_KEY_2=", env_txt2)
+            self.assertIn("MY_OPENROUTER_BASE_URL=https://openrouter.example.com/api/v2", env_txt2)
+            self.assertNotIn("EXTERNAL_BASE_URL_2=", env_txt2)
 
     @unittest.skipUnless(NODE, "Requires Node.js")
     def test_zalo_qr_gateway_rpc_fast_path_and_telegram_plugin_auth(self):
