@@ -628,9 +628,37 @@ def run_install(
         exec_with_heal(2, s3)
 
         # Step 4: Selective Python venv packages + npm install hyperframes (only if needed)
+        def _hyperframes_needs_npm_install() -> bool:
+            if not opts.install_video_core:
+                return False
+            desired = ""
+            pkg_file = vf_dir / "package.json"
+            if pkg_file.is_file():
+                try:
+                    desired = str(json.loads(pkg_file.read_text(encoding="utf-8-sig")).get("dependencies", {}).get("hyperframes") or "").strip().lstrip("^~")
+                except Exception:
+                    desired = ""
+            installed_pkg = vf_dir / "node_modules" / "hyperframes" / "package.json"
+            if not installed_pkg.is_file():
+                return True
+            try:
+                current = str(json.loads(installed_pkg.read_text(encoding="utf-8-sig")).get("version") or "").strip()
+            except Exception:
+                return True
+            return bool(desired and current != desired)
+
         def s4():
             if opts.update_only:
-                on_log("  Bỏ qua cài lại thư viện vì đây là cập nhật cấu hình tại chỗ.")
+                if _hyperframes_needs_npm_install():
+                    npm_cmd = shutil.which("npm.cmd") or shutil.which("npm")
+                    if not npm_cmd:
+                        raise RuntimeError("Không tìm thấy npm trên PATH.")
+                    on_log("  Đang nâng cấp HyperFrames & GSAP lên phiên bản mới nhất (npm install)...")
+                    r = _run([npm_cmd, "install", "--no-audit", "--no-fund"], cwd=vf_dir, timeout=420)
+                    if r.returncode != 0:
+                        raise RuntimeError("npm install thất bại: " + (r.stderr or r.stdout)[-300:])
+                else:
+                    on_log("  Bỏ qua cài lại thư viện vì đây là cập nhật cấu hình tại chỗ.")
                 return
             venv_py = vf_dir / ".venv" / "Scripts" / "python.exe"
             if not venv_py.is_file():

@@ -200,6 +200,27 @@ class MakeReelEnvTests(unittest.TestCase):
             self.assertNotIn("a=1[amaster]", fc)
             self.assertIn("[2:a]apad,atrim=0:4.500", fc)
 
+    def test_hyperframes_version_upgraded_to_0_9_106_and_bin_prefers_mjs(self):
+        pkg = json.loads((VIDEO_FACTORY_DIR / "package.json").read_text(encoding="utf-8"))
+        self.assertEqual(pkg["dependencies"]["hyperframes"], "0.9.106")
+        self.assertEqual(pkg["dependencies"]["gsap"], "^3.15.1")
+        self.assertEqual(pkg["scripts"]["check"], "hyperframes check")
+        self.assertEqual(pkg["scripts"]["dev"], "hyperframes preview")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = Path(tmp)
+            mjs = fake_root / "node_modules" / "hyperframes" / "bin" / "hyperframes.mjs"
+            mjs.parent.mkdir(parents=True)
+            mjs.write_text("", encoding="utf-8")
+            with mock.patch.object(make_reel, "ROOT", fake_root), \
+                 mock.patch.object(make_reel, "find_bin", side_effect=lambda name: name):
+                self.assertEqual(make_reel.hyperframes_bin(), ["node", str(mjs)])
+
+            mjs.unlink()
+            with mock.patch.object(make_reel, "ROOT", fake_root), \
+                 mock.patch.object(make_reel, "find_bin", side_effect=lambda name: name):
+                self.assertEqual(make_reel.hyperframes_bin(), ["npx", "--yes", "hyperframes@0.9.106"])
+
 
 if __name__ == "__main__":
     unittest.main()
