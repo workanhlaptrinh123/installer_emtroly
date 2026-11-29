@@ -10,7 +10,20 @@ import unittest
 
 
 RELEASE = Path(__file__).resolve().parents[1]
-PWSH = os.environ.get("PWSH") or shutil.which("pwsh")
+
+
+def _resolve_powershell():
+    configured = os.environ.get("PWSH")
+    if configured:
+        return configured
+    if os.name == "nt":
+        system_powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        if system_powershell.is_file():
+            return str(system_powershell)
+    return shutil.which("pwsh")
+
+
+PWSH = _resolve_powershell()
 TOKEN = "123456:TEST_TELEGRAM_TOKEN_1234567890"
 API_KEY = "unit-test-private-api-key"
 
@@ -200,7 +213,7 @@ class RunnerTests(unittest.TestCase):
             environment = {**os.environ, "PATH": clean_path, "USERPROFILE": str(user_home), "LOCALAPPDATA": str(local_app),
                            "TEST_MODE": mode, "TEST_TOKEN": TOKEN, "TEST_API_KEY": API_KEY}
             process = subprocess.run(
-                [PWSH, "-NoLogo", "-NoProfile", "-File", str(driver),
+                [PWSH, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(driver),
                  "-Runner", str(RELEASE / "windows-installer/run-native-install.ps1"),
                  "-Settings", str(secret_file), "-Payload", str(payload), "-Log", str(log)],
                 env=environment, capture_output=True, text=True, timeout=30,
@@ -211,7 +224,7 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(set(json.loads(pending.read_text())), {"id", "model"})
                 (payload / "install-native-windows.ps1").unlink()
                 secret_file.write_text(json.dumps({"ai_api_key": API_KEY}))
-                proc_args = [PWSH, "-NoProfile", "-File", str(RELEASE / "windows-installer/run-native-install.ps1"),
+                proc_args = [PWSH, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(RELEASE / "windows-installer/run-native-install.ps1"),
                              "-SettingsFile", str(secret_file), "-PayloadRoot", str(payload), "-LogFile", str(log), "-EditorOnly"]
                 process = subprocess.run(proc_args, env={**environment, "TEST_MODE": "success", "EDITOR_ONLY_RETRY": "1"},
                                          capture_output=True, text=True, timeout=30)
@@ -323,7 +336,7 @@ class RunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="member-native-test-") as temporary:
             environment = {**os.environ, "USERPROFILE": temporary}
             process = subprocess.run(
-                [PWSH, "-NoLogo", "-NoProfile", "-File", str(RELEASE / "install-native-windows.ps1"),
+                [PWSH, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(RELEASE / "install-native-windows.ps1"),
                  "-Name", "fixture", "-OwnerIds", "123456789", "-GroupId", "-1001234567890",
                  "-InstallMode", "new", "-UserInstall", "-DryRun", "-Model", "GPT-6.2-SOL"],
                 env=environment, capture_output=True, text=True, timeout=30,
@@ -432,7 +445,7 @@ $approval = [pscustomobject]@{ file = @{ agents = @{ main = @{ security = 'full'
 Test-MemberInstallerPermissions -Settings $settings -Config $config -ApprovalState $approval
 ''', encoding="utf-8")
             process = subprocess.run(
-                [PWSH, "-NoLogo", "-NoProfile", "-File", str(driver),
+                [PWSH, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(driver),
                  "-Validation", str(RELEASE / "windows-installer/validation.ps1"),
                  "-ConfigPath", str(config_path)],
                 capture_output=True, text=True, timeout=20,
