@@ -26,6 +26,7 @@ import base64
 import concurrent.futures
 import hashlib
 import html
+import inspect
 import json
 import os
 import re
@@ -232,7 +233,13 @@ def restore_display_text(original: str, spoken: str, spans, fragment: str, curso
 async def _synth_edge_once(text: str, voice: str, rate: str):
     import edge_tts
 
-    comm = edge_tts.Communicate(text=text, voice=voice, rate=rate)
+    kwargs = {"text": text, "voice": voice, "rate": rate}
+    try:
+        if "boundary" in inspect.signature(edge_tts.Communicate.__init__).parameters:
+            kwargs["boundary"] = "WordBoundary"
+    except Exception:
+        pass
+    comm = edge_tts.Communicate(**kwargs)
     audio_chunks = bytearray()
     cues = []
     async for chunk in comm.stream():
@@ -248,6 +255,45 @@ async def _synth_edge_once(text: str, voice: str, rate: str):
     if not audio_chunks:
         raise RuntimeError("edge-tts returned empty audio")
     return bytes(audio_chunks), cues
+
+
+def _group_words_into_phrases(word_cues: list, fallback_dur: float, max_words: int = 8) -> list:
+    if not word_cues:
+        return []
+    phrases = []
+    cur_words = []
+    p_start = word_cues[0][0]
+    for idx, (a, b, w) in enumerate(word_cues):
+        if cur_words:
+            prev_end = cur_words[-1][1]
+            pause = a - prev_end
+            ends_punct = bool(re.search(r"[.!?,;:…]$", cur_words[-1][2]))
+            if pause >= 0.28 or ends_punct or len(cur_words) >= max_words:
+                phrases.append((round(p_start, 3), round(max(p_start + 0.08, prev_end), 3), " ".join(x[2] for x in cur_words)))
+                cur_words = []
+                p_start = a
+        cur_words.append((a, b, w))
+    if cur_words:
+        p_end = max(p_start + 0.08, min(fallback_dur, cur_words[-1][1]))
+        phrases.append((round(p_start, 3), round(p_end, 3), " ".join(x[2] for x in cur_words)))
+    return phrases
+
+
+def _derive_word_cues_from_phrases(cues: list) -> list:
+    words_out = []
+    for a, b, txt in cues or []:
+        tokens = [t for t in str(txt or "").split() if t]
+        if not tokens:
+            continue
+        span = max(0.08 * len(tokens), float(b) - float(a))
+        weights = [max(1, len(t)) for t in tokens]
+        tot_w = max(1, sum(weights))
+        cur = float(a)
+        for idx, (tok, w) in enumerate(zip(tokens, weights)):
+            end = float(b) if idx == len(tokens) - 1 else round(cur + span * w / tot_w, 3)
+            words_out.append((round(cur, 3), round(max(cur + 0.06, end), 3), tok))
+            cur = end
+    return words_out
 
 
 def _estimate_sentence_cues(text: str, total_dur: float):
@@ -277,10 +323,10 @@ def _synth_gtts_fallback(spoken: str, dest_mp3: Path):
     raw_mp3.unlink(missing_ok=True)
 
 
-def _synth_voice_impl(text: str, voice: str, rate: str, rules, dest_mp3: Path, dest_srt: Path):
-    """Synthesize ONE continuous audio track + SRT subtitles using a single consistent voice."""
+def _synth_voice_impl(text: str, voice: str, rate: str, rules, dest_mp3: Path, dest_srt: Path, return_words: bool = False):
+    """Synthesize ONE continuous audio track + SRT + word timings using a single consistent voice."""
     spoken, spans = apply_pronunciation(text, rules)
-    cache_key = sha256_bytes(json.dumps(["tts-v3-single", text, spoken, voice, rate], sort_keys=True).encode("utf-8"))
+    cache_key = sha256_bytes(json.dumps(["tts-v4-single-words", text, spoken, voice, rate], sort_keys=True).encode("utf-8"))
     c_mp3 = CACHE_DIR / "tts" / f"{cache_key}.mp3"
     c_json = CACHE_DIR / "tts" / f"{cache_key}.json"
     c_mp3.parent.mkdir(parents=True, exist_ok=True)
@@ -289,6 +335,7 @@ def _synth_voice_impl(text: str, voice: str, rate: str, rules, dest_mp3: Path, d
         meta = json.loads(c_json.read_text(encoding="utf-8"))
         shutil.copy2(c_mp3, dest_mp3)
         cues = [tuple(c) for c in meta["cues"]]
+        word_cues = [tuple(c) for c in (meta.get("word_cues") or _derive_word_cues_from_phrases(cues))]
     else:
         audio_bytes, raw_cues, engine_used = None, None, "edge-tts"
         for attempt in range(3):
@@ -302,13 +349,23 @@ def _synth_voice_impl(text: str, voice: str, rate: str, rules, dest_mp3: Path, d
         if audio_bytes is not None:
             c_mp3.write_bytes(audio_bytes)
             dur = media_duration(c_mp3)
-            cues = []
+            mapped_raw = []
             cursor = 0
             for a, b, frag in (raw_cues or []):
                 shown, cursor = restore_display_text(text, spoken, spans, frag, cursor)
-                cues.append((round(a, 3), round(min(b, dur), 3), shown))
-            if not cues:
-                cues = _estimate_sentence_cues(text, dur)
+                mapped_raw.append((round(a, 3), round(min(b, dur), 3), shown))
+
+            # Detect whether mapped_raw contains WordBoundary tokens or SentenceBoundary cues
+            looks_like_words = bool(mapped_raw) and len(mapped_raw) >= 4 and max(len(t.split()) for _, _, t in mapped_raw) <= 2
+            if looks_like_words:
+                word_cues = mapped_raw
+                cues = _group_words_into_phrases(word_cues, dur)
+            else:
+                cues = mapped_raw
+                if not cues:
+                    cues = _estimate_sentence_cues(text, dur)
+                word_cues = _derive_word_cues_from_phrases(cues)
+
             for i in range(len(cues) - 1):
                 a, b, t = cues[i]
                 na = cues[i + 1][0]
@@ -320,8 +377,9 @@ def _synth_voice_impl(text: str, voice: str, rate: str, rules, dest_mp3: Path, d
             _synth_gtts_fallback(spoken, c_mp3)
             dur = media_duration(c_mp3)
             cues = _estimate_sentence_cues(text, dur)
+            word_cues = _derive_word_cues_from_phrases(cues)
 
-        meta = {"duration": dur, "cues": cues, "voice": voice, "rate": rate, "engine": engine_used}
+        meta = {"duration": dur, "cues": cues, "word_cues": word_cues, "voice": voice, "rate": rate, "engine": engine_used}
         c_json.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
         shutil.copy2(c_mp3, dest_mp3)
 
@@ -335,11 +393,17 @@ def _synth_voice_impl(text: str, voice: str, rate: str, rules, dest_mp3: Path, d
         for idx, (a, b, t) in enumerate(cues, 1)
     ]
     dest_srt.write_text("\n\n".join(srt_blocks) + "\n", encoding="utf-8")
+    if return_words:
+        return float(meta["duration"]), cues, word_cues
     return float(meta["duration"]), cues
 
 
 def synth_narration_voice(text: str, voice: str, rate: str, rules, dest_mp3: Path, dest_srt: Path):
-    return _synth_voice_impl(text, voice, rate, rules, dest_mp3, dest_srt)
+    return _synth_voice_impl(text, voice, rate, rules, dest_mp3, dest_srt, return_words=False)
+
+
+def synth_narration_voice_rich(text: str, voice: str, rate: str, rules, dest_mp3: Path, dest_srt: Path):
+    return _synth_voice_impl(text, voice, rate, rules, dest_mp3, dest_srt, return_words=True)
 
 
 def synth_scene_voice(text: str, voice: str, rate: str, rules, dest_mp3: Path, dest_srt: Path):
@@ -546,7 +610,7 @@ def fetch_pixabay_clip(query: str, seconds: float, dest_mp4: Path, api_key: str,
         vf = f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=bicubic,crop={w}:{h},fps=30,format=yuv420p"
         subprocess.run(
             [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-stream_loop", "-1",
-             "-i", str(raw_mp4), "-t", f"{seconds + 0.5:.3f}", "-vf", vf,
+             "-i", str(raw_mp4), "-t", f"{seconds + 0.65:.3f}", "-vf", vf,
              "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-an", "-movflags", "+faststart", str(dest_mp4)],
             check=True, timeout=180, stdin=subprocess.DEVNULL,
         )
@@ -595,7 +659,7 @@ def fetch_pexels_clip(query: str, seconds: float, dest_mp4: Path, api_key: str, 
     vf = f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=bicubic,crop={w}:{h},fps=30,format=yuv420p"
     subprocess.run(
         [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-stream_loop", "-1",
-         "-i", str(raw_mp4), "-t", f"{seconds + 0.5:.3f}", "-vf", vf,
+         "-i", str(raw_mp4), "-t", f"{seconds + 0.65:.3f}", "-vf", vf,
          "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-an", "-movflags", "+faststart", str(dest_mp4)],
         check=True, timeout=180, stdin=subprocess.DEVNULL,
     )
@@ -603,20 +667,30 @@ def fetch_pexels_clip(query: str, seconds: float, dest_mp4: Path, api_key: str, 
     return dest_mp4
 
 
-def image_to_clip(src_img: Path, seconds: float, dest_mp4: Path, preset: dict) -> Path:
+MOTION_STYLES = ("zoom_in", "pan_right", "zoom_out", "pan_left")
+
+
+def image_to_clip(src_img: Path, seconds: float, dest_mp4: Path, preset: dict, motion_style: str = "zoom_in") -> Path:
     ffmpeg = find_bin("ffmpeg")
     w, h = preset["width"], preset["height"]
-    sw, sh = int(round(w * 1.12)), int(round(h * 1.12))
-    frames = max(30, int(round((seconds + 0.4) * 30)))
+    sw, sh = int(round(w * 1.14)), int(round(h * 1.14))
+    clip_sec = seconds + 0.65
+    frames = max(30, int(round(clip_sec * 30)))
+    if motion_style == "zoom_out":
+        zp = f"zoompan=z='if(eq(on,1),1.09,max(1.0,zoom-0.00045))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps=30"
+    elif motion_style == "pan_right":
+        zp = f"zoompan=z='1.07':x='(iw-iw/zoom)*on/{max(1, frames)}':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps=30"
+    elif motion_style == "pan_left":
+        zp = f"zoompan=z='1.07':x='(iw-iw/zoom)*(1-on/{max(1, frames)})':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps=30"
+    else:
+        zp = f"zoompan=z='min(zoom+0.0005,1.09)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps=30"
     vf = (
         f"scale={sw}:{sh}:force_original_aspect_ratio=increase:flags=bicubic,"
-        f"crop={sw}:{sh},"
-        f"zoompan=z='min(zoom+0.0005,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps=30,"
-        "format=yuv420p"
+        f"crop={sw}:{sh},{zp},format=yuv420p"
     )
     cmd = [
         ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y",
-        "-i", str(src_img), "-t", f"{seconds + 0.4:.3f}", "-vf", vf,
+        "-i", str(src_img), "-t", f"{clip_sec:.3f}", "-vf", vf,
         "-c:v", "libx264", "-preset", "fast", "-crf", "19", "-an", "-movflags", "+faststart",
         str(dest_mp4),
     ]
@@ -632,12 +706,399 @@ def prepare_local_video(src_vid: Path, seconds: float, dest_mp4: Path, preset: d
     cmd = [
         ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y",
         "-stream_loop", "-1", "-i", str(src_vid),
-        "-t", f"{seconds + 0.4:.3f}", "-vf", vf,
+        "-t", f"{seconds + 0.65:.3f}", "-vf", vf,
         "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-an", "-movflags", "+faststart",
         str(dest_mp4),
     ]
     subprocess.run(cmd, check=True, timeout=180, stdin=subprocess.DEVNULL)
     return dest_mp4
+
+
+def _has_local_hyperframes() -> bool:
+    return any(
+        p.is_file()
+        for p in (
+            ROOT / "node_modules" / "hyperframes" / "bin" / "hyperframes.mjs",
+            ROOT / "node_modules" / "hyperframes" / "dist" / "cli.js",
+            ROOT / "node_modules" / ".bin" / ("hyperframes.cmd" if os.name == "nt" else "hyperframes"),
+        )
+    )
+
+
+def _load_brand_logo() -> Path | None:
+    brand_cfg_file = ROOT / "config" / "brand.json"
+    if brand_cfg_file.is_file():
+        try:
+            bcfg = json.loads(brand_cfg_file.read_text(encoding="utf-8-sig"))
+            if bcfg.get("enabled") and bcfg.get("logo_path") and Path(bcfg["logo_path"]).is_file():
+                return Path(bcfg["logo_path"])
+        except Exception:
+            pass
+    return None
+
+
+def _resolve_bgm_track(ffmpeg: str, script: dict, total_duration: float, ws_input_dir: Path) -> Path | None:
+    if script.get("bgm") is False:
+        return None
+    dest_wav = ws_input_dir / "bgm.wav"
+    explicit = str(script.get("bgm") or os.environ.get("BGM_PATH") or "").strip()
+    if not explicit:
+        env_file = ROOT / ".env"
+        if env_file.is_file():
+            for line in env_file.read_text(encoding="utf-8-sig").splitlines():
+                s = line.strip()
+                if s.startswith("BGM_PATH="):
+                    explicit = s.split("=", 1)[1].strip().strip('"').strip("'")
+                    break
+    dur = max(1.0, float(total_duration))
+    try:
+        if explicit and Path(explicit).expanduser().is_file():
+            src_bgm = Path(explicit).expanduser().resolve()
+            subprocess.run(
+                [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y",
+                 "-stream_loop", "-1", "-i", str(src_bgm), "-t", f"{dur:.3f}",
+                 "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(dest_wav)],
+                check=True, timeout=60, stdin=subprocess.DEVNULL,
+            )
+            if dest_wav.is_file() and dest_wav.stat().st_size > 1000:
+                return dest_wav
+            return None
+        # Zero-dependency warm ambient corporate harmonic pad (C minor9 / F add9 soft drone)
+        fc = (
+            f"sine=frequency=196:sample_rate=48000:duration={dur:.3f}[s1];"
+            f"sine=frequency=246.94:sample_rate=48000:duration={dur:.3f}[s2];"
+            f"sine=frequency=293.66:sample_rate=48000:duration={dur:.3f}[s3];"
+            f"sine=frequency=369.99:sample_rate=48000:duration={dur:.3f}[s4];"
+            "[s1][s2][s3][s4]amix=inputs=4:duration=first:normalize=0,"
+            "lowpass=f=520,tremolo=f=0.35:d=0.22,volume=0.16,aformat=channel_layouts=stereo[out]"
+        )
+        subprocess.run(
+            [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y",
+             "-filter_complex", fc, "-map", "[out]", "-c:a", "pcm_s16le", str(dest_wav)],
+            check=True, timeout=45, stdin=subprocess.DEVNULL,
+        )
+        if dest_wav.is_file() and dest_wav.stat().st_size > 1000:
+            return dest_wav
+    except Exception:
+        return None
+    return None
+
+
+def _stage_sfx_assets(ws_assets_dir: Path) -> dict:
+    sfx_root = ROOT / "node_modules" / "hyperframes" / "dist" / "skills" / "media-use" / "audio" / "assets" / "sfx"
+    if not sfx_root.is_dir():
+        return {}
+    out_dir = ws_assets_dir / "sfx"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    staged = {}
+    for name in ("whoosh-short.mp3", "chime.mp3", "pop.mp3"):
+        src = sfx_root / name
+        if src.is_file():
+            dst = out_dir / name
+            shutil.copy2(src, dst)
+            staged[name] = dst
+    return staged
+
+
+def _build_caption_groups(word_cues: list, cues: list, total_duration: float, max_words: int = 4) -> list:
+    tokens = list(word_cues or []) or _derive_word_cues_from_phrases(cues or [])
+    if not tokens:
+        return []
+    groups = []
+    cur = []
+    for a, b, word in tokens:
+        w_clean = (word or "").strip()
+        if not w_clean:
+            continue
+        if cur:
+            prev_end = cur[-1][1]
+            pause = float(a) - prev_end
+            ends_punct = bool(re.search(r"[.!?,;:…]$", cur[-1][2]))
+            if pause >= 0.20 or ends_punct or len(cur) >= max_words:
+                groups.append(cur)
+                cur = []
+        cur.append((float(a), float(b), w_clean))
+    if cur:
+        groups.append(cur)
+
+    result = []
+    for k, grp in enumerate(groups):
+        g_start = round(max(0.12 if k == 0 else grp[0][0], grp[0][0]), 3)
+        raw_end = grp[-1][1] + 0.08
+        next_start = groups[k + 1][0][0] if k + 1 < len(groups) else total_duration
+        g_end = round(min(total_duration - 0.02, max(g_start + 0.25, min(raw_end, next_start - 0.02))), 3)
+        if g_end <= g_start:
+            g_end = round(min(total_duration, g_start + 0.25), 3)
+        words_spec = []
+        for j, (wa, wb, wt) in enumerate(grp):
+            ws_t = round(max(g_start, min(g_end - 0.06, wa)), 3)
+            we_t = round(max(ws_t + 0.06, min(g_end, wb)), 3)
+            words_spec.append({"id": f"sub-{k}-w-{j}", "text": wt, "start": ws_t, "end": we_t})
+        result.append({"id": f"sub-{k}", "start": g_start, "end": g_end, "words": words_spec})
+    return result
+
+
+def _build_voice_ducking_automation(cues: list, total_duration: float) -> dict:
+    total = max(0.5, float(total_duration))
+    points = [{"t": 0.0, "v": 0.28}]
+    speech_start = float(cues[0][0]) if cues else 0.2
+    speech_end = float(cues[-1][1]) if cues else max(0.4, total - 0.5)
+    if speech_start > 0.25:
+        points.append({"t": round(speech_start - 0.12, 3), "v": 0.26})
+    points.append({"t": round(min(total, speech_start + 0.08), 3), "v": 0.11})
+    # Lift slightly in noticeable silent gaps between phrases
+    for idx in range(len(cues or []) - 1):
+        g0 = float(cues[idx][1])
+        g1 = float(cues[idx + 1][0])
+        if g1 - g0 >= 0.55:
+            mid = (g0 + g1) * 0.5
+            points.append({"t": round(g0 + 0.05, 3), "v": 0.11})
+            points.append({"t": round(mid, 3), "v": 0.21})
+            points.append({"t": round(g1 - 0.05, 3), "v": 0.11})
+    points.append({"t": round(max(speech_start + 0.12, speech_end), 3), "v": 0.11})
+    if total - speech_end > 0.35:
+        points.append({"t": round(min(total, speech_end + 0.25), 3), "v": 0.28})
+    # Ensure strict ascending t <= 512 points
+    clean_pts = []
+    last_t = -1.0
+    for pt in points:
+        t = round(max(0.0, min(total, float(pt["t"]))), 3)
+        if t > last_t:
+            clean_pts.append({"t": t, "v": round(float(pt["v"]), 3)})
+            last_t = t
+    return {"version": 1, "lanes": [{"target": "volume", "points": clean_pts[:500]}]}
+
+
+def _build_pro_composition(
+    ws: Path,
+    script: dict,
+    timeline: list,
+    total_duration: float,
+    audio_dur: float,
+    cues: list,
+    word_cues: list,
+    credits: dict,
+    aspect: str,
+    w: int,
+    h: int,
+    title: str,
+    brand_logo: Path | None,
+    bgm_wav: Path | None,
+    sfx_assets: dict,
+) -> list:
+    """Build editor-grade HyperFrames 0.9.106 pro composition and return fast-renderer SFX schedule too."""
+    for src, dst_name in [
+        (ROOT / "assets" / "fonts" / "BeVietnamPro-Regular.ttf", "regular.ttf"),
+        (ROOT / "assets" / "fonts" / "BeVietnamPro-Bold.ttf", "bold.ttf"),
+        (ROOT / "node_modules" / "gsap" / "dist" / "gsap.min.js", "gsap.min.js"),
+    ]:
+        if src.is_file():
+            shutil.copy2(src, ws / "assets" / dst_name)
+    if brand_logo and brand_logo.is_file():
+        shutil.copy2(brand_logo, ws / "assets" / "brand-logo.png")
+    shutil.copy2(ROOT / "package.json", ws / "package.json")
+
+    if aspect == "16:9":
+        css_vars = {
+            "SCRIM_TOP": 260, "SCRIM_BOTTOM": 300, "LOGO_TOP": 36, "LOGO_LEFT": 48, "LOGO_MAX_W": 240, "LOGO_MAX_H": 76,
+            "CHAPTER_TOP": 38, "CHAPTER_RIGHT": 48, "CHAPTER_FONT": 22, "HOOK_MARGIN": 200, "HOOK_TOP": 120,
+            "HOOK_TAG_FONT": 22, "HOOK_FONT": 54, "LT_LEFT": 56, "LT_BOTTOM": 180, "LT_MAX_W": 680,
+            "LT_TITLE_FONT": 30, "LT_SUB_FONT": 22, "STAT_RIGHT": 56, "STAT_TOP": 140, "STAT_MAX_W": 420,
+            "STAT_VAL_FONT": 54, "STAT_LBL_FONT": 22, "CAP_BOTTOM": 78, "CAP_SIDE_PAD": 160, "CAP_FONT": 38,
+        }
+    elif aspect == "1:1":
+        css_vars = {
+            "SCRIM_TOP": 250, "SCRIM_BOTTOM": 290, "LOGO_TOP": 36, "LOGO_LEFT": 40, "LOGO_MAX_W": 190, "LOGO_MAX_H": 72,
+            "CHAPTER_TOP": 38, "CHAPTER_RIGHT": 40, "CHAPTER_FONT": 22, "HOOK_MARGIN": 84, "HOOK_TOP": 110,
+            "HOOK_TAG_FONT": 22, "HOOK_FONT": 48, "LT_LEFT": 48, "LT_BOTTOM": 210, "LT_MAX_W": 660,
+            "LT_TITLE_FONT": 28, "LT_SUB_FONT": 22, "STAT_RIGHT": 48, "STAT_TOP": 130, "STAT_MAX_W": 380,
+            "STAT_VAL_FONT": 48, "STAT_LBL_FONT": 22, "CAP_BOTTOM": 88, "CAP_SIDE_PAD": 76, "CAP_FONT": 36,
+        }
+    else:
+        css_vars = {
+            "SCRIM_TOP": 480, "SCRIM_BOTTOM": 560, "LOGO_TOP": 68, "LOGO_LEFT": 44, "LOGO_MAX_W": 220, "LOGO_MAX_H": 88,
+            "CHAPTER_TOP": 72, "CHAPTER_RIGHT": 44, "CHAPTER_FONT": 24, "HOOK_MARGIN": 72, "HOOK_TOP": 210,
+            "HOOK_TAG_FONT": 24, "HOOK_FONT": 58, "LT_LEFT": 52, "LT_BOTTOM": 520, "LT_MAX_W": 780,
+            "LT_TITLE_FONT": 32, "LT_SUB_FONT": 24, "STAT_RIGHT": 52, "STAT_TOP": 230, "STAT_MAX_W": 420,
+            "STAT_VAL_FONT": 56, "STAT_LBL_FONT": 24, "CAP_BOTTOM": 310, "CAP_SIDE_PAD": 72, "CAP_FONT": 44,
+        }
+
+    css_txt = (ROOT / "templates" / "pro-reel" / "styles.css").read_text(encoding="utf-8")
+    css_txt = css_txt.replace("__WIDTH__", str(w)).replace("__HEIGHT__", str(h))
+    for k_var, v_var in css_vars.items():
+        css_txt = css_txt.replace(f"__{k_var}__", str(v_var))
+    (ws / "styles.css").write_text(css_txt, encoding="utf-8")
+
+    # Audio clips (voice clarity EQ + ducked BGM + SFX)
+    voice_fx = html.escape(json.dumps({
+        "version": 1,
+        "nodes": [
+            {"type": "highpass", "id": "hp", "label": "Clean low rumble", "params": {"frequency": 80}},
+            {"type": "peaking", "id": "presence", "label": "Vocal clarity", "params": {"frequency": 3000, "gain": 2.0, "q": 1.1}},
+        ],
+    }), quote=True)
+    media_clips = [
+        f'<audio id="audio-main" class="clip" src="input/voice.mp3" data-start="0" data-duration="{round(audio_dur, 3)}" '
+        f'data-track-index="2" data-fx-chain="{voice_fx}"></audio>'
+    ]
+    if bgm_wav and bgm_wav.is_file():
+        duck_attr = html.escape(json.dumps(_build_voice_ducking_automation(cues, total_duration)), quote=True)
+        media_clips.append(
+            f'<audio id="audio-bgm" class="clip" src="input/bgm.wav" data-start="0" data-duration="{round(total_duration, 3)}" '
+            f'data-track-index="3" data-fade-in="0.5" data-fade-out="1.1" data-automation="{duck_attr}"></audio>'
+        )
+
+    sfx_events = []
+    if script.get("sfx") is not False and sfx_assets:
+        hook_sfx = sfx_assets.get("pop.mp3") or sfx_assets.get("chime.mp3")
+        if hook_sfx:
+            media_clips.append(
+                f'<audio id="sfx-hook" class="clip" src="assets/sfx/{hook_sfx.name}" data-start="0.06" data-duration="0.9" '
+                f'data-track-index="4" data-volume="0.22"></audio>'
+            )
+            sfx_events.append({"path": hook_sfx, "start": 0.06, "volume": 0.22})
+        trans_sfx = sfx_assets.get("whoosh-short.mp3")
+        if trans_sfx:
+            for idx, item in enumerate(timeline[1:], 2):
+                s_time = round(max(0.2, float(item["start"]) - 0.15), 3)
+                if s_time + 0.8 <= total_duration:
+                    trk = 4 if (idx % 2 == 0) else 5
+                    media_clips.append(
+                        f'<audio id="sfx-cut-{idx}" class="clip" src="assets/sfx/{trans_sfx.name}" data-start="{s_time}" data-duration="0.7" '
+                        f'data-track-index="{trk}" data-volume="0.16"></audio>'
+                    )
+                    sfx_events.append({"path": trans_sfx, "start": s_time, "volume": 0.16})
+
+    # Scene videos staggered on alternating tracks 0 and 1 with 0.42s overlap for smooth transitions
+    overlap = 0.42
+    trans_cycle = ("zoom_cut", "slide_left", "slide_up", "fade")
+    scene_specs = []
+    overlay_clips = []
+    card_specs = []
+    total_scenes = len(timeline)
+
+    if brand_logo and brand_logo.is_file():
+        overlay_clips.append(
+            f'<div id="brand-logo" class="clip brand-logo-wrap" data-start="0" data-duration="{round(total_duration, 3)}" '
+            f'data-track-index="8"><img src="assets/brand-logo.png" alt="Logo" /></div>'
+        )
+
+    tag_text = str(script.get("tag") or "TIÊU ĐIỂM").strip()
+    hook_spec = None
+
+    for item in timeline:
+        i = item["index"]
+        sc = item["scene"]
+        start = float(item["start"])
+        dur = float(item["duration"])
+        is_last = i == total_scenes
+        vid_dur = round(dur + (overlap if not is_last else 0.0), 3)
+        trk = 0 if (i % 2 == 1) else 1
+        cls_extra = "" if (i % 2 == 1) else " scene-even"
+        vid_id = f"video{i}"
+        media_clips.append(
+            f'<video id="{vid_id}" class="clip scene-video{cls_extra}" muted playsinline src="input/scene-{i}.mp4" '
+            f'data-start="{round(start, 3)}" data-duration="{vid_dur}" data-media-start="0" data-track-index="{trk}" data-volume="0" '
+            f'style="z-index: {i};"></video>'
+        )
+        t_mode = str(sc.get("transition") or trans_cycle[(i - 1) % len(trans_cycle)]).strip()
+        scene_specs.append({"id": vid_id, "index": i, "start": round(start, 3), "overlap": min(overlap, round(dur * 0.45, 3)), "transition": t_mode, "width": w, "height": h})
+
+        if i == 1:
+            hook_text = str(sc.get("text") or title).strip()
+            if hook_text:
+                h_dur = round(min(3.4, dur), 3)
+                hook_spec = {"id": "hook", "duration": h_dur}
+                overlay_clips.append(
+                    f'<div id="hook" class="clip" data-start="0" data-duration="{h_dur}" data-track-index="6">'
+                    f'<div class="hook-eyebrow">{html.escape(tag_text)}</div>'
+                    f'<h1 class="hook-title">{html.escape(hook_text)}</h1>'
+                    f'</div>'
+                )
+
+        if script.get("show_chapters"):
+            chap_label = str(sc.get("chapter") or f"{i:02d}/{total_scenes:02d}").strip()
+            c_id = f"chapter-{i}"
+            overlay_clips.append(
+                f'<div id="{c_id}" class="clip chapter-pill" data-start="{round(start, 3)}" data-duration="{round(dur, 3)}" data-track-index="9">'
+                f'{html.escape(chap_label)}</div>'
+            )
+
+        lt = sc.get("lower_third")
+        if lt:
+            lt_title = str(lt.get("title") or "").strip() if isinstance(lt, dict) else str(lt).strip()
+            lt_sub = str(lt.get("subtitle") or "").strip() if isinstance(lt, dict) else ""
+            if lt_title:
+                lt_id = f"lt-{i}"
+                lt_start = round(start + 0.2, 3)
+                lt_dur = round(min(dur - 0.25, 3.6), 3)
+                if lt_dur >= 0.6:
+                    sub_html = f'<div class="lt-sub">{html.escape(lt_sub)}</div>' if lt_sub else ""
+                    overlay_clips.append(
+                        f'<div id="{lt_id}" class="clip lower-third" data-start="{lt_start}" data-duration="{lt_dur}" data-track-index="10">'
+                        f'<div class="lt-title">{html.escape(lt_title)}</div>{sub_html}</div>'
+                    )
+                    card_specs.append({"id": lt_id, "start": lt_start, "duration": lt_dur, "dir": "left"})
+
+        stat = sc.get("stat") or sc.get("callout")
+        if stat:
+            if isinstance(stat, dict):
+                s_val = str(stat.get("value") or "").strip()
+                s_lbl = str(stat.get("label") or "").strip()
+            else:
+                s_val = str(stat).strip()
+                s_lbl = ""
+            if s_val:
+                st_id = f"stat-{i}"
+                st_start = round(start + (0.6 if i > 1 else min(dur * 0.45, 2.2)), 3)
+                st_dur = round(min(start + dur - st_start - 0.1, 3.0), 3)
+                if st_dur >= 0.6:
+                    lbl_html = f'<div class="stat-label">{html.escape(s_lbl)}</div>' if s_lbl else ""
+                    overlay_clips.append(
+                        f'<div id="{st_id}" class="clip stat-badge" data-start="{st_start}" data-duration="{st_dur}" data-track-index="11">'
+                        f'<div class="stat-value">{html.escape(s_val)}</div>{lbl_html}</div>'
+                    )
+                    card_specs.append({"id": st_id, "start": st_start, "duration": st_dur, "dir": "right"})
+
+        credit = credits.get(i, "")
+        if credit and sc.get("show_image_credit", False):
+            overlay_clips.append(
+                f'<div id="credit{i}" class="clip image-credit" data-start="{round(start, 3)}" data-duration="{round(dur, 3)}" '
+                f'data-track-index="12">{html.escape("Nguồn: " + credit)}</div>'
+            )
+
+    cap_groups = _build_caption_groups(word_cues, cues, total_duration, max_words=4)
+    cap_html_parts = []
+    for grp in cap_groups:
+        grp_dur = round(max(0.2, grp["end"] - grp["start"]), 3)
+        spans = "".join(
+            f'<span id="{wd["id"]}" class="caption-word">{html.escape(wd["text"])}</span>'
+            for wd in grp["words"]
+        )
+        cap_html_parts.append(
+            f'<div id="{grp["id"]}" class="clip caption-group" data-start="{grp["start"]}" data-duration="{grp_dur}">'
+            f'<div class="caption-pill">{spans}</div></div>'
+        )
+
+    motion_spec = {
+        "hook": hook_spec,
+        "scenes": scene_specs,
+        "cards": card_specs,
+        "captions": cap_groups,
+    }
+    tpl = (ROOT / "templates" / "pro-reel" / "index.template.html").read_text(encoding="utf-8")
+    rendered = (
+        tpl.replace("__WIDTH__", str(w))
+        .replace("__HEIGHT__", str(h))
+        .replace("__TITLE__", html.escape(title))
+        .replace("__DURATION__", str(total_duration))
+        .replace("__MEDIA_CLIPS__", "\n    ".join(media_clips))
+        .replace("__OVERLAY_CLIPS__", "\n    ".join(overlay_clips))
+        .replace("__CAPTION_GROUPS__", "\n      ".join(cap_html_parts))
+        .replace("__MOTION_SPEC__", json.dumps(motion_spec, ensure_ascii=False))
+    )
+    (ws / "index.html").write_text(rendered, encoding="utf-8")
+    return sfx_events
 
 
 def hyperframes_bin() -> list:
@@ -704,7 +1165,7 @@ def build_reel(script_path: Path) -> dict:
 
     # Synthesize ONE unified voiceover audio track while AI images generate in background
     full_text, scene_spans = _compose_full_narration(script, scenes)
-    audio_dur, cues = synth_narration_voice(
+    audio_dur, cues, word_cues = synth_narration_voice_rich(
         full_text, voice_name, voice_rate, rules,
         ws / "input" / "voice.mp3", ws / "input" / "voice.srt"
     )
@@ -733,11 +1194,20 @@ def build_reel(script_path: Path) -> dict:
     pixabay_key = load_pixabay_api_key() if needs_stock else ""
     pexels_key = load_pexels_api_key() if needs_stock else ""
 
+    def _call_image_to_clip(src_path: Path, dur_s: float, dest_mp4: Path, motion: str):
+        try:
+            if "motion_style" in inspect.signature(image_to_clip).parameters:
+                return image_to_clip(src_path, dur_s, dest_mp4, preset, motion_style=motion)
+        except Exception:
+            pass
+        return image_to_clip(src_path, dur_s, dest_mp4, preset)
+
     def prep_visual(item):
         i = item["index"]
         sc = item["scene"]
         dur = item["duration"]
         dest_mp4 = ws / "input" / f"scene-{i}.mp4"
+        motion = str(sc.get("motion") or MOTION_STYLES[(i - 1) % len(MOTION_STYLES)]).strip()
         if str(sc.get("video") or sc.get("local_video") or "").strip():
             src_v = Path(str(sc.get("video") or sc.get("local_video"))).expanduser().resolve()
             if not src_v.is_file():
@@ -748,11 +1218,11 @@ def build_reel(script_path: Path) -> dict:
             src = Path(sc["image"]).expanduser().resolve()
             if not src.is_file():
                 raise ValueError(f"Scene {i} local image not found: {src}")
-            image_to_clip(src, dur, dest_mp4, preset)
+            _call_image_to_clip(src, dur, dest_mp4, motion)
             return str(sc.get("image_source") or "")
         if str(sc.get("image_prompt") or "").strip():
             dest_png = ai_ready.get(i) or generate_ai_image(sc["image_prompt"].strip(), ws / "input" / f"scene-{i}.png", codex_key, preset)
-            image_to_clip(dest_png, dur, dest_mp4, preset)
+            _call_image_to_clip(dest_png, dur, dest_mp4, motion)
             return str(sc.get("image_source") or AI_CREDIT)
         if str(sc.get("pixabay_query") or "").strip():
             fetch_pixabay_clip(sc["pixabay_query"].strip(), dur, dest_mp4, pixabay_key, preset)
@@ -774,108 +1244,147 @@ def build_reel(script_path: Path) -> dict:
         for fut in concurrent.futures.as_completed(futs):
             credits[futs[fut]] = fut.result()
 
-    # Step 3: Copy assets (fonts, gsap, styles, package.json) and generate index.html
-    for src, dst_name in [
-        (ROOT / "assets" / "fonts" / "BeVietnamPro-Regular.ttf", "regular.ttf"),
-        (ROOT / "assets" / "fonts" / "BeVietnamPro-Bold.ttf", "bold.ttf"),
-        (ROOT / "node_modules" / "gsap" / "dist" / "gsap.min.js", "gsap.min.js"),
-    ]:
-        if src.is_file():
-            shutil.copy2(src, ws / "assets" / dst_name)
-    css_tpl = (ROOT / "templates" / "fast-reel" / "styles.css").read_text(encoding="utf-8")
-    css_rendered = css_tpl.replace("1080px", f"{w}px").replace("1920px", f"{h}px")
-    if aspect == "16:9":
-        css_rendered += "\n#hook{top:120px;left:180px;right:180px;font-size:56px}\n.subtitle{bottom:72px;max-width:1520px;font-size:34px}\n.scrim-top{height:280px}\n.scrim-bottom{height:300px}\n"
-    elif aspect == "1:1":
-        css_rendered += "\n#hook{top:110px;font-size:52px}\n.subtitle{bottom:70px;max-width:940px;font-size:32px}\n.scrim-top{height:260px}\n.scrim-bottom{height:280px}\n"
-    (ws / "styles.css").write_text(css_rendered, encoding="utf-8")
-    shutil.copy2(ROOT / "package.json", ws / "package.json")
+    # Step 3: Stage Studio audio (BGM + SFX), fonts, GSAP, and generate composition HTML
+    ffmpeg_bin = find_bin("ffmpeg")
+    brand_logo = _load_brand_logo()
+    requested_engine = str(script.get("engine") or os.environ.get("VIDEO_FACTORY_ENGINE") or "auto").strip().lower()
+    if requested_engine == "auto":
+        effective_engine = "pro" if _has_local_hyperframes() else "fast"
+    elif requested_engine in ("pro", "hyperframes"):
+        effective_engine = "pro"
+    else:
+        effective_engine = "fast"
 
-    parts = [
-        f'<audio id="audio-main" class="clip" src="input/voice.mp3" '
-        f'data-start="0" data-duration="{round(audio_dur, 3)}" data-track-index="1"></audio>'
-    ]
-    for item in timeline:
-        i = item["index"]
-        sc = item["scene"]
-        start = item["start"]
-        dur = item["duration"]
-        parts.append(
-            f'<video id="video{i}" class="clip background" muted playsinline src="input/scene-{i}.mp4" '
-            f'data-start="{start}" data-duration="{dur}" data-media-start="0" data-track-index="0" data-volume="0"></video>'
+    bgm_wav = _resolve_bgm_track(ffmpeg_bin, script, total_duration, ws / "input")
+    sfx_assets = _stage_sfx_assets(ws / "assets") if script.get("sfx") is not False else {}
+
+    sfx_events = []
+    if effective_engine == "pro" and (ROOT / "templates" / "pro-reel" / "index.template.html").is_file() and str(script.get("template") or "pro").strip().lower() != "fast":
+        sfx_events = _build_pro_composition(
+            ws=ws, script=script, timeline=timeline, total_duration=total_duration,
+            audio_dur=audio_dur, cues=cues, word_cues=word_cues, credits=credits,
+            aspect=aspect, w=w, h=h, title=title, brand_logo=brand_logo,
+            bgm_wav=bgm_wav, sfx_assets=sfx_assets,
         )
-        if i == 1:
-            hook_text = str(sc.get("text") or title).strip()
-            if hook_text:
-                parts.append(
-                    f'<h1 id="hook" class="clip" data-start="0" data-duration="{min(3.2, dur)}" '
-                    f'data-track-index="3">{html.escape(hook_text)}</h1>'
-                )
-        credit = credits.get(i, "")
-        if credit and sc.get("show_image_credit", False):
+    else:
+        for src, dst_name in [
+            (ROOT / "assets" / "fonts" / "BeVietnamPro-Regular.ttf", "regular.ttf"),
+            (ROOT / "assets" / "fonts" / "BeVietnamPro-Bold.ttf", "bold.ttf"),
+            (ROOT / "node_modules" / "gsap" / "dist" / "gsap.min.js", "gsap.min.js"),
+        ]:
+            if src.is_file():
+                shutil.copy2(src, ws / "assets" / dst_name)
+        css_tpl = (ROOT / "templates" / "fast-reel" / "styles.css").read_text(encoding="utf-8")
+        css_rendered = css_tpl.replace("1080px", f"{w}px").replace("1920px", f"{h}px")
+        if aspect == "16:9":
+            css_rendered += "\n#hook{top:120px;left:180px;right:180px;font-size:56px}\n.subtitle{bottom:72px;max-width:1520px;font-size:34px}\n.scrim-top{height:280px}\n.scrim-bottom{height:300px}\n"
+        elif aspect == "1:1":
+            css_rendered += "\n#hook{top:110px;font-size:52px}\n.subtitle{bottom:70px;max-width:940px;font-size:32px}\n.scrim-top{height:260px}\n.scrim-bottom{height:280px}\n"
+        (ws / "styles.css").write_text(css_rendered, encoding="utf-8")
+        shutil.copy2(ROOT / "package.json", ws / "package.json")
+
+        parts = [
+            f'<audio id="audio-main" class="clip" src="input/voice.mp3" '
+            f'data-start="0" data-duration="{round(audio_dur, 3)}" data-track-index="1"></audio>'
+        ]
+        for item in timeline:
+            i = item["index"]
+            sc = item["scene"]
+            start = item["start"]
+            dur = item["duration"]
             parts.append(
-                f'<div id="credit{i}" class="clip image-credit" data-start="{start}" data-duration="{dur}" '
-                f'data-track-index="6">{html.escape("Nguồn: " + credit)}</div>'
+                f'<video id="video{i}" class="clip background" muted playsinline src="input/scene-{i}.mp4" '
+                f'data-start="{start}" data-duration="{dur}" data-media-start="0" data-track-index="0" data-volume="0"></video>'
+            )
+            if i == 1:
+                hook_text = str(sc.get("text") or title).strip()
+                if hook_text:
+                    parts.append(
+                        f'<h1 id="hook" class="clip" data-start="0" data-duration="{min(3.2, dur)}" '
+                        f'data-track-index="3">{html.escape(hook_text)}</h1>'
+                    )
+            credit = credits.get(i, "")
+            if credit and sc.get("show_image_credit", False):
+                parts.append(
+                    f'<div id="credit{i}" class="clip image-credit" data-start="{start}" data-duration="{dur}" '
+                    f'data-track-index="6">{html.escape("Nguồn: " + credit)}</div>'
+                )
+
+        for k, (a, b, ctext) in enumerate(cues):
+            cdur = round(max(0.15, b - a), 3)
+            cstart = round(a, 3)
+            parts.append(
+                f'<div id="sub-{k}" class="clip subtitle" data-start="{cstart}" data-duration="{cdur}" '
+                f'data-track-index="4">{html.escape(ctext)}</div>'
             )
 
-    for k, (a, b, ctext) in enumerate(cues):
-        cdur = round(max(0.15, b - a), 3)
-        cstart = round(a, 3)
-        parts.append(
-            f'<div id="sub-{k}" class="clip subtitle" data-start="{cstart}" data-duration="{cdur}" '
-            f'data-track-index="4">{html.escape(ctext)}</div>'
+        tpl = (ROOT / "templates" / "fast-reel" / "index.template.html").read_text(encoding="utf-8")
+        rendered_html = (
+            tpl.replace('width=1080, height=1920', f'width={w}, height={h}')
+            .replace('data-width="1080" data-height="1920"', f'data-width="{w}" data-height="{h}"')
+            .replace("__TITLE__", html.escape(title))
+            .replace("__DURATION__", str(total_duration))
+            .replace("__CLIPS__", "\n    ".join(parts))
         )
+        (ws / "index.html").write_text(rendered_html, encoding="utf-8")
 
-    tpl = (ROOT / "templates" / "fast-reel" / "index.template.html").read_text(encoding="utf-8")
-    rendered_html = (
-        tpl.replace('width=1080, height=1920', f'width={w}, height={h}')
-        .replace('data-width="1080" data-height="1920"', f'data-width="{w}" data-height="{h}"')
-        .replace("__TITLE__", html.escape(title))
-        .replace("__DURATION__", str(total_duration))
-        .replace("__CLIPS__", "\n    ".join(parts))
-    )
-    (ws / "index.html").write_text(rendered_html, encoding="utf-8")
-
-    # Step 4: Render via Fast Full HD Engine (default: Pillow 2x + FFmpeg, ~10-15s) or HyperFrames (multi-core)
-    engine = str(script.get("engine") or "fast").strip().lower()
+    # Step 4: Render via HyperFrames 0.9.106 Pro Engine or upgraded Fast Full HD Engine (with safe auto-fallback)
     final_mp4 = out_dir / "final.mp4"
-    if engine == "hyperframes":
-        hf = hyperframes_bin()
-        workers = min(4, max(2, (os.cpu_count() or 4) // 2))
-        r_val = subprocess.run(hf + ["lint"], cwd=str(ws), capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
-        if r_val.returncode != 0:
-            raise RuntimeError(f"hyperframes lint failed: {(r_val.stderr or r_val.stdout)[-500:]}")
-        r_render = subprocess.run(
-            hf + ["render", ".", "--workers", str(workers), "--quality", "looks", "--fps", "30",
-                  "--no-browser-gpu", "--sdr", "-o", str(final_mp4)],
-            cwd=str(ws), capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL,
-        )
-        if r_render.returncode != 0 or not final_mp4.is_file():
-            raise RuntimeError(f"hyperframes render failed: {(r_render.stderr or r_render.stdout)[-600:]}")
-    else:
+    hf_quality = str(script.get("quality") or "looks").strip().lower()
+    if hf_quality not in ("draft", "looks", "delivery", "standard", "high"):
+        hf_quality = "looks"
+    engine_used = effective_engine
+
+    def _run_fast_fallback():
         from fast_renderer import render_fast_reel
-        brand_logo = None
-        brand_cfg_file = ROOT / "config" / "brand.json"
-        if brand_cfg_file.is_file():
-            try:
-                bcfg = json.loads(brand_cfg_file.read_text(encoding="utf-8-sig"))
-                if bcfg.get("enabled") and bcfg.get("logo_path") and Path(bcfg["logo_path"]).is_file():
-                    brand_logo = Path(bcfg["logo_path"])
-            except Exception:
-                pass
-        render_fast_reel(
-            ffmpeg=find_bin("ffmpeg"),
-            ws=ws,
-            timeline=timeline,
-            total_duration=total_duration,
-            w=w,
-            h=h,
-            title=title,
-            font_bold=ROOT / "assets" / "fonts" / "BeVietnamPro-Bold.ttf",
-            final_mp4=final_mp4,
-            logo_path=brand_logo,
-            cues=cues,
-        )
+        call_kwargs = {
+            "ffmpeg": ffmpeg_bin,
+            "ws": ws,
+            "timeline": timeline,
+            "total_duration": total_duration,
+            "w": w,
+            "h": h,
+            "title": title,
+            "font_bold": ROOT / "assets" / "fonts" / "BeVietnamPro-Bold.ttf",
+            "final_mp4": final_mp4,
+            "logo_path": brand_logo,
+            "cues": cues,
+        }
+        try:
+            sig_params = inspect.signature(render_fast_reel).parameters
+            if "word_cues" in sig_params:
+                call_kwargs["word_cues"] = word_cues
+            if "bgm_path" in sig_params and bgm_wav and bgm_wav.is_file():
+                call_kwargs["bgm_path"] = bgm_wav
+            if "sfx_events" in sig_params and sfx_events:
+                call_kwargs["sfx_events"] = sfx_events
+            if "tag_text" in sig_params:
+                call_kwargs["tag_text"] = str(script.get("tag") or "TIÊU ĐIỂM").strip()
+        except Exception:
+            pass
+        render_fast_reel(**call_kwargs)
+
+    if effective_engine == "pro":
+        try:
+            hf = hyperframes_bin()
+            workers = min(4, max(2, (os.cpu_count() or 4) // 2))
+            r_val = subprocess.run(hf + ["lint"], cwd=str(ws), capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
+            if r_val.returncode != 0:
+                raise RuntimeError(f"hyperframes lint failed: {(r_val.stderr or r_val.stdout)[-500:]}")
+            r_render = subprocess.run(
+                hf + ["render", ".", "--workers", str(workers), "--quality", hf_quality, "--fps", "30",
+                      "--no-browser-gpu", "--sdr", "-o", str(final_mp4)],
+                cwd=str(ws), capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL,
+            )
+            if r_render.returncode != 0 or not final_mp4.is_file():
+                raise RuntimeError(f"hyperframes render failed: {(r_render.stderr or r_render.stdout)[-600:]}")
+        except Exception:
+            if requested_engine in ("pro", "hyperframes"):
+                raise
+            engine_used = "fast-fallback"
+            _run_fast_fallback()
+    else:
+        _run_fast_fallback()
 
     # Step 5: Technical verification (ffprobe + full decode)
     probe = ffprobe_info(final_mp4)
@@ -926,6 +1435,8 @@ def build_reel(script_path: Path) -> dict:
         "video": str(final_mp4),
         "outbound_video": str(outbound_mp4),
         "workspace": str(ws),
+        "engine_used": engine_used,
+        "preview_hint": f"npx hyperframes preview \"{ws}\"",
         "elapsed_seconds": round(time.perf_counter() - t0, 1),
     }
     (out_dir / "receipt.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

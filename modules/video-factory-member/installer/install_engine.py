@@ -475,7 +475,7 @@ def run_install(
         def s3():
             src_vf = video_factory_src()
             src_skill = skill_src()
-            for sub in ("config", "assets/fonts", "templates/fast-reel", "scripts_in", "workspaces", "output", "secrets", "jobs", "logs"):
+            for sub in ("config", "assets/fonts", "templates/fast-reel", "templates/pro-reel", "scripts_in", "workspaces", "output", "secrets", "jobs", "logs"):
                 (vf_dir / sub).mkdir(parents=True, exist_ok=True)
             runtime_cfg = vf_dir / "runtime.json"
             if not runtime_cfg.is_file():
@@ -502,6 +502,8 @@ def run_install(
                     "assets/fonts/BeVietnamPro-Bold.ttf",
                     "templates/fast-reel/index.template.html",
                     "templates/fast-reel/styles.css",
+                    "templates/pro-reel/index.template.html",
+                    "templates/pro-reel/styles.css",
                 ):
                     shutil.copy2(src_vf / rel, vf_dir / rel)
                 social_src = src_vf / "social"

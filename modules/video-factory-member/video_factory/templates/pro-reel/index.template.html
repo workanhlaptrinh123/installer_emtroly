@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=__WIDTH__, height=__HEIGHT__, initial-scale=1.0" />
+  <title>__TITLE__</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="assets/gsap.min.js"></script>
+</head>
+<body>
+  <div id="root" data-composition-id="reel" data-width="__WIDTH__" data-height="__HEIGHT__" data-fps="30" data-duration="__DURATION__" data-motion-blur="on">
+    __MEDIA_CLIPS__
+    <div class="vignette-layer"></div>
+    <div class="scrim-top"></div>
+    <div class="scrim-bottom"></div>
+    __OVERLAY_CLIPS__
+    <div id="captions-stage" class="clip captions-stage" data-start="0" data-duration="__DURATION__" data-track-index="7" data-track-kind="captions">
+      __CAPTION_GROUPS__
+    </div>
+    <div class="progress-track"><div id="progress-bar" class="progress-bar"></div></div>
+  </div>
+  <script>
+    (function () {
+      window.__timelines = window.__timelines || {};
+      var total = __DURATION__;
+      var motionSpec = __MOTION_SPEC__;
+      var tl = gsap.timeline({ paused: true });
+
+      tl.fromTo("#progress-bar", { scaleX: 0 }, { scaleX: 1, duration: total, ease: "none" }, 0);
+
+      // Hook entrance (expo.out) and clean exit (power3.in)
+      var hookEl = document.getElementById("hook");
+      if (hookEl && motionSpec.hook) {
+        var hDur = motionSpec.hook.duration;
+        tl.fromTo(
+          hookEl,
+          { opacity: 0, y: 38, scale: 0.93 },
+          { opacity: 1, y: 0, scale: 1, duration: 0.48, ease: "expo.out" },
+          0
+        );
+        if (hDur > 0.85) {
+          tl.to(
+            hookEl,
+            { opacity: 0, y: -22, scale: 0.97, duration: 0.34, ease: "power3.in" },
+            Math.max(0.5, hDur - 0.36)
+          );
+        }
+      }
+
+      // Scene-to-scene transitions (slide / zoom / fade on inner media wrapper, never colliding with .clip visibility)
+      (motionSpec.scenes || []).forEach(function (sc) {
+        var el = document.getElementById(sc.id);
+        if (!el || sc.index === 1) return;
+        var t0 = sc.start;
+        var mode = sc.transition || "fade";
+        if (mode === "slide_left") {
+          tl.fromTo(el, { x: sc.width * 0.14, opacity: 0 }, { x: 0, opacity: 1, duration: sc.overlap, ease: "power3.out" }, t0);
+        } else if (mode === "slide_up") {
+          tl.fromTo(el, { y: sc.height * 0.08, opacity: 0 }, { y: 0, opacity: 1, duration: sc.overlap, ease: "power3.out" }, t0);
+        } else if (mode === "zoom_cut") {
+          tl.fromTo(el, { scale: 1.09, opacity: 0 }, { scale: 1, opacity: 1, duration: sc.overlap, ease: "power2.out" }, t0);
+        } else {
+          tl.fromTo(el, { opacity: 0 }, { opacity: 1, duration: sc.overlap, ease: "power2.inOut" }, t0);
+        }
+      });
+
+      // Lower-third, chapter pills, and stat callouts
+      (motionSpec.cards || []).forEach(function (card) {
+        var el = document.getElementById(card.id);
+        if (!el) return;
+        var cStart = card.start;
+        var cDur = card.duration;
+        var inX = card.dir === "right" ? 42 : -42;
+        tl.fromTo(
+          el,
+          { opacity: 0, x: inX },
+          { opacity: 1, x: 0, duration: 0.42, ease: "expo.out" },
+          cStart
+        );
+        if (cDur > 0.9) {
+          tl.to(
+            el,
+            { opacity: 0, x: inX * 0.5, duration: 0.3, ease: "power2.in" },
+            cStart + cDur - 0.32
+          );
+        }
+      });
+
+      // Word-level kinetic karaoke captions
+      (motionSpec.captions || []).forEach(function (grp) {
+        var gEl = document.getElementById(grp.id);
+        if (!gEl) return;
+        var gStart = grp.start;
+        var gEnd = grp.end;
+        tl.fromTo(
+          gEl,
+          { opacity: 0, y: 14, scale: 0.96 },
+          { opacity: 1, y: 0, scale: 1, duration: 0.16, ease: "power2.out" },
+          gStart
+        );
+        (grp.words || []).forEach(function (wd) {
+          var wEl = document.getElementById(wd.id);
+          if (!wEl) return;
+          var wStart = Math.max(gStart, wd.start);
+          var wDur = Math.max(0.08, Math.min(gEnd - wStart, wd.end - wStart));
+          tl.to(
+            wEl,
+            { color: "#ffd84d", scale: 1.13, y: -3, duration: 0.08, ease: "power2.out" },
+            wStart
+          );
+          if (wStart + wDur < gEnd - 0.06) {
+            tl.to(
+              wEl,
+              { color: "#f8fafc", scale: 1, y: 0, duration: 0.1, ease: "power2.inOut" },
+              wStart + wDur
+            );
+          }
+        });
+        var exitAt = Math.max(gStart + 0.12, gEnd - 0.12);
+        tl.to(gEl, { opacity: 0, duration: 0.12, ease: "power2.in" }, exitAt);
+        tl.set(gEl, { opacity: 0, visibility: "hidden" }, gEnd);
+      });
+
+      window.__timelines["reel"] = tl;
+    })();
+  </script>
+</body>
+</html>
