@@ -1,4 +1,5 @@
 import http.server
+import hashlib
 import json
 import os
 import shutil
@@ -213,6 +214,268 @@ elif scenario == "openssl_fails_all_then_schannel_bridge_succeeds":
 
 sys.exit(99)
 """
+
+    def _create_prebuilt_runtime_archive(self, base: Path) -> tuple[Path, str]:
+        stage = base / "prebuilt-stage"
+        (stage / "node_modules" / "openclaw" / "scripts").mkdir(parents=True)
+        (stage / "node_modules" / ".bin").mkdir(parents=True)
+        (stage / "package.json").write_text(
+            '{"name":"member-openclaw-runtime","version":"1.0.0","private":true}', encoding="utf-8"
+        )
+        (stage / "node_modules" / "openclaw" / "package.json").write_text(
+            '{"name":"openclaw","version":"2026.11.4"}', encoding="utf-8"
+        )
+        (stage / "node_modules" / "openclaw" / "openclaw.mjs").write_text(
+            'console.log("openclaw 2026.11.4");\n', encoding="utf-8"
+        )
+        (stage / "node_modules" / "openclaw" / "scripts" / "postinstall-bundled-plugins.mjs").write_text(
+            'console.log("plugins ok");\n', encoding="utf-8"
+        )
+        (stage / "node_modules" / ".bin" / "openclaw.cmd").write_text(
+            '@echo off\r\necho openclaw\r\n', encoding="ascii"
+        )
+        archive = base / "openclaw-runtime-2026.11.4-win-x64.tar.gz"
+        tar = shutil.which("tar.exe") or str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "tar.exe")
+        subprocess.run(
+            [tar, "-czf", str(archive), "-C", str(stage), "node_modules", "package.json"],
+            check=True,
+            capture_output=True,
+        )
+        return archive, hashlib.sha256(archive.read_bytes()).hexdigest()
+
+    def _prebuilt_ps(self, runtime_dir: Path, root: Path, logs: Path) -> str:
+        return textwrap.dedent(
+            f"""
+            $ErrorActionPreference = 'Stop'
+            . {_ps_quote(str(ROOT / 'native' / 'openclaw-npm.ps1'))}
+            $result = Invoke-OpenClawNpmInstall -RuntimeDir {_ps_quote(str(runtime_dir))} -OpenClawRoot {_ps_quote(str(root))} -OpenClawVersion '2026.11.4' -LogsDir {_ps_quote(str(logs))}
+            [pscustomobject]@{{
+              Success = [bool]$result.Success
+              Prebuilt = [bool]$result.Prebuilt
+              UsedNpm = [bool]$result.UsedNpmCmd
+              Reason = [string]$result.Reason
+              PrebuiltFallbackReason = [string]$result.PrebuiltFallbackReason
+              OpenClawMjs = Test-Path -LiteralPath {_ps_quote(str(runtime_dir / 'node_modules/openclaw/openclaw.mjs'))}
+            }} | ConvertTo-Json -Depth 3
+            """
+        )
+
+    def test_prebuilt_runtime_resumes_interrupted_download_and_skips_npm(self) -> None:
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"
+            archive_bytes = b""
+            sha256 = ""
+            archive_hits = 0
+            sha_hits = 0
+
+            def log_message(self, format, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/runtime.tar.gz.sha256":
+                    type(self).sha_hits += 1
+                    body = f"{type(self).sha256}  runtime.tar.gz\n".encode()
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if self.path != "/runtime.tar.gz":
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                type(self).archive_hits += 1
+                start = 0
+                range_header = self.headers.get("Range", "")
+                if range_header.startswith("bytes="):
+                    start = int(range_header.split("=", 1)[1].split("-", 1)[0])
+                body = type(self).archive_bytes[start:]
+                self.send_response(206 if start else 200)
+                self.send_header("Content-Length", str(len(body)))
+                if start:
+                    self.send_header("Content-Range", f"bytes {start}-{len(type(self).archive_bytes)-1}/{len(type(self).archive_bytes)}")
+                self.end_headers()
+                if start == 0:
+                    cut = max(1, len(body) // 3)
+                    self.wfile.write(body[:cut])
+                    self.wfile.flush()
+                    self.close_connection = True
+                else:
+                    self.wfile.write(body)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            archive, digest = self._create_prebuilt_runtime_archive(base)
+            Handler.archive_bytes = archive.read_bytes()
+            Handler.sha256 = digest
+            Handler.archive_hits = 0
+            Handler.sha_hits = 0
+            server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                local_app = base / "LocalAppData"
+                root = base / "openclaw"
+                runtime = root / "runtime" / "2026.11.4"
+                logs = root / "logs"
+                dep_root = local_app / "MemberInstaller" / "dependencies"
+                self._create_mock_toolchain(
+                    dep_root,
+                    "node-v24.21.0-win-x64",
+                    True,
+                    self._mock_npm_script(base / "npm_count.txt", base / "attempts.jsonl", "unused").replace(
+                        "sys.exit(99)", "write_full_artifacts(); sys.exit(0)"
+                    ),
+                    base / "npm_count.txt",
+                )
+                env = {
+                    "LOCALAPPDATA": str(local_app),
+                    "EMTROLY_PREBUILT_RUNTIME_URL": f"http://127.0.0.1:{server.server_address[1]}/runtime.tar.gz",
+                    "EMTROLY_PREBUILT_RUNTIME_SHA256_URL": f"http://127.0.0.1:{server.server_address[1]}/runtime.tar.gz.sha256",
+                    "EMTROLY_PREBUILT_RUNTIME_ALLOW_LOOPBACK": "1",
+                    "EMTROLY_PREBUILT_READ_TIMEOUT_MS": "1000",
+                    "EMTROLY_PREBUILT_CONNECT_TIMEOUT_MS": "1000",
+                    "EMTROLY_SKIP_PROCESS_SWEEP": "1",
+                }
+                proc = self._run_ps(self._prebuilt_ps(runtime, root, logs), env_overrides=env)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                result = json.loads(proc.stdout)
+                self.assertTrue(result["Success"])
+                self.assertTrue(result["Prebuilt"], result)
+                self.assertFalse(result["UsedNpm"])
+                self.assertTrue(result["OpenClawMjs"])
+                self.assertGreaterEqual(Handler.archive_hits, 2)
+                self.assertEqual(Handler.sha_hits, 1)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_prebuilt_runtime_cache_hit_does_not_download_archive(self) -> None:
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            archive_hits = 0
+            sha_hits = 0
+
+            def log_message(self, format, *args):
+                pass
+
+            def do_GET(self):
+                if self.path.endswith(".sha256"):
+                    type(self).sha_hits += 1
+                else:
+                    type(self).archive_hits += 1
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            archive, digest = self._create_prebuilt_runtime_archive(base)
+            local_app = base / "LocalAppData"
+            cache = local_app / "MemberInstaller" / "dependencies"
+            cache.mkdir(parents=True)
+            cached = cache / archive.name
+            shutil.copy2(archive, cached)
+            (cache / (archive.name + ".sha256")).write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+            server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                root = base / "openclaw"
+                proc = self._run_ps(
+                    self._prebuilt_ps(root / "runtime" / "2026.11.4", root, root / "logs"),
+                    env_overrides={
+                        "LOCALAPPDATA": str(local_app),
+                        "EMTROLY_PREBUILT_RUNTIME_URL": f"http://127.0.0.1:{server.server_address[1]}/runtime.tar.gz",
+                        "EMTROLY_PREBUILT_RUNTIME_ALLOW_LOOPBACK": "1",
+                    "EMTROLY_PREBUILT_READ_TIMEOUT_MS": "1000",
+                        "EMTROLY_SKIP_PROCESS_SWEEP": "1",
+                    },
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                result = json.loads(proc.stdout)
+                self.assertTrue(result["Success"])
+                self.assertTrue(result["Prebuilt"])
+                self.assertEqual(Handler.archive_hits, 0)
+                self.assertEqual(Handler.sha_hits, 0)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_prebuilt_runtime_bad_checksum_or_404_falls_back_to_npm(self) -> None:
+        for mode in ("bad-sha", "404"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                archive, digest = self._create_prebuilt_runtime_archive(base)
+
+                class Handler(http.server.BaseHTTPRequestHandler):
+                    protocol_version = "HTTP/1.1"
+
+                    def log_message(self, format, *args):
+                        pass
+
+                    def do_GET(self):
+                        if self.path.endswith(".sha256"):
+                            body = (("0" * 64 if mode == "bad-sha" else digest) + "  runtime.tar.gz\n").encode()
+                            self.send_response(200 if mode == "bad-sha" else 404)
+                            self.send_header("Content-Length", str(len(body) if mode == "bad-sha" else 0))
+                            self.end_headers()
+                            if mode == "bad-sha":
+                                self.wfile.write(body)
+                            return
+                        if mode == "404":
+                            self.send_response(404)
+                            self.send_header("Content-Length", "0")
+                            self.end_headers()
+                            return
+                        body = archive.read_bytes()
+                        self.send_response(200)
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+
+                server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    local_app = base / "LocalAppData"
+                    dep_root = local_app / "MemberInstaller" / "dependencies"
+                    root = base / "openclaw"
+                    runtime = root / "runtime" / "2026.11.4"
+                    logs = root / "logs"
+                    state_file = base / "npm_count.txt"
+                    attempts = base / "attempts.jsonl"
+                    self._create_mock_toolchain(
+                        dep_root,
+                        "node-v24.21.0-win-x64",
+                        True,
+                        self._mock_npm_script(state_file, attempts, "tls_fail_once_then_succeed").replace(
+                            "if count == 1:", "if count == 1 and False:"
+                        ).replace(
+                            "else:\n        write_full_artifacts()", "else:\n        write_full_artifacts()"
+                        ),
+                        state_file,
+                    )
+                    proc = self._run_ps(
+                        self._prebuilt_ps(runtime, root, logs),
+                        env_overrides={
+                            "LOCALAPPDATA": str(local_app),
+                            "EMTROLY_PREBUILT_RUNTIME_URL": f"http://127.0.0.1:{server.server_address[1]}/runtime.tar.gz",
+                            "EMTROLY_PREBUILT_RUNTIME_SHA256_URL": f"http://127.0.0.1:{server.server_address[1]}/runtime.tar.gz.sha256",
+                            "EMTROLY_PREBUILT_RUNTIME_ALLOW_LOOPBACK": "1",
+                            "EMTROLY_SKIP_PROCESS_SWEEP": "1",
+                        },
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                    result = json.loads(proc.stdout)
+                    self.assertTrue(result["Success"])
+                    self.assertFalse(result["Prebuilt"])
+                    self.assertTrue(result["UsedNpm"])
+                    self.assertTrue((runtime / "node_modules" / "openclaw" / "openclaw.mjs").is_file())
+                finally:
+                    server.shutdown()
+                    server.server_close()
 
     def test_all_powershell_scripts_parse_without_syntax_errors(self) -> None:
         ps_files = sorted(

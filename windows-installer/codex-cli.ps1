@@ -139,6 +139,7 @@ function Resolve-EmTroLyCodexVsixTarget {
   $pinnedVersion = '26.51111.21308'
   $pinnedUrl = 'https://open-vsx.org/api/openai/chatgpt/win32-x64/26.51111.21308/file/openai.chatgpt-26.51111.21308@win32-x64.vsix'
   $pinnedHash = '5abdd18242a77e85e60b8b727231924c4cdf048fdf5c39079e5d811390c3fca8'
+  $prebuiltUrl = if ($env:EMTROLY_CODEX_PREBUILT_VSIX_URL) { $env:EMTROLY_CODEX_PREBUILT_VSIX_URL.Trim() } else { "https://github.com/workanhlaptrinh123/installer_emtroly/releases/latest/download/codex-extension-$pinnedVersion-win32-x64.vsix" }
 
   $iwrCmd = Get-Command Invoke-WebRequest -ErrorAction SilentlyContinue
   $irmCmd = Get-Command Invoke-RestMethod -ErrorAction SilentlyContinue
@@ -184,6 +185,26 @@ function Resolve-EmTroLyCodexVsixTarget {
       }
     }
   } catch { }
+
+  $prebuiltShaUrl = if ($env:EMTROLY_CODEX_PREBUILT_VSIX_SHA256_URL) { $env:EMTROLY_CODEX_PREBUILT_VSIX_SHA256_URL.Trim() } else { $prebuiltUrl + '.sha256' }
+  $prebuiltParsed = $null
+  $prebuiltTrusted = [uri]::TryCreate($prebuiltUrl, [UriKind]::Absolute, [ref]$prebuiltParsed) -and
+    (($prebuiltParsed.Scheme -ieq 'https' -and ([string]$prebuiltParsed.Host).ToLowerInvariant() -match '(^|\.)github(\.com|usercontent\.com)$') -or
+     ($prebuiltParsed.Scheme -ieq 'http' -and $prebuiltParsed.Host -in @('127.0.0.1', 'localhost')))
+  $shaParsed = $null
+  $shaTrusted = [uri]::TryCreate($prebuiltShaUrl, [UriKind]::Absolute, [ref]$shaParsed) -and
+    (($shaParsed.Scheme -ieq 'https' -and ([string]$shaParsed.Host).ToLowerInvariant() -match '(^|\.)github(\.com|usercontent\.com)$') -or
+     ($shaParsed.Scheme -ieq 'http' -and $shaParsed.Host -in @('127.0.0.1', 'localhost')))
+  if ($prebuiltTrusted -and $shaTrusted) {
+    try {
+      $shaResp = Invoke-WebRequest -UseBasicParsing -Method Get -Uri $prebuiltShaUrl -TimeoutSec 8 -MaximumRedirection 5
+      $shaTxt = if ($shaResp.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($shaResp.Content) } else { [string]$shaResp.Content }
+      $mSha = [regex]::Match($shaTxt, '(?i)\b([a-f0-9]{64})\b')
+      if ($mSha.Success) {
+        return [pscustomobject]@{ Version = $pinnedVersion; Url = $prebuiltUrl; Hash = $mSha.Groups[1].Value.ToLowerInvariant(); RemoteResolved = $true; PinnedVersion = $pinnedVersion }
+      }
+    } catch { }
+  }
 
   return [pscustomobject]@{
     Version        = $pinnedVersion
@@ -331,7 +352,9 @@ function Find-EmTroLyCodexCli {
     }
   }
 
-  foreach ($cmdName in @('codex.exe', 'codex.cmd')) {
+  # Prefer the first private npm shim on PATH before a foreign global codex.exe.
+  # This keeps installer runs deterministic when an IDE extension is installed system-wide.
+  foreach ($cmdName in @('codex.cmd', 'codex.exe')) {
     $found = @(Get-Command $cmdName -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1)
     if ($found.Count -gt 0 -and $found[0].Source -and (Test-Path -LiteralPath $found[0].Source -PathType Leaf)) {
       $defaultHome = if ($hasPrivateCodexHome) {

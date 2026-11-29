@@ -56,6 +56,15 @@ def _build_scrim_png(w: int, h: int, dest: Path):
     img.save(dest, "PNG")
 
 
+def _measure_lines(draw: ImageDraw.ImageDraw, lines: List[str], font: ImageFont.FreeTypeFont) -> List[Tuple[int, int, int, int]]:
+    """Return (x_off, y_off, width, height) glyph bounds per line for exact visual centering."""
+    metrics = []
+    for ln in lines:
+        bb = draw.textbbox((0, 0), ln, font=font)
+        metrics.append((bb[0], bb[1], bb[2] - bb[0], bb[3] - bb[1]))
+    return metrics
+
+
 def _build_hook_png(text: str, w: int, h: int, font_path: Path, dest: Path) -> Tuple[int, int]:
     """Render opening hook card at 2x resolution and downsample for razor-sharp Vietnamese text."""
     S = 2
@@ -67,16 +76,12 @@ def _build_hook_png(text: str, w: int, h: int, font_path: Path, dest: Path) -> T
     tmp = Image.new("RGBA", (10, 10))
     td = ImageDraw.Draw(tmp)
     lines = _wrap_text(td, text, font, max_text_w)
-    line_heights, line_widths = [], []
-    for ln in lines:
-        bb = td.textbbox((0, 0), ln, font=font)
-        line_widths.append(bb[2] - bb[0])
-        line_heights.append(bb[3] - bb[1])
+    metrics = _measure_lines(td, lines, font)
 
-    gap = int(18 * S)
-    pad_x, pad_y = int(42 * S), int(28 * S)
-    content_w = max(line_widths) if line_widths else 200
-    content_h = sum(line_heights) + gap * max(0, len(lines) - 1)
+    gap = int(20 * S)
+    pad_x, pad_y = int(42 * S), int(30 * S)
+    content_w = max((m[2] for m in metrics), default=200)
+    content_h = sum(m[3] for m in metrics) + gap * max(0, len(lines) - 1)
     card_w = min(int((w - 100) * S), content_w + pad_x * 2)
     card_h = content_h + pad_y * 2
 
@@ -86,16 +91,17 @@ def _build_hook_png(text: str, w: int, h: int, font_path: Path, dest: Path) -> T
     d.rounded_rectangle(rect, radius=28 * S, fill=(4, 14, 34, 212), outline=(112, 239, 255, 145), width=2 * S)
 
     y = 8 + pad_y
-    for ln, lw, lh in zip(lines, line_widths, line_heights):
-        x = 8 + (card_w - lw) // 2
-        d.text((x + 2, y + 3), ln, font=font, fill=(0, 0, 0, 175))
-        d.text((x, y), ln, font=font, fill=(255, 255, 255, 255))
+    for ln, (bx, by, lw, lh) in zip(lines, metrics):
+        x = 8 + (card_w - lw) // 2 - bx
+        dy = y - by
+        d.text((x + 2, dy + 3), ln, font=font, fill=(0, 0, 0, 175))
+        d.text((x, dy), ln, font=font, fill=(255, 255, 255, 255))
         y += lh + gap
 
     final = canvas.resize((canvas.width // S, canvas.height // S), Image.Resampling.LANCZOS)
     final.save(dest, "PNG")
     pos_x = (w - final.width) // 2
-    pos_y = int(h * (0.11 if is_land else 0.12))
+    pos_y = int(h * (0.075 if is_land else 0.068))
     return pos_x, pos_y
 
 
@@ -110,16 +116,12 @@ def _build_subtitle_png(text: str, w: int, h: int, font_path: Path, dest: Path) 
     tmp = Image.new("RGBA", (10, 10))
     td = ImageDraw.Draw(tmp)
     lines = _wrap_text(td, text, font, max_text_w)
-    line_heights, line_widths = [], []
-    for ln in lines:
-        bb = td.textbbox((0, 0), ln, font=font)
-        line_widths.append(bb[2] - bb[0])
-        line_heights.append(bb[3] - bb[1])
+    metrics = _measure_lines(td, lines, font)
 
-    gap = int(12 * S)
-    pad_x, pad_y = int(34 * S), int(18 * S)
-    content_w = max(line_widths) if line_widths else 120
-    content_h = sum(line_heights) + gap * max(0, len(lines) - 1)
+    gap = int(14 * S)
+    pad_x, pad_y = int(34 * S), int(20 * S)
+    content_w = max((m[2] for m in metrics), default=120)
+    content_h = sum(m[3] for m in metrics) + gap * max(0, len(lines) - 1)
     pill_w = min(int((w - 80) * S), content_w + pad_x * 2)
     pill_h = content_h + pad_y * 2
     radius = min(pill_h // 2, 34 * S)
@@ -130,10 +132,11 @@ def _build_subtitle_png(text: str, w: int, h: int, font_path: Path, dest: Path) 
     d.rounded_rectangle(rect, radius=radius, fill=(2, 10, 22, 222), outline=(255, 255, 255, 48), width=S)
 
     y = 6 + pad_y
-    for ln, lw, lh in zip(lines, line_widths, line_heights):
-        x = 6 + (pill_w - lw) // 2
-        d.text((x + 1, y + 2), ln, font=font, fill=(0, 0, 0, 170))
-        d.text((x, y), ln, font=font, fill=(255, 255, 255, 255))
+    for ln, (bx, by, lw, lh) in zip(lines, metrics):
+        x = 6 + (pill_w - lw) // 2 - bx
+        dy = y - by
+        d.text((x + 1, dy + 2), ln, font=font, fill=(0, 0, 0, 170))
+        d.text((x, dy), ln, font=font, fill=(255, 255, 255, 255))
         y += lh + gap
 
     final = canvas.resize((canvas.width // S, canvas.height // S), Image.Resampling.LANCZOS)
@@ -144,24 +147,45 @@ def _build_subtitle_png(text: str, w: int, h: int, font_path: Path, dest: Path) 
     return pos_x, pos_y
 
 
+def _split_clause_chunks(clause: str, max_words: int) -> List[str]:
+    words = clause.strip().split()
+    if not words:
+        return []
+    if len(words) <= max_words:
+        return [" ".join(words)]
+    num_chunks = (len(words) + max_words - 1) // max_words
+    base_sz = len(words) // num_chunks
+    extra = len(words) % num_chunks
+    chunks, pos = [], 0
+    for ci in range(num_chunks):
+        sz = base_sz + (1 if ci < extra else 0)
+        chunks.append(" ".join(words[pos:pos + sz]))
+        pos += sz
+    return chunks
+
+
 def _split_short_cues(cues: list, max_words: int = 6) -> list:
-    """Split long sentence cues into punchy 5-6 word TikTok-style chunks synced proportionally."""
+    """Split long sentence cues on natural punctuation first, then balanced 5-6 word chunks."""
+    import re
+
     out = []
     for a, b, text in cues:
-        words = (text or "").strip().split()
-        if len(words) <= max_words:
-            if words:
-                out.append((a, b, " ".join(words)))
+        clean = (text or "").strip()
+        if not clean:
             continue
-        # Balance chunk sizes cleanly (e.g. 11 words -> 6 + 5, 14 words -> 5 + 5 + 4)
-        num_chunks = (len(words) + max_words - 1) // max_words
-        base_sz = len(words) // num_chunks
-        extra = len(words) % num_chunks
-        chunks, pos = [], 0
-        for ci in range(num_chunks):
-            sz = base_sz + (1 if ci < extra else 0)
-            chunks.append(" ".join(words[pos:pos + sz]))
-            pos += sz
+        words = clean.split()
+        if len(words) <= max_words:
+            out.append((a, b, " ".join(words)))
+            continue
+        # Prefer natural Vietnamese clause breaks (comma, semicolon, dash) before word-count chunking
+        clauses = [c.strip() for c in re.split(r"(?<=[,;:])\s+", clean) if c.strip()]
+        chunks: List[str] = []
+        for clause in clauses:
+            cwords = clause.split()
+            if len(cwords) <= max_words + 1:
+                chunks.append(" ".join(cwords))
+            else:
+                chunks.extend(_split_clause_chunks(clause, max_words))
         weights = [max(1, len(c)) for c in chunks]
         total_w = sum(weights)
         cur = a

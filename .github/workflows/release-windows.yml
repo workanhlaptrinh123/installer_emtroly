@@ -55,6 +55,102 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Building version $version"
 
+      - name: Resolve OpenClaw runtime version
+        id: openclaw
+        shell: powershell
+        run: |
+          $line = Get-Content -LiteralPath MANIFEST.txt | Where-Object { $_ -match '^openclaw=' } | Select-Object -First 1
+          $openclawVersion = if ($line) { ([string]$line).Substring(9).Trim() } else { '' }
+          if ($openclawVersion -notmatch '^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$') { throw "Invalid OpenClaw version: $openclawVersion" }
+          $archiveName = "openclaw-runtime-$openclawVersion-win-x64.tar.gz"
+          "version=$openclawVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "archive=$archiveName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Packaging OpenClaw $openclawVersion"
+
+      - name: Set up Node.js 24.21.0
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+
+      - name: Prepare OpenClaw runtime cache directory
+        shell: powershell
+        run: New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+
+      - name: Restore cached OpenClaw runtime
+        id: openclaw-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            release-assets/${{ steps.openclaw.outputs.archive }}
+            release-assets/${{ steps.openclaw.outputs.archive }}.sha256
+          key: openclaw-${{ steps.openclaw.outputs.version }}-node-24.21.0-win-x64
+
+      - name: Build OpenClaw runtime archive on cache miss
+        if: steps.openclaw-cache.outputs.cache-hit != 'true'
+        shell: powershell
+        env:
+          OPENCLAW_VERSION: ${{ steps.openclaw.outputs.version }}
+          OPENCLAW_ARCHIVE: ${{ steps.openclaw.outputs.archive }}
+        run: |
+          $stage = Join-Path $PWD '.openclaw-runtime-stage'
+          if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          & npm.cmd init -y --prefix $stage
+          if ($LASTEXITCODE -ne 0) { throw 'npm init for the OpenClaw staging directory failed.' }
+          & npm.cmd install --prefix $stage --no-package-lock --ignore-scripts "openclaw@$env:OPENCLAW_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw "npm install openclaw@$env:OPENCLAW_VERSION failed" }
+          $postinstall = Join-Path $stage 'node_modules\openclaw\scripts\postinstall-bundled-plugins.mjs'
+          if (-not (Test-Path -LiteralPath $postinstall -PathType Leaf)) { throw 'Bundled plugin installer missing from staged OpenClaw runtime.' }
+          & node.exe $postinstall
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled OpenClaw plugin installation failed.' }
+          $cli = Join-Path $stage 'node_modules\openclaw\openclaw.mjs'
+          $pkg = Join-Path $stage 'node_modules\openclaw\package.json'
+          $bin = Join-Path $stage 'node_modules\.bin\openclaw.cmd'
+          foreach ($required in @($cli, $pkg, $bin)) { if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Missing staged OpenClaw artifact: $required" } }
+          & node.exe $cli --version
+          if ($LASTEXITCODE -ne 0) { throw 'Staged OpenClaw --version check failed.' }
+          $archive = Join-Path $PWD ('release-assets\' + $env:OPENCLAW_ARCHIVE)
+          & tar.exe -czf $archive -C $stage node_modules package.json
+          if ($LASTEXITCODE -ne 0) { throw 'OpenClaw runtime tar creation failed.' }
+          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $env:OPENCLAW_ARCHIVE" | Set-Content -LiteralPath ($archive + '.sha256') -Encoding ascii
+          Remove-Item -LiteralPath $stage -Recurse -Force
+
+      - name: Verify OpenClaw runtime archive
+        shell: powershell
+        env:
+          OPENCLAW_VERSION: ${{ steps.openclaw.outputs.version }}
+          OPENCLAW_ARCHIVE: ${{ steps.openclaw.outputs.archive }}
+        run: |
+          $archive = Join-Path $PWD ('release-assets\' + $env:OPENCLAW_ARCHIVE)
+          $shaFile = $archive + '.sha256'
+          if (-not (Test-Path -LiteralPath $archive -PathType Leaf) -or -not (Test-Path -LiteralPath $shaFile -PathType Leaf)) { throw 'Cached OpenClaw runtime archive is incomplete.' }
+          $expected = ([regex]::Match((Get-Content -LiteralPath $shaFile -Raw), '(?i)\b([a-f0-9]{64})\b')).Groups[1].Value.ToLowerInvariant()
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (-not $expected -or $actual -ne $expected) { throw "OpenClaw runtime SHA-256 mismatch (expected $expected, got $actual)." }
+          $probe = Join-Path $PWD '.openclaw-runtime-probe'
+          if (Test-Path -LiteralPath $probe) { Remove-Item -LiteralPath $probe -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $probe | Out-Null
+          & tar.exe -xzf $archive -C $probe
+          if ($LASTEXITCODE -ne 0) { throw 'Cached OpenClaw runtime extraction failed.' }
+          & node.exe (Join-Path $probe 'node_modules\openclaw\openclaw.mjs') --version
+          if ($LASTEXITCODE -ne 0) { throw 'Cached OpenClaw runtime --version check failed.' }
+          Remove-Item -LiteralPath $probe -Recurse -Force
+
+      - name: Download and package Codex Extension asset
+        shell: powershell
+        run: |
+          $source = Get-Content -LiteralPath windows-installer\install-antigravity-codex.ps1 -Raw
+          $version = ([regex]::Match($source, "\$extensionVersion\s*=\s*'([^']+)'")).Groups[1].Value
+          $url = ([regex]::Match($source, "\$extensionUrl\s*=\s*'([^']+)'")).Groups[1].Value
+          $hash = ([regex]::Match($source, "\$extensionHash\s*=\s*'([^']+)'")).Groups[1].Value.ToLowerInvariant()
+          if (-not $version -or -not $url -or $hash -notmatch '^[a-f0-9]{64}$') { throw 'Unable to resolve pinned Codex Extension metadata.' }
+          $asset = Join-Path $PWD "release-assets\codex-extension-$version-win32-x64.vsix"
+          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $asset -TimeoutSec 1800
+          $actual = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $hash) { Remove-Item -LiteralPath $asset -Force; throw "Codex Extension SHA-256 mismatch (expected $hash, got $actual)." }
+          "$actual  $(Split-Path -Leaf $asset)" | Set-Content -LiteralPath ($asset + '.sha256') -Encoding ascii
+
       - name: Run installer tests
         run: |
           python -m unittest discover -s windows-installer -p 'test_*.py'
@@ -152,6 +248,10 @@ jobs:
             EmTroLy-Setup.exe.sha256
             native-full-bundle.tar.gz
             native-full-bundle.sha256
+            release-assets/${{ steps.openclaw.outputs.archive }}
+            release-assets/${{ steps.openclaw.outputs.archive }}.sha256
+            release-assets/codex-extension-*.vsix
+            release-assets/codex-extension-*.vsix.sha256
             MANIFEST.txt
           if-no-files-found: error
 
@@ -172,6 +272,10 @@ jobs:
             EmTroLy-Setup.exe.sha256 \
             native-full-bundle.tar.gz \
             native-full-bundle.sha256 \
+            release-assets/${{ steps.openclaw.outputs.archive }} \
+            release-assets/${{ steps.openclaw.outputs.archive }}.sha256 \
+            release-assets/codex-extension-*.vsix \
+            release-assets/codex-extension-*.vsix.sha256 \
             MANIFEST.txt
           gh release edit "$GITHUB_REF_NAME" --latest
 
