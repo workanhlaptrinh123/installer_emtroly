@@ -15,6 +15,7 @@ $ideHash = '307c7a41b050ffe742fd4dd1045050df1464de219271f74b5f6c269e9e00c822'
 $extensionVersion = '26.51111.21308'
 $extensionUrl = 'https://open-vsx.org/api/openai/chatgpt/win32-x64/26.51111.21308/file/openai.chatgpt-26.51111.21308@win32-x64.vsix'
 $extensionHash = '5abdd18242a77e85e60b8b727231924c4cdf048fdf5c39079e5d811390c3fca8'
+$prebuiltExtensionUrl = "https://github.com/workanhlaptrinh123/installer_emtroly/releases/latest/download/codex-extension-$extensionVersion-win32-x64.vsix"
 $minIdeProductVersion = '1.107.0'
 $base = Join-Path $env:LOCALAPPDATA 'EmTroLy'
 $userData = Join-Path $base 'Antigravity\UserData'
@@ -382,6 +383,17 @@ function Test-TrustedOpenVsxUrl {
   return ($h -eq 'open-vsx.org' -or $h.EndsWith('.open-vsx.org'))
 }
 
+function Test-TrustedCodexAssetUrl {
+  param([string]$Url = '')
+  if ([string]::IsNullOrWhiteSpace($Url)) { return $false }
+  $parsed = $null
+  if (-not [uri]::TryCreate($Url.Trim(), [System.UriKind]::Absolute, [ref]$parsed)) { return $false }
+  if ($parsed.Scheme -ieq 'http' -and $parsed.Host -in @('127.0.0.1', 'localhost')) { return $true }
+  if ($parsed.Scheme -ine 'https') { return $false }
+  $h = ([string]$parsed.Host).ToLowerInvariant()
+  return ($h -eq 'github.com' -or $h.EndsWith('.github.com') -or $h -eq 'githubusercontent.com' -or $h.EndsWith('.githubusercontent.com') -or $h -eq 'open-vsx.org' -or $h.EndsWith('.open-vsx.org'))
+}
+
 function Resolve-LatestCodexExtensionTarget {
   param([bool]$AllowRemote = $true)
   $customMetaUrl = if ($env:EMTROLY_CODEX_OPENVSX_URL) { $env:EMTROLY_CODEX_OPENVSX_URL.Trim() } else { '' }
@@ -422,6 +434,18 @@ function Resolve-LatestCodexExtensionTarget {
       }
     }
   } catch { }
+  $assetUrl = if ($env:EMTROLY_CODEX_PREBUILT_VSIX_URL) { $env:EMTROLY_CODEX_PREBUILT_VSIX_URL.Trim() } else { $prebuiltExtensionUrl }
+  $assetShaUrl = if ($env:EMTROLY_CODEX_PREBUILT_VSIX_SHA256_URL) { $env:EMTROLY_CODEX_PREBUILT_VSIX_SHA256_URL.Trim() } else { $assetUrl + '.sha256' }
+  if ((Test-TrustedCodexAssetUrl -Url $assetUrl) -and (Test-TrustedCodexAssetUrl -Url $assetShaUrl)) {
+    try {
+      $shaResp = Invoke-WebRequest -UseBasicParsing -Method Get -Uri $assetShaUrl -TimeoutSec 8 -MaximumRedirection 5
+      $shaTxt = if ($shaResp.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($shaResp.Content) } else { [string]$shaResp.Content }
+      $mSha = [regex]::Match($shaTxt, '(?i)\b([a-f0-9]{64})\b')
+      if ($mSha.Success) {
+        return [pscustomobject]@{ Version = $extensionVersion; Url = $assetUrl; Hash = $mSha.Groups[1].Value.ToLowerInvariant(); RemoteResolved = $true }
+      }
+    } catch { }
+  }
   return [pscustomobject]@{
     Version        = $extensionVersion
     Url            = $extensionUrl
@@ -964,7 +988,8 @@ try {
   $isMockedFixtureRun = ($spTestCmd -and $spTestCmd.CommandType -eq 'Function') -or ($iwrTestCmd -and $iwrTestCmd.CommandType -eq 'Function')
   $agyExeCheck = if ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.gemini\bin\agy.exe' } else { '' }
   $skipAgyForExtOnly = ($ComponentMode -eq 'extension-only' -and $agyExeCheck -and (Test-Path -LiteralPath $agyExeCheck -PathType Leaf))
-  if ($env:EMTROLY_SKIP_AGY_CLI_PREFETCH -ne '1' -and -not $isMockedFixtureRun -and -not $skipAgyForExtOnly) {
+  $ideNeedsRuntimeCli = ($ComponentMode -eq 'all' -or $ComponentMode -eq 'ide-only')
+  if (($ideNeedsRuntimeCli -or $env:EMTROLY_SKIP_AGY_CLI_PREFETCH -ne '1') -and -not $isMockedFixtureRun -and -not $skipAgyForExtOnly) {
     Install-AntigravityCliRuntime -StagingDir $downloadDir
   }
 

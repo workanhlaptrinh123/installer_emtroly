@@ -114,9 +114,9 @@ function Ensure-AutoHealCodexBinary {
       return $found.Executable
     }
   }
-  foreach ($cmdName in @('codex.exe', 'codex.cmd')) {
+  foreach ($cmdName in @('codex.cmd', 'codex.exe')) {
     $cmd = @(Get-Command $cmdName -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1)
-    if ($cmd.Count -gt 0 -and $cmd[0].Source -and (Test-EmTroLyCodexBinaryRunnable -Executable $cmd[0].Source)) {
+    if ($cmd.Count -gt 0 -and $cmd[0].Source -and $cmd[0].Source -notmatch '(?i)\\(?:\.antigravity-ide|\.vscode)\\extensions\\' -and (Test-EmTroLyCodexBinaryRunnable -Executable $cmd[0].Source)) {
       return $cmd[0].Source
     }
   }
@@ -192,6 +192,11 @@ function Ensure-AutoHealCodexBinary {
         if ($npmCmd.Count -gt 0 -and $npmCmd[0].Source) { $npmCmdPath = $npmCmd[0].Source }
       } catch { }
     }
+  }
+  # The bundled installer owns the bounded npm/SChannel retry path. If a staged
+  # payload lacks that bridge, fail fast instead of starting an unbounded npm job.
+  if (-not $PayloadRoot -or -not (Test-Path -LiteralPath (Join-Path $PayloadRoot 'native\openclaw-npm.ps1') -PathType Leaf)) {
+    return ''
   }
   if (-not $npmCmdPath) { return '' }
 

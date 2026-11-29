@@ -755,6 +755,10 @@ requires_openai_auth = true
       $wantIde = ('antigravity-ide' -in $requestedComponents)
       $wantExt = ('codex-extension' -in $requestedComponents)
       $wantAgyCli = ('antigravity-cli' -in $requestedComponents)
+      $editorInstallerPath = Join-Path $PayloadRoot 'windows-installer\install-antigravity-codex.ps1'
+      if ($wantIde -and (Test-Path -LiteralPath $editorInstallerPath -PathType Leaf) -and $modSnapNow -and $modSnapNow.PSObject.Properties['AntigravityCliReady'] -and -not $modSnapNow.AntigravityCliReady) {
+        $wantAgyCli = $true
+      }
       if ($wantIde -or $wantExt -or $wantAgyCli) { $stage = 'editor' }
       if (-not $forceReinstall -and $modSnapNow) {
         if ($wantIde -and $modSnapNow.AntigravityInstalled) {
@@ -782,7 +786,7 @@ requires_openai_auth = true
           ))
           if ($ideAtLatest) {
             $dispIdeVer = if ($ideVerCur) { "v$ideVerCur" } else { "v$ideProdCur" }
-            if ($env:EMTROLY_SKIP_AGY_CLI_PREFETCH -ne '1' -and -not ($modSnapNow.PSObject.Properties['AntigravityCliReady'] -and $modSnapNow.AntigravityCliReady)) {
+            if ((Test-Path -LiteralPath $editorInstallerPath -PathType Leaf) -and -not ($modSnapNow.PSObject.Properties['AntigravityCliReady'] -and $modSnapNow.AntigravityCliReady)) {
               $wantAgyCli = $true
             }
             if (-not $wantExt) { & $syncCodexConfigAndShortcut }

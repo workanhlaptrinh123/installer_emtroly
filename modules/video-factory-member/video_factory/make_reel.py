@@ -41,8 +41,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 OPENCLAW_DIR = ROOT.parent
-OUTBOUND_DIR = OPENCLAW_DIR / "media" / "outbound"
-CACHE_DIR = ROOT / ".cache"
+WORK_DIR = Path(os.environ.get("VIDEO_FACTORY_WORK_DIR", "") or ROOT).resolve()
+OUTBOUND_DIR = Path(
+    os.environ.get("VIDEO_FACTORY_OUTBOUND_DIR", "") or (OPENCLAW_DIR / "media" / "outbound")
+).resolve()
+CACHE_DIR = WORK_DIR / ".cache"
 PRONUNCIATION_FILE = ROOT / "config" / "pronunciation.json"
 
 IMAGE_URL = "https://codex.anhlaptrinh.vn/v1/images/generations"
@@ -73,11 +76,49 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _candidate_bin_dirs() -> list:
+    dirs = []
+    home_openclaw = Path.home() / "openclaw"
+    for base in (OPENCLAW_DIR, home_openclaw):
+        dirs.append(base / "tools")
+        inst = base / "installer-instance.json"
+        if inst.is_file():
+            try:
+                data = json.loads(inst.read_text(encoding="utf-8-sig"))
+                for key in ("ffmpeg", "ffprobe", "ffmpegPath", "binDir"):
+                    val = str(data.get(key) or "").strip()
+                    if val:
+                        p = Path(val)
+                        dirs.append(p.parent if p.suffix else p)
+            except Exception:
+                pass
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app:
+        deps = Path(local_app) / "MemberInstaller" / "dependencies"
+        if deps.is_dir():
+            for ff_bin in sorted(deps.glob("ffmpeg-*/bin"), reverse=True):
+                dirs.append(ff_bin)
+        dirs.append(Path(local_app) / "Microsoft" / "WinGet" / "Links")
+    if os.name == "nt":
+        dirs.append(Path(r"C:\ffmpeg\bin"))
+    else:
+        dirs.extend([Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin")])
+    return dirs
+
+
 def find_bin(name: str) -> str:
     found = shutil.which(name)
     if found:
         return found
-    raise RuntimeError(f"Required binary not found on PATH: {name}")
+    exe_names = [f"{name}.exe", f"{name}.cmd", name] if os.name == "nt" else [name]
+    for d in _candidate_bin_dirs():
+        if not d or not d.is_dir():
+            continue
+        for exe in exe_names:
+            cand = d / exe
+            if cand.is_file():
+                return str(cand)
+    raise RuntimeError(f"Required binary not found on PATH or standard EmTroLy paths: {name}")
 
 
 def ffprobe_info(path: Path) -> dict:
@@ -97,11 +138,14 @@ def load_codex_api_key() -> str:
     key = os.environ.get("TOKEN_CODEX_API_KEY", "").strip()
     if key:
         return key
-    secret_file = OPENCLAW_DIR / "member-provider.secret"
-    if secret_file.is_file():
-        key = secret_file.read_text(encoding="utf-8-sig").strip()
-        if key:
-            return key
+    for secret_file in (
+        OPENCLAW_DIR / "member-provider.secret",
+        Path.home() / "openclaw" / "member-provider.secret",
+    ):
+        if secret_file.is_file():
+            key = secret_file.read_text(encoding="utf-8-sig").strip()
+            if key:
+                return key
     env_file = ROOT / ".env"
     if env_file.is_file():
         for line in env_file.read_text(encoding="utf-8-sig").splitlines():
@@ -320,7 +364,11 @@ def generate_ai_image(prompt: str, dest_png: Path, api_key: str, preset: dict) -
             req = urllib.request.Request(
                 IMAGE_URL,
                 data=body,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                    "User-Agent": "OpenClawVideoFactory/1.0",
+                },
             )
             with urllib.request.urlopen(req, timeout=300) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
@@ -328,17 +376,26 @@ def generate_ai_image(prompt: str, dest_png: Path, api_key: str, preset: dict) -
             if item.get("b64_json"):
                 raw = base64.b64decode(item["b64_json"])
             else:
-                with urllib.request.urlopen(item["url"], timeout=120) as img_resp:
+                img_req = urllib.request.Request(item["url"], headers={"User-Agent": "OpenClawVideoFactory/1.0"})
+                with urllib.request.urlopen(img_req, timeout=120) as img_resp:
                     raw = img_resp.read()
             if len(raw) < 10000:
                 raise ValueError("Generated image too small")
             cached.write_bytes(raw)
             shutil.copy2(cached, dest_png)
             return dest_png
+        except urllib.error.HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="replace")[:300]
+            except Exception:
+                pass
+            last_err = RuntimeError(f"HTTP {exc.code}: {err_body or exc.reason}")
+            if exc.code in (400, 401, 403):
+                break
+            time.sleep(3 + 4 * attempt)
         except Exception as exc:
             last_err = exc
-            if isinstance(exc, urllib.error.HTTPError) and exc.code in (400, 401, 403):
-                break
             time.sleep(3 + 4 * attempt)
     raise RuntimeError(f"AI image generation failed: {last_err}")
 
@@ -508,8 +565,8 @@ def build_reel(script_path: Path) -> dict:
         import sys
         from reuse_composition import render
         return render(sys.modules[__name__], script, slug)
-    ws = ROOT / "workspaces" / slug
-    out_dir = ROOT / "output" / slug
+    ws = WORK_DIR / "workspaces" / slug
+    out_dir = WORK_DIR / "output" / slug
     if ws.exists():
         shutil.rmtree(ws)
     (ws / "input").mkdir(parents=True, exist_ok=True)

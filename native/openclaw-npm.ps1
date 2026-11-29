@@ -1484,10 +1484,14 @@ function Invoke-EmTroLyNpmAttempt {
 function Test-OpenClawRuntimeArtifacts {
   param([Parameter(Mandatory=$true)][string]$RuntimeDir)
   $pkgJson = Join-Path $RuntimeDir 'node_modules\openclaw\package.json'
+  $openClawMjs = Join-Path $RuntimeDir 'node_modules\openclaw\openclaw.mjs'
   $binCmd = Join-Path $RuntimeDir 'node_modules\.bin\openclaw.cmd'
   $missing = @()
   if (-not (Test-Path -LiteralPath $pkgJson -PathType Leaf) -or (Get-Item -LiteralPath $pkgJson -ErrorAction SilentlyContinue).Length -le 0) {
     $missing += $pkgJson
+  }
+  if (-not (Test-Path -LiteralPath $openClawMjs -PathType Leaf) -or (Get-Item -LiteralPath $openClawMjs -ErrorAction SilentlyContinue).Length -le 0) {
+    $missing += $openClawMjs
   }
   if (-not (Test-Path -LiteralPath $binCmd -PathType Leaf) -or (Get-Item -LiteralPath $binCmd -ErrorAction SilentlyContinue).Length -le 0) {
     $missing += $binCmd
@@ -1496,7 +1500,249 @@ function Test-OpenClawRuntimeArtifacts {
     Ok              = ($missing.Count -eq 0)
     Missing         = $missing
     PackageJsonPath = $pkgJson
+    OpenClawMjsPath = $openClawMjs
     OpenClawCmdPath = $binCmd
+  }
+}
+
+function Test-TrustedOpenClawRuntimeUrl {
+  param([string]$Url = '')
+  if ([string]::IsNullOrWhiteSpace($Url)) { return $false }
+  $parsed = $null
+  if (-not [uri]::TryCreate($Url.Trim(), [System.UriKind]::Absolute, [ref]$parsed)) { return $false }
+  $hostName = ([string]$parsed.Host).ToLowerInvariant()
+  if ($parsed.Scheme -ieq 'http' -and $hostName -in @('127.0.0.1', 'localhost') -and $env:EMTROLY_PREBUILT_RUNTIME_ALLOW_LOOPBACK -eq '1') {
+    return $true
+  }
+  if ($parsed.Scheme -ine 'https') { return $false }
+  if ($hostName -eq 'github.com' -or $hostName.EndsWith('.github.com') -or
+      $hostName -eq 'githubusercontent.com' -or $hostName.EndsWith('.githubusercontent.com')) {
+    return $true
+  }
+  $configured = @()
+  if ($env:EMTROLY_PREBUILT_RUNTIME_ALLOWED_HOSTS) {
+    $configured = @($env:EMTROLY_PREBUILT_RUNTIME_ALLOWED_HOSTS -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ })
+  }
+  foreach ($allowed in $configured) {
+    if ($hostName -eq $allowed -or $hostName.EndsWith('.' + $allowed)) { return $true }
+  }
+  return $false
+}
+
+function Get-EmTroLyFileSha256 {
+  param([Parameter(Mandatory=$true)][string]$Path)
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $stream = $null
+  try {
+    $stream = [IO.File]::OpenRead($Path)
+    return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+  } finally {
+    if ($stream) { $stream.Dispose() }
+    $sha.Dispose()
+  }
+}
+
+function Get-PrebuiltOpenClawRuntimeTarget {
+  param([Parameter(Mandatory=$true)][string]$OpenClawVersion)
+  $archiveName = "openclaw-runtime-$OpenClawVersion-win-x64.tar.gz"
+  $customUrl = if ($env:EMTROLY_PREBUILT_RUNTIME_URL) { $env:EMTROLY_PREBUILT_RUNTIME_URL.Trim() } else { '' }
+  $url = if ($customUrl) {
+    $customUrl
+  } else {
+    "https://github.com/workanhlaptrinh123/installer_emtroly/releases/latest/download/$archiveName"
+  }
+  $shaUrl = if ($env:EMTROLY_PREBUILT_RUNTIME_SHA256_URL) {
+    $env:EMTROLY_PREBUILT_RUNTIME_SHA256_URL.Trim()
+  } else {
+    $url + '.sha256'
+  }
+  return [pscustomobject]@{ ArchiveName = $archiveName; Url = $url; ShaUrl = $shaUrl }
+}
+
+function Get-PrebuiltOpenClawRuntimeSha256 {
+  param([Parameter(Mandatory=$true)][string]$Url)
+  if (-not (Test-TrustedOpenClawRuntimeUrl -Url $Url)) { return '' }
+  try {
+    $response = Invoke-WebRequest -UseBasicParsing -Method Get -Uri $Url -TimeoutSec 30 -MaximumRedirection 5
+    $content = if ($response.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($response.Content) } else { [string]$response.Content }
+    $match = [regex]::Match($content, '(?i)\b([a-f0-9]{64})\b')
+    if ($match.Success) { return $match.Groups[1].Value.ToLowerInvariant() }
+  } catch { }
+  return ''
+}
+
+function Receive-PrebuiltOpenClawRuntimeArchive {
+  param(
+    [Parameter(Mandatory=$true)][string]$Url,
+    [Parameter(Mandatory=$true)][string]$PartPath,
+    [Parameter(Mandatory=$true)][string]$DestinationPath,
+    [Parameter(Mandatory=$true)][string]$ExpectedHash,
+    $StatusCallback = $null
+  )
+  $maxAttempts = if ($env:EMTROLY_PREBUILT_DOWNLOAD_RETRIES -match '^[1-5]$') { [int]$env:EMTROLY_PREBUILT_DOWNLOAD_RETRIES } else { 3 }
+  $lastError = ''
+  for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+    $response = $null
+    $input = $null
+    $output = $null
+    try {
+      $resumeAt = if (Test-Path -LiteralPath $PartPath -PathType Leaf) { [long](Get-Item -LiteralPath $PartPath).Length } else { 0L }
+      $request = [System.Net.HttpWebRequest]::Create([uri]$Url)
+      $request.UserAgent = 'AnhLapTrinh-EmTroLy-Installer/1.0'
+      $request.AllowAutoRedirect = $true
+      $request.MaximumAutomaticRedirections = 8
+      $request.Timeout = if ($env:EMTROLY_PREBUILT_CONNECT_TIMEOUT_MS -match '^[1-9][0-9]*$') { [int]$env:EMTROLY_PREBUILT_CONNECT_TIMEOUT_MS } else { 30000 }
+      $request.ReadWriteTimeout = if ($env:EMTROLY_PREBUILT_READ_TIMEOUT_MS -match '^[1-9][0-9]*$') { [int]$env:EMTROLY_PREBUILT_READ_TIMEOUT_MS } else { 60000 }
+      if ($resumeAt -gt 0) { $request.AddRange($resumeAt) }
+      $response = $request.GetResponse()
+      $statusCode = [int]$response.StatusCode
+      if ($statusCode -ne 200 -and $statusCode -ne 206) { throw "prebuilt-http-$statusCode" }
+      $isPartial = ($statusCode -eq 206 -and $resumeAt -gt 0)
+      $totalBytes = [long]$response.ContentLength
+      $fileMode = if ($isPartial) { [IO.FileMode]::Append } else { [IO.FileMode]::Create }
+      $readTotal = if ($isPartial) { $resumeAt } else { 0L }
+      if (-not $isPartial) { $resumeAt = 0L }
+      $expectedTotal = if ($totalBytes -gt 0) { $resumeAt + $totalBytes } else { 0L }
+      $input = $response.GetResponseStream()
+      $output = New-Object IO.FileStream($PartPath, $fileMode, [IO.FileAccess]::Write, [IO.FileShare]::Read, 262144)
+      $buffer = New-Object byte[] 262144
+      while (($read = $input.Read($buffer, 0, $buffer.Length)) -gt 0) {
+        $output.Write($buffer, 0, $read)
+        $readTotal += $read
+        if ($StatusCallback) {
+          $pct = if ($totalBytes -gt 0) { [Math]::Min(99, [int][Math]::Floor(($readTotal * 100.0) / $(if ($isPartial) { $resumeAt + $totalBytes } else { $totalBytes }))) } else { 0 }
+          $mb = [Math]::Round($readTotal / 1MB, 1)
+          try { & $StatusCallback "Downloading OpenClaw runtime... $pct% ($mb MB)" } catch { }
+        }
+      }
+      $output.Flush()
+      $output.Dispose(); $output = $null
+      $input.Dispose(); $input = $null
+      $response.Close(); $response = $null
+      if ($expectedTotal -gt 0 -and (Get-Item -LiteralPath $PartPath).Length -lt $expectedTotal) {
+        throw 'prebuilt-runtime-download-truncated'
+      }
+      if ((Get-EmTroLyFileSha256 -Path $PartPath) -ine $ExpectedHash) {
+        Remove-Item -LiteralPath $PartPath -Force -ErrorAction SilentlyContinue
+        throw 'prebuilt-runtime-checksum'
+      }
+      Move-Item -LiteralPath $PartPath -Destination $DestinationPath -Force
+      return $true
+    } catch {
+      $lastError = [string]$_.Exception.Message
+      if ($output) { try { $output.Dispose() } catch { } }
+      if ($input) { try { $input.Dispose() } catch { } }
+      if ($response) { try { $response.Close() } catch { } }
+      if ($attempt -lt $maxAttempts) { Start-Sleep -Milliseconds (250 * $attempt) }
+    }
+  }
+  throw ('prebuilt-runtime-download-failed:' + $lastError)
+}
+
+function Expand-PrebuiltOpenClawRuntime {
+  param(
+    [Parameter(Mandatory=$true)][string]$ArchivePath,
+    [Parameter(Mandatory=$true)][string]$RuntimeDir,
+    [Parameter(Mandatory=$true)][string]$OpenClawVersion,
+    $StatusCallback = $null
+  )
+  $tarPath = Join-Path $env:SystemRoot 'System32\tar.exe'
+  if (-not (Test-Path -LiteralPath $tarPath -PathType Leaf)) {
+    $tarCmd = Get-Command tar.exe -ErrorAction SilentlyContinue
+    if ($tarCmd) { $tarPath = $tarCmd.Source }
+  }
+  if (-not (Test-Path -LiteralPath $tarPath -PathType Leaf)) { throw 'prebuilt-runtime-tar-missing' }
+  $parent = Split-Path -Parent $RuntimeDir
+  $staging = Join-Path $parent ('.openclaw-prebuilt-' + [guid]::NewGuid().ToString('N'))
+  try {
+    [void][IO.Directory]::CreateDirectory($staging)
+    $entries = @(& $tarPath -tzf $ArchivePath 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $entries.Count -eq 0) { throw 'prebuilt-runtime-archive-invalid' }
+    foreach ($entryRaw in $entries) {
+      $entry = ([string]$entryRaw).Replace('/', '\').Trim()
+      if ($entry.StartsWith('\') -or $entry.StartsWith('/') -or $entry -match '^[A-Za-z]:') {
+        throw 'prebuilt-runtime-unsafe-archive'
+      }
+      $entry = $entry.TrimStart('.\')
+      if ([string]::IsNullOrWhiteSpace($entry) -or $entry -match '(^|\\)\.\.(\\|$)' -or [IO.Path]::IsPathRooted($entry) -or $entry -match '^[A-Za-z]:') {
+        throw 'prebuilt-runtime-unsafe-archive'
+      }
+    }
+    & $tarPath -xzf $ArchivePath -C $staging 2>$null
+    if ($LASTEXITCODE -ne 0) { throw 'prebuilt-runtime-extract-failed' }
+    $stagedRuntime = Test-OpenClawRuntimeArtifacts -RuntimeDir $staging
+    if (-not $stagedRuntime.Ok) { throw 'prebuilt-runtime-artifacts-missing' }
+    $package = Get-Content -LiteralPath $stagedRuntime.PackageJsonPath -Raw | ConvertFrom-Json
+    if ([string]$package.version -ne $OpenClawVersion) { throw 'prebuilt-runtime-version-mismatch' }
+    $nodeCmd = @(Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1)
+    if ($nodeCmd.Count -eq 0) { throw 'prebuilt-runtime-node-missing' }
+    $versionOutput = (& $nodeCmd[0].Source $stagedRuntime.OpenClawMjsPath '--version' 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($versionOutput)) { throw 'prebuilt-runtime-version-check-failed' }
+    [void][IO.Directory]::CreateDirectory($RuntimeDir)
+    foreach ($name in @('node_modules', 'package.json')) {
+      $target = Join-Path $RuntimeDir $name
+      if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue }
+      $source = Join-Path $staging $name
+      if (-not (Test-Path -LiteralPath $source)) { throw 'prebuilt-runtime-artifacts-missing' }
+      Move-Item -LiteralPath $source -Destination $target -Force
+    }
+    if ($StatusCallback) { try { & $StatusCallback "OpenClaw runtime $OpenClawVersion installed from prebuilt cache." } catch { } }
+    return $true
+  } finally {
+    if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+}
+
+function Install-PrebuiltOpenClawRuntime {
+  param(
+    [Parameter(Mandatory=$true)][string]$RuntimeDir,
+    [Parameter(Mandatory=$true)][string]$OpenClawRoot,
+    [Parameter(Mandatory=$true)][string]$OpenClawVersion,
+    $StatusCallback = $null,
+    $LogCallback = $null
+  )
+  $target = Get-PrebuiltOpenClawRuntimeTarget -OpenClawVersion $OpenClawVersion
+  if (-not (Test-TrustedOpenClawRuntimeUrl -Url $target.Url)) {
+    if ($LogCallback) { try { & $LogCallback 'Prebuilt OpenClaw runtime URL is not trusted; using npm fallback.' } catch { } }
+    return [pscustomobject]@{ Success = $false; UsedNodeExe = ''; Reason = 'untrusted-url' }
+  }
+  $cacheRoot = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'MemberInstaller\dependencies' } else { Join-Path $OpenClawRoot 'prebuilt-cache' }
+  [void][IO.Directory]::CreateDirectory($cacheRoot)
+  $archivePath = Join-Path $cacheRoot $target.ArchiveName
+  $partPath = $archivePath + '.part'
+  $shaPath = $archivePath + '.sha256'
+  $expectedHash = ''
+  if (Test-Path -LiteralPath $shaPath -PathType Leaf) {
+    $localSha = [regex]::Match([IO.File]::ReadAllText($shaPath), '(?i)\b([a-f0-9]{64})\b')
+    if ($localSha.Success) { $expectedHash = $localSha.Groups[1].Value.ToLowerInvariant() }
+  }
+  if (-not $expectedHash) {
+    $expectedHash = Get-PrebuiltOpenClawRuntimeSha256 -Url $target.ShaUrl
+    if ($expectedHash) { [IO.File]::WriteAllText($shaPath, "$expectedHash  $($target.ArchiveName)`n", [Text.UTF8Encoding]::new($false)) }
+  }
+  if (-not $expectedHash) {
+    if ($LogCallback) { try { & $LogCallback 'Prebuilt OpenClaw runtime checksum is unavailable; using npm fallback.' } catch { } }
+    return [pscustomobject]@{ Success = $false; UsedNodeExe = ''; Reason = 'checksum-unavailable' }
+  }
+  try {
+    $archiveReady = (Test-Path -LiteralPath $archivePath -PathType Leaf) -and ((Get-EmTroLyFileSha256 -Path $archivePath) -ieq $expectedHash)
+    if (-not $archiveReady) {
+      if (Test-Path -LiteralPath $archivePath -PathType Leaf) { Remove-Item -LiteralPath $archivePath -Force -ErrorAction SilentlyContinue }
+      if ($StatusCallback) { try { & $StatusCallback "Downloading OpenClaw runtime $OpenClawVersion..." } catch { } }
+      [void](Receive-PrebuiltOpenClawRuntimeArchive -Url $target.Url -PartPath $partPath -DestinationPath $archivePath -ExpectedHash $expectedHash -StatusCallback $StatusCallback)
+    }
+    if (-not (Expand-PrebuiltOpenClawRuntime -ArchivePath $archivePath -RuntimeDir $RuntimeDir -OpenClawVersion $OpenClawVersion -StatusCallback $StatusCallback)) {
+      throw 'prebuilt-runtime-extract-failed'
+    }
+    $nodeCmd = @(Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1)
+    return [pscustomobject]@{ Success = $true; UsedNodeExe = if ($nodeCmd.Count -gt 0) { $nodeCmd[0].Source } else { '' }; Prebuilt = $true; Archive = $archivePath }
+  } catch {
+    if ((Test-Path -LiteralPath $partPath -PathType Leaf) -and $_.Exception.Message -match 'checksum') { Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue }
+    foreach ($partial in @((Join-Path $RuntimeDir 'node_modules'), (Join-Path $RuntimeDir 'package.json'))) {
+      if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    if ($LogCallback) { try { & $LogCallback "Prebuilt OpenClaw runtime failed ($($_.Exception.Message)); using npm fallback." } catch { } }
+    return [pscustomobject]@{ Success = $false; UsedNodeExe = ''; Reason = [string]$_.Exception.Message }
   }
 }
 
@@ -1796,6 +2042,17 @@ function Invoke-OpenClawNpmInstall {
   $resolvedLogsDir = if (-not [string]::IsNullOrWhiteSpace($LogsDir)) { $LogsDir } else { Join-Path $OpenClawRoot 'logs' }
   $resolvedCacheRoot = if (-not [string]::IsNullOrWhiteSpace($NpmCacheRoot)) { $NpmCacheRoot } else { Join-Path $OpenClawRoot 'npm-cache' }
 
+  $prebuilt = Install-PrebuiltOpenClawRuntime `
+    -RuntimeDir $RuntimeDir `
+    -OpenClawRoot $OpenClawRoot `
+    -OpenClawVersion $OpenClawVersion `
+    -StatusCallback $StatusCallback `
+    -LogCallback $LogCallback
+  if ($prebuilt.Success) {
+    return $prebuilt
+  }
+  $prebuiltFallbackReason = [string]$prebuilt.Reason
+
   $pkgPath = Join-Path $RuntimeDir 'package.json'
   if (-not (Test-Path -LiteralPath $pkgPath -PathType Leaf)) {
     $runtimePackage = @{
@@ -1839,6 +2096,10 @@ function Invoke-OpenClawNpmInstall {
 
   if (-not $res.Success) {
     throw 'Private OpenClaw installation failed.'
+  }
+
+  if ($prebuiltFallbackReason) {
+    $res | Add-Member -NotePropertyName PrebuiltFallbackReason -NotePropertyValue $prebuiltFallbackReason -Force
   }
 
   $artifacts = Test-OpenClawRuntimeArtifacts -RuntimeDir $RuntimeDir

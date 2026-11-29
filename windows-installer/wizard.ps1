@@ -1495,7 +1495,7 @@ $xamlText = @'
             </Border>
 
             <!-- Component 2B: Antigravity Runtime CLI Update / Supplement (agy.exe) -->
-            <Border Style="{StaticResource CardBorder}" Padding="16,11" Margin="0,0,0,8">
+            <Border x:Name="ModAgyCliCard" Style="{StaticResource CardBorder}" Padding="16,11" Margin="0,0,0,8" Visibility="Collapsed">
               <Grid>
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="28"/>
@@ -2242,6 +2242,7 @@ $modBadgeAgyCli     = Get-Ui 'ModBadgeAgyCli'
 $modBadgeTextAgyCli = Get-Ui 'ModBadgeTextAgyCli'
 $modDetailAgyCli    = Get-Ui 'ModDetailAgyCli'
 $modInstallAgyCliBtn = Get-Ui 'ModInstallAgyCliBtn'
+$modAgyCliCard      = Get-Ui 'ModAgyCliCard'
 $modCheck3          = Get-Ui 'ModCheck3'
 $modBadge3          = Get-Ui 'ModBadge3'
 $modBadgeText3      = Get-Ui 'ModBadgeText3'
@@ -6460,6 +6461,7 @@ if ($diagResetAllBtn) { $diagResetAllBtn.Add_Click({ Invoke-FactoryResetPrompt }
 if ($licenseResetAllBtn) { $licenseResetAllBtn.Add_Click({ Invoke-FactoryResetPrompt }) }
 
 $modRefreshBtn.Add_Click({ [void](Update-ModularCards) })
+if ($modAgyCliCard) { $modAgyCliCard.Visibility = [System.Windows.Visibility]::Collapsed }
 $syncModPrimaryBtnText = {
   if ($script:currentView -eq 'modular' -and -not $script:installRunning -and $primaryActionBtn) {
     $primaryActionBtn.Content = Get-ModularPrimaryButtonText

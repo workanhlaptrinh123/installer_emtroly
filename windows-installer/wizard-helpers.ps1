@@ -1301,7 +1301,7 @@ function Get-EmTroLyModularStatus {
     "Chưa có (.gemini\bin\agy.exe, ~234 MB) — bấm 'Cập nhật bổ sung' để sửa lỗi mở IDE trắng màn hình"
   }
   $ideDetail = if ($ideInstalled) {
-    if (-not $hasAgyCli -and $env:EMTROLY_SKIP_AGY_CLI_PREFETCH -ne '1') {
+    if (-not $hasAgyCli) {
       "Đã cài v$ideVer (thiếu runtime CLI agy.exe — cập nhật mục bổ sung ngay bên dưới)"
     } elseif ($idePath -match '\\EmTroLy-Antigravity-IDE-') {
       "Đã cài đặt sẵn sàng (v$ideVer · Bản riêng Em Trợ Lý)"
