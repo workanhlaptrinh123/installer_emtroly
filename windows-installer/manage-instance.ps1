@@ -1456,7 +1456,14 @@ try {
 
       Write-ManageStatus $StatusPath 'Đang dừng dịch vụ cũ, đồng bộ cấu trúc dữ liệu và cập nhật...'
       try { [void](Invoke-EmTroLyGatewayInstance -Root $root -CliArgs @('gateway', 'stop')) } catch { }
-      try { & $nodeExe $newCliEntry doctor --fix --non-interactive --yes *> $null } catch { }
+      $doctorExit = 0
+      try {
+        & $nodeExe $newCliEntry doctor --fix --non-interactive --yes *> $null
+        $doctorExit = $LASTEXITCODE
+      } catch {
+        $doctorExit = 1
+      }
+      if ($doctorExit -ne 0) { throw 'openclaw-state-migration-failed' }
 
       $pyExe = Resolve-EmTroLyPythonExe
       $pyForHelper = if ($pyExe -and $pyExe -ne 'python' -and (Test-Path -LiteralPath $pyExe -PathType Leaf)) { $pyExe } else { '' }
@@ -1625,6 +1632,7 @@ try {
       'codex-autoheal-failed' = 'Codex CLI chưa thể tự khắc phục hết lỗi này — xem chi tiết nguyên nhân ngay bên dưới.'
       'openclaw-upgrade-install-failed' = 'Không thể tải hoặc cài đặt OpenClaw bằng npm (nguyên nhân chính: lỗi kết nối/giải mã HTTPS npm/OpenSSL hoặc gián đoạn mạng).'
       'openclaw-npm-verification-failed' = 'npm kết thúc bình thường nhưng thiếu package.json hoặc openclaw.cmd trong thư mục runtime OpenClaw.'
+      'openclaw-state-migration-failed' = 'Không thể đồng bộ cơ sở dữ liệu trạng thái OpenClaw. Dữ liệu cũ vẫn được giữ an toàn; hãy thử nâng cấp lại sau.'
       'invalid-qr-owner' = 'QR Owner ID phải nằm trong danh sách Owner IDs.'
       'config-validation-failed' = 'Cấu hình mới không hợp lệ; hệ thống đã tự khôi phục bản cấu hình cũ an toàn.'
       'gateway-command-failed' = 'Đã lưu cấu hình nhưng chưa khởi động lại được Gateway. Hãy thử bấm Kiểm tra & Khởi động lại.'
