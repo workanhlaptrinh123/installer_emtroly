@@ -29,9 +29,13 @@ def _json(node, entry, env, arguments):
         raise RuntimeError("Gateway returned invalid status") from None
 
 
-def install_and_verify(node, entry, env, port, wait_seconds=90, enable_zalo=True):
-    _run([node, entry, "gateway", "install", "--port", str(port)], env, 120, "Gateway service installation")
-    _run([node, entry, "gateway", "start"], env, 120, "Gateway start")
+def install_and_verify(node, entry, env, port, wait_seconds=90, enable_zalo=True, force_reinstall=False):
+    install_cmd = [node, entry, "gateway", "install"]
+    if force_reinstall:
+        install_cmd.append("--force")
+    install_cmd.extend(["--port", str(port)])
+    _run(install_cmd, env, 120, "Gateway service installation")
+    _run([node, entry, "gateway", "restart" if force_reinstall else "start"], env, 120, "Gateway start")
     deadline = time.monotonic() + wait_seconds
     while True:
         try:

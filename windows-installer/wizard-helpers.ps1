@@ -201,8 +201,8 @@ if (-not (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore)) {
 
 function Get-EmTroLyAppVersion {
   param([string]$PayloadRoot = '')
-  $installerVer = '2026.11.21'
-  $openClawVer = '2026.11.4'
+  $installerVer = '2026.12.01.1'
+  $openClawVer = '2026.11.13'
   if ($PayloadRoot) {
     $manifestPath = Join-Path $PayloadRoot 'MANIFEST.txt'
     if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
@@ -647,7 +647,7 @@ function Get-EmTroLyLiveDashboardStatus {
     AntigravityInstalled     = $ideReady
     CodexExtensionInstalled  = $codexExtReady
     OpenClawInstalledVersion = if ($ocVerDash) { [string]$ocVerDash.InstalledVersion } else { '' }
-    OpenClawTargetVersion    = if ($ocVerDash) { [string]$ocVerDash.TargetVersion } else { '2026.11.4' }
+    OpenClawTargetVersion    = if ($ocVerDash) { [string]$ocVerDash.TargetVersion } else { '2026.11.13' }
     OpenClawNeedsUpgrade     = if ($ocVerDash) { [bool]$ocVerDash.NeedsUpgrade } else { $false }
     ZaloLinked               = [bool]$zaloLinked
     ZaloConnected            = [bool]$zaloConnected
@@ -1392,7 +1392,7 @@ function Get-EmTroLyModularStatus {
     Get-EmTroLyOpenClawVersionInfo -OpenClawRoot $(if ($ocState) { [string]$ocState.Root } else { '' })
   } else { $null }
   $ocCurVer = if ($ocVerInfo) { [string]$ocVerInfo.InstalledVersion } else { '' }
-  $ocTargetVer = if ($ocVerInfo) { [string]$ocVerInfo.TargetVersion } else { '2026.11.4' }
+  $ocTargetVer = if ($ocVerInfo) { [string]$ocVerInfo.TargetVersion } else { '2026.11.13' }
   $ocNeedsUpgrade = ($ocInstalled -and $ocVerInfo -and [bool]$ocVerInfo.NeedsUpgrade)
   $ocDetail = if ($ocInstalled) {
     $zTxt = if ($zaloInstalled) { 'Có Zalo QR' } else { 'Không kèm Zalo' }
@@ -2285,7 +2285,7 @@ function Get-EmTroLyOpenClawVersionInfo {
     [string]$PayloadRoot = '',
     [string]$OpenClawRoot = ''
   )
-  $targetVer = '2026.11.4'
+  $targetVer = '2026.11.13'
   try {
     $appVer = Get-EmTroLyAppVersion -PayloadRoot $PayloadRoot
     if ($appVer -and -not [string]::IsNullOrWhiteSpace([string]$appVer.OpenClawVersion)) {
@@ -2809,5 +2809,117 @@ function New-UnexpectedExitDiagnosticPayload {
     nextAction = 'Bấm "Tự sửa lỗi bằng Codex" hoặc "Quay lại kiểm tra cấu hình" rồi cài đặt lại. Nếu máy vừa mất mạng hoặc phần mềm diệt virus chặn tải file, hãy thử lại sau ít giây.'
     technicalDetail = $tailText
     installLogPath = $latestLog
+  }
+}
+
+function Get-EmTroLyAutoUpgradeStateDir {
+  param([string]$OpenClawRoot = '')
+  if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+    return (Join-Path $env:LOCALAPPDATA 'EmTroLy')
+  }
+  if (-not [string]::IsNullOrWhiteSpace($OpenClawRoot)) {
+    return $OpenClawRoot
+  }
+  if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+    return (Join-Path $env:USERPROFILE '.emtroly')
+  }
+  return $env:TEMP
+}
+
+function Set-EmTroLyPendingOpenClawAutoUpgrade {
+  param(
+    [string]$FromVersion = '',
+    [string]$ToVersion = '',
+    [string]$StateDir = ''
+  )
+  try {
+    $dir = if ($StateDir) { $StateDir } else { Get-EmTroLyAutoUpgradeStateDir }
+    if (-not $dir) { return $false }
+    [void][IO.Directory]::CreateDirectory($dir)
+    $path = Join-Path $dir 'pending-openclaw-auto-upgrade.json'
+    $doc = @{
+      requestedAt = (Get-Date).ToUniversalTime().ToString('o')
+      fromVersion = [string]$FromVersion
+      toVersion = [string]$ToVersion
+    } | ConvertTo-Json -Compress
+    [IO.File]::WriteAllText($path, $doc, [Text.UTF8Encoding]::new($false))
+    return $true
+  } catch {
+    return $false
+  }
+}
+
+function Consume-EmTroLyPendingOpenClawAutoUpgrade {
+  param([string]$StateDir = '')
+  try {
+    $dir = if ($StateDir) { $StateDir } else { Get-EmTroLyAutoUpgradeStateDir }
+    if (-not $dir) { return $null }
+    $path = Join-Path $dir 'pending-openclaw-auto-upgrade.json'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+    $parsed = $null
+    try {
+      $raw = [IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8)
+      if ($raw) { $parsed = $raw | ConvertFrom-Json }
+    } catch { }
+    try { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue } catch { }
+    if ($null -eq $parsed) { return [pscustomobject]@{ requested = $true } }
+    return $parsed
+  } catch {
+    return $null
+  }
+}
+
+function Test-EmTroLyOpenClawAutoUpgradeAttempted {
+  param(
+    [Parameter(Mandatory=$true)][string]$TargetVersion,
+    [string]$StateDir = ''
+  )
+  if ([string]::IsNullOrWhiteSpace($TargetVersion)) { return $false }
+  try {
+    $dir = if ($StateDir) { $StateDir } else { Get-EmTroLyAutoUpgradeStateDir }
+    if (-not $dir) { return $false }
+    $path = Join-Path $dir 'openclaw-auto-upgrade-state.json'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
+    $obj = [IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+    if (-not $obj -or -not $obj.PSObject.Properties['targets'] -or -not $obj.targets) { return $false }
+    $prop = $obj.targets.PSObject.Properties[$TargetVersion.Trim()]
+    return ($null -ne $prop -and $null -ne $prop.Value)
+  } catch {
+    return $false
+  }
+}
+
+function Set-EmTroLyOpenClawAutoUpgradeAttempted {
+  param(
+    [Parameter(Mandatory=$true)][string]$TargetVersion,
+    [string]$Status = 'started',
+    [string]$StateDir = ''
+  )
+  if ([string]::IsNullOrWhiteSpace($TargetVersion)) { return $false }
+  try {
+    $dir = if ($StateDir) { $StateDir } else { Get-EmTroLyAutoUpgradeStateDir }
+    if (-not $dir) { return $false }
+    [void][IO.Directory]::CreateDirectory($dir)
+    $path = Join-Path $dir 'openclaw-auto-upgrade-state.json'
+    $targets = @{}
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+      try {
+        $prev = [IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        if ($prev -and $prev.PSObject.Properties['targets'] -and $prev.targets) {
+          foreach ($p in $prev.targets.PSObject.Properties) {
+            $targets[$p.Name] = $p.Value
+          }
+        }
+      } catch { }
+    }
+    $targets[$TargetVersion.Trim()] = @{
+      status = [string]$Status
+      updatedAt = (Get-Date).ToUniversalTime().ToString('o')
+    }
+    $out = @{ targets = $targets } | ConvertTo-Json -Depth 6
+    [IO.File]::WriteAllText($path, $out, [Text.UTF8Encoding]::new($false))
+    return $true
+  } catch {
+    return $false
   }
 }

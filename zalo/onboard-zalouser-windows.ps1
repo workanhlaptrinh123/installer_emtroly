@@ -186,7 +186,7 @@ if (-not $pluginInfo) {
         if ($zStep.Ia32) { $env:OPENSSL_ia32cap = $zStep.Ia32 } elseif (Test-Path Env:OPENSSL_ia32cap) { Remove-Item Env:OPENSSL_ia32cap -ErrorAction SilentlyContinue }
         if ($zStep.NodeOpts) { $env:NODE_OPTIONS = $zStep.NodeOpts } elseif (Test-Path Env:NODE_OPTIONS) { Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue }
 
-        $installResult = Invoke-ZaloPluginCli -Node $zStep.NodeExe -CliEntry $env:OPENCLAW_CLI_ENTRY -Arguments @('plugins', 'install', '--pin', "@openclaw/zalouser@$coreVersion")
+        $installResult = Invoke-ZaloPluginCli -Node $zStep.NodeExe -CliEntry $env:OPENCLAW_CLI_ENTRY -Arguments @('plugins', 'install', '--pin', "npm:@openclaw/zalouser@$coreVersion")
       } finally {
         if ($zBridge) { try { $zBridge.Dispose() } catch { } }
       }

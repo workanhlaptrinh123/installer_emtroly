@@ -83,7 +83,7 @@ def configure(root, home, node, entry, env, member, owners, source, enable_zalo=
     try:
         info = _cli_json(node, entry, environment, ["plugins", "info", "zalouser", "--json"])
     except RuntimeError:
-        _run([*command, "plugins", "install", "--pin", "@openclaw/zalouser@" + OPENCLAW_VERSION],
+        _run([*command, "plugins", "install", "--pin", "npm:@openclaw/zalouser@" + OPENCLAW_VERSION],
              environment, 600, "Zalo plugin installation")
         info = _cli_json(node, entry, environment, ["plugins", "info", "zalouser", "--json"])
     plugin = info.get("plugin", {})

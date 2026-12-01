@@ -83,7 +83,7 @@ backup="$(mktemp -d "/root/_Backups/zalo-${MEMBER_LABEL}-XXXXXXXX")"
 docker cp "$CONTAINER:/root/.openclaw/openclaw.json" "$backup/openclaw.json"
 chmod 600 "$backup/openclaw.json"
 if [[ -z "$installed_version" ]]; then
-  runtime openclaw plugins install --pin "@openclaw/zalouser@$core_version"
+  runtime openclaw plugins install --pin "npm:@openclaw/zalouser@$core_version"
 fi
 runtime openclaw plugins enable zalouser
 runtime openclaw plugins doctor >/dev/null

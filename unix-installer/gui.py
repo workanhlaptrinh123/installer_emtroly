@@ -300,6 +300,104 @@ def main():
 
         threading.Thread(target=_chk_worker, daemon=True).start()
 
+    def _get_openclaw_update_state():
+        try:
+            member_val = variables["member"].get().strip() or "emtroly"
+        except Exception:
+            member_val = "emtroly"
+        inst_root = find_installed_instance_root(member_val)
+        if not inst_root:
+            return None, {}
+        return inst_root, runner.get_openclaw_version_info(inst_root, source)
+
+    def sync_openclaw_update_indicators():
+        info = update_state.get("info")
+        if info and info.get("has_update"):
+            return
+        if update_state.get("checking") or update_state.get("downloading"):
+            return
+        inst_root, oc_ver = _get_openclaw_update_state()
+        if inst_root and oc_ver.get("installed") and oc_ver.get("needs_upgrade"):
+            t_ver = str(oc_ver.get("target_version") or "")
+            c_ver = str(oc_ver.get("installed_version") or "")
+            update_hdr_btn.configure(text=f"↑ Cập nhật OpenClaw v{t_ver}", style="Primary.TButton")
+            update_banner_var.set(
+                f"Đã có OpenClaw mới v{t_ver} (máy đang chạy v{c_ver}) — bấm để cập nhật tự động, giữ nguyên 100% cấu hình."
+            )
+            update_now_btn.configure(text="↑ Cập nhật OpenClaw")
+            if not busy:
+                update_now_btn.state(["!disabled"])
+            update_dismiss_btn.state(["!disabled"])
+            update_banner.grid()
+        else:
+            update_hdr_btn.configure(text="↻ Kiểm tra cập nhật", style="Secondary.TButton")
+            update_now_btn.configure(text="↑ Cập nhật ngay")
+            update_banner.grid_remove()
+
+    def start_openclaw_upgrade(interactive: bool = False):
+        nonlocal busy
+        if busy or codex_busy or update_state["downloading"]:
+            if interactive:
+                messagebox.showwarning("Đang bận", "Hãy đợi tác vụ đang chạy hoàn tất trước khi cập nhật OpenClaw.")
+            return
+        inst_root, oc_ver = _get_openclaw_update_state()
+        if not inst_root or not oc_ver.get("installed"):
+            if interactive:
+                messagebox.showinfo("Chưa cài OpenClaw", "Không tìm thấy OpenClaw đã cài trên máy này.")
+            return
+        if not oc_ver.get("needs_upgrade"):
+            if interactive:
+                messagebox.showinfo(
+                    "Đã ở phiên bản mới nhất",
+                    f"OpenClaw trên máy đã ở phiên bản mới nhất (v{oc_ver.get('installed_version') or oc_ver.get('target_version')}).",
+                )
+            return
+        t_ver = str(oc_ver.get("target_version") or runner.runtime.OPENCLAW_VERSION)
+        c_ver = str(oc_ver.get("installed_version") or "?")
+        updater.mark_openclaw_auto_upgrade_attempted(t_ver, "started")
+        busy = True
+        button.state(["disabled"])
+        mod_run_selected_btn.state(["disabled"])
+        for b_ref in mod_single_btns.values():
+            b_ref.state(["disabled"])
+        update_hdr_btn.state(["disabled"])
+        update_now_btn.state(["disabled"])
+        exit_btn.configure(text="Dừng & Thoát")
+        update_banner_var.set(f"Đang tự động nâng cấp OpenClaw từ v{c_ver} lên v{t_ver} (giữ nguyên dữ liệu & cấu hình)...")
+        update_banner.grid()
+        status.set(f"Đang nâng cấp OpenClaw từ v{c_ver} lên v{t_ver}...")
+        try:
+            mod_progress_bar.configure(mode="indeterminate")
+            mod_progress_bar.start(14)
+            mod_progress_var.set(f"Đang nâng cấp OpenClaw từ v{c_ver} lên v{t_ver}...")
+        except Exception:
+            pass
+
+        def _oc_worker():
+            try:
+                res = runner.upgrade_openclaw_runtime(
+                    inst_root,
+                    Path.home().resolve(strict=True),
+                    source,
+                    progress=lambda msg: events.put(("oc_upg_progress", msg)),
+                )
+                events.put(("oc_upg_done", res))
+            except Exception as exc:
+                events.put(("oc_upg_error", str(exc)))
+
+        threading.Thread(target=_oc_worker, daemon=True).start()
+
+    def on_banner_update_clicked():
+        info = update_state.get("info")
+        if info and info.get("has_update"):
+            start_self_update()
+            return
+        inst_root, oc_ver = _get_openclaw_update_state()
+        if inst_root and oc_ver.get("installed") and oc_ver.get("needs_upgrade"):
+            start_openclaw_upgrade(interactive=True)
+        else:
+            start_self_update()
+
     def on_header_update_clicked():
         if busy or update_state["checking"] or update_state["downloading"]:
             return
@@ -312,6 +410,17 @@ def main():
                 "Ứng dụng sẽ tự động tải gói chính thức từ GitHub, xác thực SHA-256 và cập nhật an toàn (giữ nguyên toàn bộ dữ liệu & bản quyền).",
             ):
                 start_self_update()
+            return
+        inst_root, oc_ver = _get_openclaw_update_state()
+        if inst_root and oc_ver.get("installed") and oc_ver.get("needs_upgrade"):
+            t_ver = str(oc_ver.get("target_version") or "")
+            c_ver = str(oc_ver.get("installed_version") or "?")
+            if messagebox.askyesno(
+                f"Cập nhật OpenClaw v{t_ver}",
+                f"Cập nhật OpenClaw trên máy từ v{c_ver} lên v{t_ver} ngay bây giờ?\n\n"
+                "Quá trình sẽ nâng cấp runtime, đồng bộ kỹ năng & plugin Zalo (nếu có) và giữ nguyên 100% dữ liệu & cấu hình.",
+            ):
+                start_openclaw_upgrade(interactive=True)
         else:
             start_update_check(interactive=True)
 
@@ -326,7 +435,7 @@ def main():
         update_banner_btns,
         text="↑ Cập nhật ngay",
         style="Primary.TButton",
-        command=start_self_update,
+        command=on_banner_update_clicked,
     )
     update_now_btn.pack(side="left", padx=(0, 6))
     update_dismiss_btn = ttk.Button(
@@ -969,7 +1078,7 @@ def main():
         ("codex-cli", "1. Codex CLI riêng (codex)", "Cài đặt và cấu hình lệnh codex chuẩn codex.anhlaptrinh.vn/v1 (~20 giây, không cần Telegram)."),
         ("antigravity-ide", "2. Antigravity IDE riêng", "Kiểm tra Antigravity IDE trên máy, gỡ quarantine macOS và tạo hồ sơ khởi chạy riêng."),
         ("codex-extension", "3. Codex Extension trong Antigravity", "Cài tiện ích openai.chatgpt vào Antigravity IDE riêng và tạo lối tắt EmTroLy - Antigravity."),
-        ("openclaw", "4. Em Trợ Lý (OpenClaw & Zalo tùy chọn)", "Cài Node.js, Python, FFmpeg, OpenClaw 2026.11.4 & Gateway (cần điền Telegram ở Tab 1)."),
+        ("openclaw", "4. Em Trợ Lý (OpenClaw & Zalo tùy chọn)", f"Cài Node.js, Python, FFmpeg, OpenClaw {runner.runtime.OPENCLAW_VERSION} & Gateway (cần điền Telegram ở Tab 1)."),
     ]
     mod_single_btns = {}
     mod_installed_flags = {}
@@ -1657,6 +1766,40 @@ def main():
                 mod_progress_var.set(value)
                 status.set(value)
                 refresh_codex_state()
+            elif kind == "oc_upg_progress":
+                update_banner_var.set(value)
+                mod_progress_var.set(value)
+                status.set(value)
+            elif kind in ("oc_upg_done", "oc_upg_error"):
+                busy = False
+                button.state(["!disabled"])
+                mod_run_selected_btn.state(["!disabled"])
+                for b_ref in mod_single_btns.values():
+                    b_ref.state(["!disabled"])
+                update_hdr_btn.state(["!disabled"])
+                update_now_btn.state(["!disabled"])
+                exit_btn.configure(text="Thoát")
+                try:
+                    mod_progress_bar.stop()
+                    mod_progress_bar.configure(mode="determinate", value=(100 if kind == "oc_upg_done" else 20))
+                except Exception:
+                    pass
+                refresh_codex_state()
+                refresh_modular_status()
+                if kind == "oc_upg_done":
+                    t_ver = str(value.get("target_version") or runner.runtime.OPENCLAW_VERSION)
+                    updater.mark_openclaw_auto_upgrade_attempted(t_ver, "completed")
+                    sync_openclaw_update_indicators()
+                    msg = f"✓ Đã nâng cấp OpenClaw lên v{t_ver} thành công (giữ nguyên cấu hình, Telegram & Zalo)!"
+                    status.set(msg)
+                    mod_progress_var.set(msg)
+                    messagebox.showinfo("Nâng cấp OpenClaw hoàn tất", msg)
+                else:
+                    sync_openclaw_update_indicators()
+                    err_msg = "Nâng cấp OpenClaw chưa hoàn tất: " + str(value)
+                    status.set(err_msg)
+                    mod_progress_var.set(err_msg)
+                    messagebox.showerror("Không thể nâng cấp OpenClaw", str(value))
             elif kind in ("mod_success", "mod_failure"):
                 busy = False
                 button.state(["!disabled"])
@@ -1799,8 +1942,20 @@ def main():
                 else:
                     update_state["info"] = res
                     update_hdr_btn.configure(text="↻ Kiểm tra cập nhật", style="Secondary.TButton")
+                    sync_openclaw_update_indicators()
                     if interactive:
-                        messagebox.showinfo("Đã là phiên bản mới nhất", res.get("message") or f"Đang dùng bản mới nhất v{app_ver}.")
+                        inst_root, oc_ver = _get_openclaw_update_state()
+                        if inst_root and oc_ver.get("installed") and oc_ver.get("needs_upgrade") and not busy:
+                            t_ver = str(oc_ver.get("target_version") or "")
+                            c_ver = str(oc_ver.get("installed_version") or "?")
+                            if messagebox.askyesno(
+                                f"Cập nhật OpenClaw v{t_ver}",
+                                f"Ứng dụng Em Trợ Lý đã là bản mới nhất (v{app_ver}), nhưng OpenClaw trên máy đang chạy v{c_ver}.\n\n"
+                                f"Bạn có muốn tự động cập nhật OpenClaw lên v{t_ver} ngay bây giờ không?",
+                            ):
+                                start_openclaw_upgrade(interactive=True)
+                        else:
+                            messagebox.showinfo("Đã là phiên bản mới nhất", res.get("message") or f"Đang dùng bản mới nhất v{app_ver}.")
             elif ukind == "dl_progress":
                 update_banner_var.set(uval)
             elif ukind == "apply_done":
@@ -1979,6 +2134,23 @@ def main():
     lic_btns = ttk.Frame(card, style="Card.TFrame")
     lic_btns.pack(fill="x")
 
+    unlocked_state = {"ok": bool(saved_unix_key)}
+    auto_oc_state = {"checked": False}
+
+    def maybe_auto_upgrade_openclaw():
+        if auto_oc_state["checked"] or not unlocked_state["ok"] or busy or codex_busy:
+            return
+        if os.environ.get("TEST_MODE"):
+            return
+        auto_oc_state["checked"] = True
+        inst_root, oc_ver = _get_openclaw_update_state()
+        if updater.evaluate_auto_openclaw_upgrade(
+            bool(inst_root and oc_ver.get("installed")),
+            bool(oc_ver.get("needs_upgrade")),
+            str(oc_ver.get("target_version") or ""),
+        ):
+            start_openclaw_upgrade(interactive=False)
+
     def unlock_unix_app(verified_key: str, *, persist: bool = True):
         clean_k = (verified_key or "").strip()
         if clean_k:
@@ -1992,7 +2164,10 @@ def main():
         lic_var.set("")
         lic_msg.set("")
         license_overlay.place_forget()
+        unlocked_state["ok"] = True
         signout_lic_btn.pack(side="left")
+        if persist:
+            window.after(250, maybe_auto_upgrade_openclaw)
 
     def lock_and_sign_out_unix_license():
         if busy or codex_busy:
@@ -2005,6 +2180,7 @@ def main():
         ):
             return
         license_gate.sign_out_license()
+        unlocked_state["ok"] = False
         variables["ai_api_key"].set("")
         lic_var.set("")
         lic_msg.set("Đã thoát bản quyền ứng dụng. Vui lòng nhập lại API Key trên codex.anhlaptrinh.vn để tiếp tục.")
@@ -2060,10 +2236,12 @@ def main():
         lic_entry.focus_set()
 
     refresh_modular_status()
+    sync_openclaw_update_indicators()
 
     refresh_codex_state()
     if os.environ.get("EMTROLY_DISABLE_AUTO_UPDATE_CHECK") != "1":
         window.after(450, lambda: start_update_check(interactive=False))
+    window.after(600, maybe_auto_upgrade_openclaw)
     window.protocol("WM_DELETE_WINDOW", close)
     window.after(200, poll)
     window.mainloop()

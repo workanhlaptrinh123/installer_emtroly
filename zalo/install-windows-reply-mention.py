@@ -14,12 +14,19 @@ import uuid
 
 
 EXPECTED = {
-    "monitor-Cc1OOIE-.mjs": "131ba8d7c9f221671099e5a0a6f92ed0657b4f72d6af6b8a082b52ef4c79185e",
-    "send-B24acSlE.mjs": "2bda0ddda77fcdbddb527666767facba2fa2e8edd0bf16ab1c02f3f5ee59f15f",
-    "zalo-js-Bu9ojNUf.mjs": "81c74913e1707706f095323242e369be26b2004580b601c9f7a3167d21c6b98f",
-    "channel-D90hoq2j.mjs": "15de7821068afbbb514766374b8c80b9a56f733aacf0cf10d4fa5b6e4e4b9aad",
+    "monitor-CgiEZlTh.mjs": "15bf4ffd0d15139390b637d86eb26594005c38a4d0ac8851375cf5844d10e8ed",
+    "send-pZM09l4B.mjs": "e2e91b72cba1c92dd3003f10c1efa6f6b8028c2d2d8560b8dfe36be1784d6387",
+    "zalo-js-CarmVXWA.mjs": "435288bc66144a51ac986f6a280593a59ed9d4e79d2fe5128688bf15d7fde149",
+    "channel-B4uMhrLj.mjs": "3b98bdb84097899a921422f0ca8efcdaa686c1b7ee363073bb2e542e27ac1dc4",
 }
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def _fs_path(path):
+    raw = str(path)
+    if os.name == "nt" and not raw.startswith("\\\\?\\") and os.path.isabs(raw) and len(raw) >= 240:
+        return Path("\\\\?\\" + raw)
+    return path
 
 
 def apply_diff(sources, patch):
@@ -75,7 +82,7 @@ def apply_diff(sources, patch):
 def prepare(setup, patch):
     sources = {}
     for name, expected in EXPECTED.items():
-        path = setup / name
+        path = _fs_path(setup / name)
         if path.is_symlink() or not path.is_file():
             raise ValueError("Missing or redirected plugin file")
         raw = path.read_bytes()
@@ -96,15 +103,15 @@ def main():
     source = args.plugin_source.resolve(strict=True)
     source.relative_to(root)
     candidates = (source,) + tuple(source.parents)
-    package_root = next((parent for parent in candidates if (parent / "package.json").is_file()
-                         and json.loads((parent / "package.json").read_text(encoding="utf-8"))
+    package_root = next((parent for parent in candidates if _fs_path(parent / "package.json").is_file()
+                         and json.loads(_fs_path(parent / "package.json").read_text(encoding="utf-8"))
                          .get("name") == "@openclaw/zalouser"), None)
-    if package_root is None or json.loads((package_root / "package.json").read_text(encoding="utf-8")).get("version") != "2026.11.4":
-        raise ValueError("Only the reviewed Zalo plugin 2026.11.4 is supported")
+    if package_root is None or json.loads(_fs_path(package_root / "package.json").read_text(encoding="utf-8")).get("version") != "2026.11.13":
+        raise ValueError("Only the reviewed Zalo plugin 2026.11.13 is supported")
     setup = package_root / "dist" / ".setup"
     setup.resolve(strict=True).relative_to(root)
     skill = root / "workspace" / "skills" / "openclaw-zalo-reply-mention"
-    patch = skill / "references" / "zalouser-2026.11.4.patch"
+    patch = skill / "references" / "zalouser-2026.11.13.patch"
     candidate = prepare(setup, patch)
     sdk = args.cli_entry.parent / "dist" / "plugin-sdk" / "text-chunking.js"
     test = skill / "scripts" / "test-mention.mjs"
@@ -119,17 +126,18 @@ def main():
         backup = root / "backups" / ("zalo-mention-" + uuid.uuid4().hex)
         backup.mkdir(parents=True)
         for name in candidate:
-            shutil.copy2(setup / name, backup / name)
+            shutil.copy2(_fs_path(setup / name), backup / name)
         replaced = []
         try:
             for name in candidate:
-                if hashlib.sha256((setup / name).read_bytes()).hexdigest() != EXPECTED[name]:
+                target_file = _fs_path(setup / name)
+                if hashlib.sha256(target_file.read_bytes()).hexdigest() != EXPECTED[name]:
                     raise ValueError("Plugin changed during verification")
-                os.replace(staged / name, setup / name)
+                shutil.copyfile(staged / name, target_file)
                 replaced.append(name)
         except Exception:
             for name in replaced:
-                shutil.copy2(backup / name, setup / name)
+                shutil.copy2(backup / name, _fs_path(setup / name))
             raise
     print("zalo_reply_mention=installed_offline_verified_live_test_required")
 

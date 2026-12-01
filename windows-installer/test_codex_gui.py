@@ -291,7 +291,7 @@ if ($shimContent -notmatch 'CODEX_HOME=' -or $shimContent -notmatch 'codex\.exe'
                 "if ($viewCodex.Visibility -ne [System.Windows.Visibility]::Visible) { throw 'codex-view-hidden' }\n"
                 "Set-NavActive 'diag'\n"
                 "if ($viewDiagnostics.Visibility -ne [System.Windows.Visibility]::Visible) { throw 'diag-view-hidden' }\n"
-                "Update-ProgressFromStatus 'Đang cài đặt OpenClaw 2026.11.4...'\n"
+                "Update-ProgressFromStatus 'Đang cài đặt OpenClaw 2026.11.13...'\n"
                 "if ([int]$installProgressBar.Value -lt 50) { throw 'progress-bar-not-updated' }\n"
                 "$dummyPsi = New-Object Diagnostics.ProcessStartInfo\n"
                 "$dummyPsi.FileName = (Join-Path $PSHOME 'powershell.exe')\n"

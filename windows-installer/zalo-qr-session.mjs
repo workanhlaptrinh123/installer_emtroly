@@ -100,7 +100,7 @@ function resolveCliEntry(root) {
       if (inst.cli_entry && fs.existsSync(inst.cli_entry)) return inst.cli_entry;
     } catch {}
   }
-  const fallback = path.join(root, "runtime", "2026.11.4", "node_modules", "openclaw", "openclaw.mjs");
+  const fallback = path.join(root, "runtime", "2026.11.13", "node_modules", "openclaw", "openclaw.mjs");
   if (fs.existsSync(fallback)) return fallback;
   throw new Error("Không tìm thấy tệp thực thi OpenClaw CLI.");
 }
