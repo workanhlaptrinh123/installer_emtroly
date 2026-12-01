@@ -1717,6 +1717,10 @@ function Resolve-EmTroLyAppEnvPaths {
     }
     return [pscustomobject]@{ ReadPath = $fallback; WritePath = $fallback }
   }
+  if ($appId -eq 'mc-video') {
+    $p = Join-Path $localBase 'Apps\mc-video\raw-editor\.env'
+    return [pscustomobject]@{ ReadPath = $p; WritePath = $p }
+  }
 
   $safeId = ($appId -replace '[^A-Za-z0-9_-]+', '_').Trim('_')
   if ([string]::IsNullOrWhiteSpace($safeId)) { $safeId = 'custom-app' }

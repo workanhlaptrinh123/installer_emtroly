@@ -1503,7 +1503,7 @@ def main():
         if act_type == "zalo-plugin":
             inst_root = find_installed_instance_root(variables["member"].get().strip() or "emtroly")
             return bool(inst_root and (inst_root / "workspace/skills/telegram-zalo-owner-login/SKILL.md").is_file())
-        detect_path = (app_item.get("detect_path") or "").strip()
+        detect_path = (app_item.get("unix_detect_path") or app_item.get("detect_path") or "").strip()
         if detect_path:
             dp_norm = detect_path.replace("%USERPROFILE%", str(Path.home())).replace("\\", "/")
             if Path(os.path.expanduser(dp_norm)).exists():

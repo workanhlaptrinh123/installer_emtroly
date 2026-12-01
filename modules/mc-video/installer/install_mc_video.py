@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Install the independent MC Video runtime from its pinned source archive."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import uuid
+import zipfile
+
+
+RUNTIME_DIR_NAMES = {
+    ".git",
+    ".github",
+    ".venv",
+    "__pycache__",
+    "node_modules",
+    "jobs",
+    "models",
+    "storyboards",
+    "working",
+    "media",
+}
+
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):
+        pass
+
+
+def app_root() -> Path:
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app:
+        return Path(local_app) / "EmTroLy" / "Apps" / "mc-video"
+    return Path.home() / ".local" / "share" / "installer_emtroly" / "apps" / "mc-video"
+
+
+def module_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def read_lock() -> dict:
+    path = module_root() / "mc-video.lock.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data.get("product") != "mc-video" or not data.get("archive_url"):
+        raise RuntimeError(f"Manifest MC Video không hợp lệ: {path}")
+    return data
+
+
+def run(command: list[str], cwd: Path | None = None, timeout: int = 900) -> None:
+    print("$ " + " ".join(command), flush=True)
+    result = subprocess.run(
+        command,
+        cwd=str(cwd) if cwd else None,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+    )
+    if result.returncode:
+        detail = (result.stderr or result.stdout or "").strip()
+        raise RuntimeError(f"Lệnh cài MC Video thất bại ({result.returncode}): {detail[-1200:]}")
+    if result.stdout.strip():
+        print(result.stdout.strip()[-1200:], flush=True)
+
+
+def source_dir_from_local_override() -> Path | None:
+    raw = os.environ.get("MC_VIDEO_SOURCE_DIR", "").strip()
+    if not raw:
+        return None
+    source = Path(raw).expanduser().resolve()
+    if not (source / "raw-editor" / "server.py").is_file():
+        raise RuntimeError("MC_VIDEO_SOURCE_DIR phải trỏ tới thư mục gốc của repo videoai.")
+    return source
+
+
+def download_source(lock: dict, temp_root: Path) -> Path:
+    archive = temp_root / "mc-video-source.zip"
+    print(f"Đang tải MC Video {lock['version']} từ source đã ghim...", flush=True)
+    request = urllib.request.Request(lock["archive_url"], headers={"User-Agent": "EmTroLy-MCVideo/1.0"})
+    with urllib.request.urlopen(request, timeout=120) as response, archive.open("wb") as output:
+        shutil.copyfileobj(response, output)
+    expected = str(lock.get("archive_sha256") or "").strip().lower()
+    actual = hashlib.sha256(archive.read_bytes()).hexdigest().lower()
+    if expected and actual != expected:
+        raise RuntimeError(f"Checksum MC Video không khớp: {actual} != {expected}")
+    extract_root = temp_root / "source"
+    extract_root.mkdir()
+    with zipfile.ZipFile(archive) as bundle:
+        for item in bundle.infolist():
+            target = (extract_root / item.filename).resolve()
+            if not target.is_relative_to(extract_root.resolve()):
+                raise RuntimeError("Archive MC Video chứa đường dẫn không an toàn.")
+            bundle.extract(item, extract_root)
+    candidates = [p for p in extract_root.iterdir() if p.is_dir()]
+    for candidate in candidates:
+        if (candidate / "raw-editor" / "server.py").is_file():
+            return candidate
+    raise RuntimeError("Không tìm thấy raw-editor trong archive MC Video.")
+
+
+def resolve_source(lock: dict, temp_root: Path) -> Path:
+    local = source_dir_from_local_override()
+    return local if local else download_source(lock, temp_root)
+
+
+def copy_source(source: Path, target: Path) -> None:
+    target.mkdir(parents=True, exist_ok=True)
+    for item in source.iterdir():
+        if item.name in RUNTIME_DIR_NAMES:
+            continue
+        destination = target / item.name
+        if item.is_dir():
+            shutil.copytree(item, destination, dirs_exist_ok=True, ignore=ignore_runtime)
+        else:
+            shutil.copy2(item, destination)
+
+
+def ignore_runtime(_path: str, names: list[str]) -> set[str]:
+    return {name for name in names if name in RUNTIME_DIR_NAMES or name in {".env", ".env.local"}}
+
+
+def find_python312() -> str:
+    candidates: list[list[str]] = []
+    if os.name == "nt":
+        candidates.append(["py", "-3.12", "-c", "import sys; print(sys.executable)"])
+    candidates.extend([["python3.12", "-c", "import sys; print(sys.executable)"]])
+    for command in candidates:
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        path = result.stdout.strip()
+        if result.returncode == 0 and path and Path(path).is_file():
+            return path
+    current = Path(sys.executable)
+    if sys.version_info[:2] == (3, 12):
+        return str(current)
+    raise RuntimeError("MC Video cần Python 3.12. Hãy cài Python 3.12 rồi thử lại.")
+
+
+def install_dependencies(raw_editor: Path) -> None:
+    if os.environ.get("MC_VIDEO_SKIP_DEPENDENCIES", "").strip() == "1":
+        print("Bỏ qua cài dependency vì MC_VIDEO_SKIP_DEPENDENCIES=1.", flush=True)
+        return
+    python = raw_editor / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if not python.is_file():
+        base_python = find_python312()
+        run([base_python, "-m", "venv", str(raw_editor / ".venv")], cwd=raw_editor, timeout=180)
+        if not python.is_file():
+            raise RuntimeError(f"Không tạo được môi trường Python tại {python}")
+    requirements = raw_editor / "requirements.txt"
+    if requirements.is_file():
+        run([str(python), "-m", "pip", "install", "-r", str(requirements)], cwd=raw_editor)
+    node_modules = raw_editor / "node_modules" / "hyperframes" / "dist" / "cli.js"
+    if not node_modules.is_file():
+        npm = "npm.cmd" if os.name == "nt" else "npm"
+        run([npm, "ci", "--no-audit", "--no-fund"], cwd=raw_editor)
+    browser_cli = raw_editor / "node_modules" / "hyperframes" / "dist" / "cli.js"
+    node = "node.exe" if os.name == "nt" else "node"
+    if browser_cli.is_file():
+        run([node, str(browser_cli), "browser", "ensure"], cwd=raw_editor, timeout=600)
+
+
+def find_openclaw_config() -> Path:
+    configured = os.environ.get("OPENCLAW_CONFIG_PATH", "").strip()
+    candidates = [Path(configured)] if configured else []
+    home = Path.home()
+    candidates.extend([home / "openclaw" / "openclaw.json", home / ".openclaw" / "openclaw.json"])
+    candidates.extend(sorted(home.glob(".openclaw-member-*/openclaw.json")))
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate.resolve()
+    raise RuntimeError("Không tìm thấy openclaw.json để đăng ký plugin MC Video.")
+
+
+def merge_plugin_config(config_path: Path, target: Path, lock: dict) -> None:
+    original = json.loads(config_path.read_text(encoding="utf-8-sig"))
+    if not isinstance(original, dict):
+        raise RuntimeError("openclaw.json phải là JSON object.")
+    config = json.loads(json.dumps(original))
+    plugins = config.setdefault("plugins", {})
+    load = plugins.setdefault("load", {})
+    paths = load.setdefault("paths", [])
+    plugin_dir = (target / "openclaw-video").resolve().as_posix()
+    paths = [str(item) for item in paths if str(item).strip()]
+    if plugin_dir not in paths:
+        paths.append(plugin_dir)
+    load["paths"] = paths
+    entries = plugins.setdefault("entries", {})
+    current = entries.setdefault(lock.get("plugin_id", "phongbanai-video"), {})
+    current["enabled"] = True
+    current.setdefault("hooks", {})["allowPromptInjection"] = False
+    plugin_config = current.setdefault("config", {})
+    plugin_config.setdefault("accountId", lock.get("account_id", "emtroly"))
+    plugin_config["rawEditorDir"] = (target / "raw-editor").resolve().as_posix()
+
+    stamp = __import__("datetime").datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup = config_path.with_name(f"{config_path.name}.bak-mc-video-{stamp}")
+    shutil.copy2(config_path, backup)
+    temporary = config_path.with_name(f".{config_path.name}.{uuid.uuid4().hex}.tmp")
+    temporary.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(config_path)
+    print(f"Đã đăng ký plugin MC Video, backup tại {backup}", flush=True)
+
+
+def start_editor(raw_editor: Path) -> None:
+    python = raw_editor / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    command = [str(python), str(raw_editor / "server.py"), "serve", "--open"]
+    kwargs = {"cwd": str(raw_editor), "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+    else:
+        kwargs["start_new_session"] = True
+    subprocess.Popen(command, **kwargs)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--open", action="store_true", default=True)
+    parser.add_argument("--no-open", action="store_true")
+    args = parser.parse_args()
+    lock = read_lock()
+    target = app_root()
+    with tempfile.TemporaryDirectory(prefix="mc-video-install-") as temp:
+        source = resolve_source(lock, Path(temp))
+        copy_source(source, target)
+    raw_editor = target / "raw-editor"
+    install_dependencies(raw_editor)
+    merge_plugin_config(find_openclaw_config(), target, lock)
+    (target / "mc-video.runtime.json").write_text(
+        json.dumps({"product": "mc-video", "version": lock["version"], "source_ref": lock["source_ref"]}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    print(f"MC Video đã cài tại {target}", flush=True)
+    if args.open and not args.no_open:
+        start_editor(raw_editor)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        print(f"MC Video lỗi: {exc}", file=sys.stderr)
+        raise SystemExit(1)
