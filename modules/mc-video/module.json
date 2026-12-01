@@ -1,0 +1,17 @@
+{
+  "id": "mc-video",
+  "version": "0.1.0",
+  "description": "MC Video: trình dựng video quay thô, người dẫn AI và plugin OpenClaw chạy cục bộ",
+  "tier": "optional",
+  "requires": [],
+  "conflicts": [],
+  "platforms": ["windows", "macos", "linux"],
+  "restart": ["openclaw-gateway"],
+  "healthcheck": "mc-video",
+  "requires_external_credentials": false,
+  "runtime": {
+    "state_subdir": "mc-video",
+    "source_project": "workanhlaptrinh123/videoai",
+    "source_lock": "mc-video.lock.json"
+  }
+}

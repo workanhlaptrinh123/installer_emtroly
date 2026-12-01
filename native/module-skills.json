@@ -124,6 +124,7 @@
     "video-to-fanpage-alt-sheet",
     "transcript-centered-video-render"
   ],
+  "mc-video": [],
   "google-drive-sync": [
     "google-drive-rclone-setup",
     "google-drive-vps-sync"
