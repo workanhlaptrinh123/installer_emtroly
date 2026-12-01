@@ -108,7 +108,7 @@ $uiFontFamily  = 'Segoe UI'
 $appVersionObj = if (Get-Command Get-EmTroLyAppVersion -ErrorAction SilentlyContinue) {
   Get-EmTroLyAppVersion -PayloadRoot $PayloadRoot
 } else {
-  [pscustomobject]@{ InstallerVersion = '2026.12.01.1'; Display = 'v2026.12.01.1 · OpenClaw 2026.11.13' }
+  [pscustomobject]@{ InstallerVersion = '2026.12.02.1'; Display = 'v2026.12.02.1 · OpenClaw 2026.11.13' }
 }
 $script:appUiSyncedOnStartup = $false
 if (-not $SmokeTest -and (Get-Command Sync-EmTroLyInstalledUiIfNewer -ErrorAction SilentlyContinue)) {
@@ -673,7 +673,7 @@ $xamlText = @'
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock x:Name="VersionText" Grid.Column="0" Text="v2026.12.01.1" FontSize="10.5" Foreground="#64748B" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+              <TextBlock x:Name="VersionText" Grid.Column="0" Text="v2026.12.02.1" FontSize="10.5" Foreground="#64748B" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
               <Button x:Name="SidebarUpdateLinkBtn" Grid.Column="1" Background="Transparent" BorderThickness="0" Cursor="Hand" Content="Kiểm tra bản mới" FontSize="10.5" FontWeight="SemiBold" Foreground="#2563EB" Padding="6,0,0,0" VerticalAlignment="Center" ToolTip="Kiểm tra phiên bản mới trên GitHub và cập nhật tự động"/>
             </Grid>
           </StackPanel>

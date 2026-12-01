@@ -201,7 +201,7 @@ if (-not (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore)) {
 
 function Get-EmTroLyAppVersion {
   param([string]$PayloadRoot = '')
-  $installerVer = '2026.12.01.1'
+  $installerVer = '2026.12.02.1'
   $openClawVer = '2026.11.13'
   if ($PayloadRoot) {
     $manifestPath = Join-Path $PayloadRoot 'MANIFEST.txt'
