@@ -9,7 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$expectedVersion = '2026.11.4'
+$expectedVersion = '2026.11.13'
 $manifestPathInit = Join-Path $PayloadRoot 'MANIFEST.txt'
 if (Test-Path -LiteralPath $manifestPathInit -PathType Leaf) {
   try {
@@ -1009,7 +1009,7 @@ requires_openai_auth = true
       GroupId = [string]$settings.group_id; AssistantName = [string]$settings.assistant_name
       BaseUrl = $baseUrl; Model = [string]$settings.model; Profile = 'installer-basic'
       Modules = $modules; QrOwnerId = [string]$settings.qr_owner_id
-      OpenClawVersion = '2026.11.4'; InstallMode = 'new'; InstallRoot = $root; GatewayPort = [int]$settings.gateway_port
+      OpenClawVersion = $expectedVersion; InstallMode = 'new'; InstallRoot = $root; GatewayPort = [int]$settings.gateway_port
       Audience = [string]$settings.audience; Addressing = [string]$settings.addressing
       Style = [string]$settings.style; UserInstall = $true; CredentialData = $settings
     }
@@ -1367,7 +1367,7 @@ requires_openai_auth = true
     'missing-payload' = 'Bộ cài thiếu thành phần OpenClaw.'
     'installer-failed' = 'Bước cài OpenClaw trả về lỗi.'
     'incomplete-installation' = 'Bộ cài chưa tạo đủ các tệp cần thiết.'
-    'runtime-version-mismatch' = 'Phiên bản OpenClaw đã cài không phải 2026.11.4.'
+    'runtime-version-mismatch' = 'Phiên bản OpenClaw đã cài không khớp phiên bản mục tiêu.'
     'approval-check-failed' = 'Không xác minh được quyền Full Exec của trợ lý chính.'
     'owner-permissions-check-failed' = 'Không xác minh được quyền của tất cả Telegram Owner IDs đã nhập.'
     'gateway-health-failed' = 'Gateway đã cài nhưng chưa phản hồi khi kiểm tra kết nối.'

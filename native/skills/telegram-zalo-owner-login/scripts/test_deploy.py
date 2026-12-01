@@ -11,13 +11,13 @@ import deploy
 
 class CompatibilityTests(unittest.TestCase):
     def test_supported_releases_and_cli_formats(self):
-        for version in ("2026.9.9", "2026.10.6", "2026.11.3", "2026.11.4"):
+        for version in ("2026.9.9", "2026.10.6", "2026.11.3", "2026.11.4", "2026.11.13"):
             for output in (version, f"OpenClaw {version} (fe06181)\n"):
                 with self.subTest(output=output):
                     self.assertEqual(deploy.supported_core_version(output), version)
 
     def test_untested_releases_and_suffixes_are_rejected(self):
-        for output in ("2026.9.8", "2026.9.10", "2026.10.5", "2026.10.7", "2026.11.5", "2027.1.1",
+        for output in ("2026.9.8", "2026.9.10", "2026.10.5", "2026.10.7", "2026.11.5", "2026.11.14", "2027.1.1",
                        "2026.10.6-1", "2026.10.6-rc.1", "2026.11.3-beta.1",
                        "untrusted 2026.11.3", "", "2026.11.3\n2026.10.6"):
             with self.subTest(output=output):
@@ -32,7 +32,7 @@ class CompatibilityTests(unittest.TestCase):
                 self.assertEqual(package["version"], "1.2.0")
                 self.assertEqual(package["openclaw"]["extensions"], ["./index.mjs"])
                 self.assertEqual(package["openclaw"]["compat"], {
-                    "pluginApi": ">=2026.9.9 <=2026.11.4", "minGatewayVersion": "2026.9.9"})
+                    "pluginApi": ">=2026.9.9 <=2026.11.13", "minGatewayVersion": "2026.9.9"})
 
 
 class DeploymentChecks(unittest.TestCase):
@@ -98,7 +98,7 @@ class DeploymentChecks(unittest.TestCase):
         return directory
 
     def test_dry_run_supports_both_releases_without_writes(self):
-        for version in ("2026.9.9", "2026.10.6", "2026.11.3", "2026.11.4"):
+        for version in ("2026.9.9", "2026.10.6", "2026.11.3", "2026.11.4", "2026.11.13"):
             with self.subTest(version=version):
                 self.version = f"OpenClaw {version} (fe06181)\n"
                 before = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}

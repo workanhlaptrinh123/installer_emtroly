@@ -345,7 +345,10 @@ def get_openclaw_version_info(root: Path, source: Path | None = None) -> dict:
 
 
 def upgrade_openclaw_runtime(root: Path, home: Path, source: Path, progress=lambda message: None) -> dict:
+    from datetime import datetime, timezone
     import json
+    import subprocess
+    from python_exec import command as python_command
 
     ver_info = get_openclaw_version_info(root, source)
     if ver_info["up_to_date"]:
@@ -354,26 +357,112 @@ def upgrade_openclaw_runtime(root: Path, home: Path, source: Path, progress=lamb
 
     target_ver = ver_info["target_version"]
     progress(f"Đang nâng cấp OpenClaw từ v{ver_info['installed_version'] or '?'} lên v{target_ver} (giữ nguyên dữ liệu cũ)...")
+    cfg_path = root / "openclaw.json"
+    if cfg_path.is_file():
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        backup_dir = root / "backups" / f"upgrade-{stamp}"
+        backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        shutil.copy2(cfg_path, backup_dir / "openclaw.json")
+
     dependency_root = home / ".local/share/installer_emtroly/dependencies"
     node, npm = dependencies.install_node(dependency_root)
     python_binary = python_runtime.install(dependency_root)
     ffmpeg_binary = ffmpeg.install(dependency_root)
+
+    base_env = runtime.instance_environment(root, home, node)
+    base_env["PATH"] = (
+        str(node.parent) + os.pathsep + str(python_binary.parent) + os.pathsep +
+        str(ffmpeg_binary.parent) + os.pathsep + os.environ.get("PATH", "")
+    )
+    rt_root = root / "runtime"
+    if rt_root.is_dir():
+        for cand in sorted(rt_root.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+            old_entry = cand / "node_modules/openclaw/openclaw.mjs"
+            if old_entry.is_file():
+                try:
+                    subprocess.run([str(node), str(old_entry), "gateway", "stop"], env=base_env,
+                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=45, check=False)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+                break
 
     target_rt = root / "runtime" / target_ver
     if target_rt.exists():
         shutil.rmtree(target_rt, ignore_errors=True)
     entry, env = runtime.install(root, home, node, npm, extra_bins=(python_binary.parent, ffmpeg_binary.parent))
 
-    cfg_path = root / "openclaw.json"
+    try:
+        subprocess.run([str(node), str(entry), "doctor", "--fix", "--non-interactive", "--yes"], env=env,
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
     port = 19789
+    tg_account = "emtroly"
+    cfg = {}
     if cfg_path.is_file():
         try:
             cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
             port = int(cfg.get("gateway", {}).get("port") or 19789)
+            tg_block = cfg.get("channels", {}).get("telegram", {})
+            if tg_block.get("defaultAccount"):
+                tg_account = str(tg_block["defaultAccount"])
+            elif isinstance(tg_block.get("accounts"), dict) and tg_block["accounts"]:
+                tg_account = str(next(iter(tg_block["accounts"])))
         except Exception:
             pass
-    enable_zalo = (root / "workspace/skills/telegram-zalo-owner-login/SKILL.md").is_file()
-    service.install_and_verify(node, entry, env, port, enable_zalo=enable_zalo)
+    enable_zalo = (
+        (root / "workspace/skills/telegram-zalo-owner-login/SKILL.md").is_file()
+        or bool(cfg.get("plugins", {}).get("entries", {}).get("zalouser", {}).get("enabled"))
+    )
+
+    if (source / "modules").is_dir() and (source / "profiles").is_dir() and (source / "native" / "skills").is_dir():
+        progress("Đang cập nhật bộ kỹ năng từ phiên bản mới...")
+        payload.refresh(root, source, enable_zalo=enable_zalo)
+
+    if enable_zalo:
+        progress(f"Đang đồng bộ plugin Zalo và lệnh /zaloqr theo OpenClaw v{target_ver}...")
+        try:
+            z_plugin = {}
+            try:
+                z_out = runtime._run([node, entry, "plugins", "info", "zalouser", "--json"], env, 45, "Zalo plugin check")
+                z_plugin = json.loads(z_out).get("plugin", {})
+            except (RuntimeError, json.JSONDecodeError):
+                z_plugin = {}
+            if z_plugin.get("version") != target_ver:
+                runtime._run([node, entry, "plugins", "install", "--pin", "--force", "npm:@openclaw/zalouser@" + target_ver],
+                             env, 600, "Zalo plugin upgrade")
+                z_out = runtime._run([node, entry, "plugins", "info", "zalouser", "--json"], env, 45, "Zalo plugin check")
+                z_plugin = json.loads(z_out).get("plugin", {})
+            if z_plugin.get("enabled") is not True:
+                runtime._run([node, entry, "plugins", "enable", "zalouser"], env, 120, "Zalo plugin activation")
+            qr_script = root / "workspace/skills/telegram-zalo-owner-login/scripts/deploy-native.py"
+            if qr_script.is_file():
+                runtime._run(python_command(qr_script, "--root", root, "--home", home, "--node", node,
+                                            "--cli-entry", entry, "--telegram-account", tg_account,
+                                            "--zalo-account", "default", "--agent", "main", "--ensure"),
+                             env, 300, "Zalo QR plugin update")
+            mention_script = source / "zalo/install-windows-reply-mention.py"
+            if mention_script.is_file() and z_plugin.get("source"):
+                subprocess.run(python_command(mention_script, "--plugin-source", z_plugin["source"],
+                                              "--root", root, "--node", node, "--cli-entry", entry),
+                               env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=300, check=False)
+        except Exception:
+            progress("Lưu ý: plugin Zalo chưa cập nhật hoàn chỉnh qua mạng — Telegram và OpenClaw mới vẫn tiếp tục hoạt động.")
+
+    cli_helper = source / "native/install_unix_cli.py"
+    if cli_helper.is_file():
+        try:
+            spec = importlib.util.spec_from_file_location("installer_unix_cli", cli_helper)
+            if spec and spec.loader:
+                helper = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(helper)
+                helper.install(root, home, node, entry, env["OPENCLAW_PROFILE"], target_ver,
+                               (python_binary.parent, ffmpeg_binary.parent), replace_own=True)
+        except Exception:
+            pass
+
+    service.install_and_verify(node, entry, env, port, enable_zalo=enable_zalo, force_reinstall=True)
     return {"root": str(root), "upgraded": True, "skipped": False, "installed_version": target_ver, "target_version": target_ver}
 
 

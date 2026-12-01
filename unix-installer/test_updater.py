@@ -11,6 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 import urllib.error
 import zipfile
 
@@ -130,78 +131,109 @@ class UnixUpdaterTests(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory(prefix="emtroly-unix-upd-test-") as td:
                 root = Path(td)
-                # 1. Build a valid Linux .tar.gz containing new executable
-                tar_buf = io.BytesIO()
-                new_elf = b"#!/bin/sh\necho emtroly-v2026.12.10\n"
-                with tarfile.open(fileobj=tar_buf, mode="w:gz") as tf:
-                    ti = tarfile.TarInfo(name="emtroly")
-                    ti.size = len(new_elf)
-                    ti.mode = 0o755
-                    tf.addfile(ti, io.BytesIO(new_elf))
-                tar_bytes = tar_buf.getvalue()
-                tar_sha = hashlib.sha256(tar_bytes).hexdigest()
+                with patch.object(updater.Path, "home", return_value=root):
+                    # 1. Build a valid Linux .tar.gz containing new executable
+                    tar_buf = io.BytesIO()
+                    new_elf = b"#!/bin/sh\necho emtroly-v2026.12.10\n"
+                    with tarfile.open(fileobj=tar_buf, mode="w:gz") as tf:
+                        ti = tarfile.TarInfo(name="emtroly")
+                        ti.size = len(new_elf)
+                        ti.mode = 0o755
+                        tf.addfile(ti, io.BytesIO(new_elf))
+                    tar_bytes = tar_buf.getvalue()
+                    tar_sha = hashlib.sha256(tar_bytes).hexdigest()
 
-                info_linux = {
-                    "latest_version": "2026.12.10",
-                    "asset_name": "emtroly-linux-x64.tar.gz",
-                    "download_url": "https://github.com/workanhlaptrinh123/installer_emtroly/releases/download/v2026.12.10/emtroly-linux-x64.tar.gz",
-                    "sha256_url": "https://github.com/workanhlaptrinh123/installer_emtroly/releases/download/v2026.12.10/emtroly-linux-x64.tar.gz.sha256",
-                    "install_kind": "linux-binary",
-                }
-                good_opener = FakeOpener(
-                    lambda url: FakeHttpResponse(
-                        f"{tar_sha}  emtroly-linux-x64.tar.gz\n".encode("ascii") if url.endswith(".sha256") else tar_bytes,
-                        url=url,
+                    info_linux = {
+                        "latest_version": "2026.12.10",
+                        "asset_name": "emtroly-linux-x64.tar.gz",
+                        "download_url": "https://github.com/workanhlaptrinh123/installer_emtroly/releases/download/v2026.12.10/emtroly-linux-x64.tar.gz",
+                        "sha256_url": "https://github.com/workanhlaptrinh123/installer_emtroly/releases/download/v2026.12.10/emtroly-linux-x64.tar.gz.sha256",
+                        "install_kind": "linux-binary",
+                    }
+                    good_opener = FakeOpener(
+                        lambda url: FakeHttpResponse(
+                            f"{tar_sha}  emtroly-linux-x64.tar.gz\n".encode("ascii") if url.endswith(".sha256") else tar_bytes,
+                            url=url,
+                        )
                     )
-                )
-                dl = updater.download_and_verify_update(info_linux, dest_dir=root / "cache", opener=good_opener)
-                self.assertTrue(dl["ok"])
-                self.assertEqual(dl["sha256"], tar_sha)
+                    dl = updater.download_and_verify_update(info_linux, dest_dir=root / "cache", opener=good_opener)
+                    self.assertTrue(dl["ok"])
+                    self.assertEqual(dl["sha256"], tar_sha)
 
-                fake_running_exe = root / "bin/emtroly"
-                fake_running_exe.parent.mkdir(parents=True)
-                fake_running_exe.write_bytes(b"old-binary")
-                applied = updater.apply_and_relaunch_update(
-                    dl["archive_path"],
-                    info_linux,
-                    executable=fake_running_exe,
-                    is_frozen=True,
-                )
-                self.assertTrue(applied["ok"])
-                self.assertEqual(fake_running_exe.read_bytes(), new_elf)
-
-                # 2. Tampered SHA-256 must fail closed and leave no .part file
-                bad_opener = FakeOpener(
-                    lambda url: FakeHttpResponse(
-                        ("0" * 64 + "  emtroly-linux-x64.tar.gz\n").encode("ascii") if url.endswith(".sha256") else tar_bytes,
-                        url=url,
+                    fake_running_exe = root / "bin/emtroly"
+                    fake_running_exe.parent.mkdir(parents=True)
+                    fake_running_exe.write_bytes(b"old-binary")
+                    applied = updater.apply_and_relaunch_update(
+                        dl["archive_path"],
+                        info_linux,
+                        executable=fake_running_exe,
+                        is_frozen=True,
                     )
-                )
-                bad_cache = root / "bad-cache"
-                with self.assertRaises(ValueError):
-                    updater.download_and_verify_update(info_linux, dest_dir=bad_cache, opener=bad_opener)
-                self.assertEqual(list(bad_cache.glob("*")), [])
+                    self.assertTrue(applied["ok"])
+                    self.assertEqual(fake_running_exe.read_bytes(), new_elf)
+                    pending_marker = root / ".local/share/installer_emtroly/pending-openclaw-auto-upgrade.json"
+                    self.assertTrue(pending_marker.is_file())
 
-                # 3. macOS .zip bundle swap
-                zip_path = root / "emtroly-macos-arm64.zip"
-                with zipfile.ZipFile(zip_path, "w") as zf:
-                    zf.writestr("EmTroLy.app/Contents/MacOS/EmTroLy", "new-macos-binary")
-                old_app_exe = root / "Apps/EmTroLy.app/Contents/MacOS/EmTroLy"
-                old_app_exe.parent.mkdir(parents=True)
-                old_app_exe.write_text("old-macos-binary", encoding="utf-8")
-                mac_applied = updater.apply_and_relaunch_update(
-                    zip_path,
-                    {"install_kind": "macos-app"},
-                    executable=old_app_exe,
-                    is_frozen=True,
-                )
-                self.assertTrue(mac_applied["ok"])
-                self.assertEqual(old_app_exe.read_text(encoding="utf-8"), "new-macos-binary")
+                    # 2. Tampered SHA-256 must fail closed and leave no .part file
+                    bad_opener = FakeOpener(
+                        lambda url: FakeHttpResponse(
+                            ("0" * 64 + "  emtroly-linux-x64.tar.gz\n").encode("ascii") if url.endswith(".sha256") else tar_bytes,
+                            url=url,
+                        )
+                    )
+                    bad_cache = root / "bad-cache"
+                    with self.assertRaises(ValueError):
+                        updater.download_and_verify_update(info_linux, dest_dir=bad_cache, opener=bad_opener)
+                    self.assertEqual(list(bad_cache.glob("*")), [])
+
+                    # 3. macOS .zip bundle swap
+                    zip_path = root / "emtroly-macos-arm64.zip"
+                    with zipfile.ZipFile(zip_path, "w") as zf:
+                        zf.writestr("EmTroLy.app/Contents/MacOS/EmTroLy", "new-macos-binary")
+                    old_app_exe = root / "Apps/EmTroLy.app/Contents/MacOS/EmTroLy"
+                    old_app_exe.parent.mkdir(parents=True)
+                    old_app_exe.write_text("old-macos-binary", encoding="utf-8")
+                    mac_applied = updater.apply_and_relaunch_update(
+                        zip_path,
+                        {"install_kind": "macos-app"},
+                        executable=old_app_exe,
+                        is_frozen=True,
+                    )
+                    self.assertTrue(mac_applied["ok"])
+                    self.assertEqual(old_app_exe.read_text(encoding="utf-8"), "new-macos-binary")
         finally:
             if prev_skip is None:
                 os.environ.pop("EMTROLY_TEST_SKIP_UPDATE_RELAUNCH", None)
             else:
                 os.environ["EMTROLY_TEST_SKIP_UPDATE_RELAUNCH"] = prev_skip
+
+    def test_auto_openclaw_upgrade_marker_and_non_loop_guard(self):
+        with tempfile.TemporaryDirectory(prefix="emtroly-auto-oc-test-") as td:
+            home = Path(td)
+            prev_dis = os.environ.pop("EMTROLY_DISABLE_AUTO_OPENCLAW_UPGRADE", None)
+            try:
+                # 1. First launch seeing older installed OpenClaw triggers auto-upgrade once
+                self.assertTrue(updater.evaluate_auto_openclaw_upgrade(True, True, "2026.11.13", home=home))
+                # 2. Second launch without a new app update marker does NOT loop
+                self.assertFalse(updater.evaluate_auto_openclaw_upgrade(True, True, "2026.11.13", home=home))
+                # 3. A pending self-update marker re-triggers once and consumes the marker
+                self.assertTrue(updater.set_pending_openclaw_auto_upgrade("2026.11.29.17", "2026.12.01.1", home=home))
+                self.assertTrue(updater.evaluate_auto_openclaw_upgrade(True, True, "2026.11.13", home=home))
+                self.assertIsNone(updater.consume_pending_openclaw_auto_upgrade(home=home))
+                self.assertFalse(updater.evaluate_auto_openclaw_upgrade(True, True, "2026.11.13", home=home))
+                # 4. Already up-to-date never triggers even with marker (and still consumes marker)
+                updater.set_pending_openclaw_auto_upgrade("2026.12.01.1", "2026.12.01.2", home=home)
+                self.assertFalse(updater.evaluate_auto_openclaw_upgrade(True, False, "2026.11.13", home=home))
+                self.assertIsNone(updater.consume_pending_openclaw_auto_upgrade(home=home))
+                # 5. Respects opt-out env flag
+                os.environ["EMTROLY_DISABLE_AUTO_OPENCLAW_UPGRADE"] = "1"
+                updater.set_pending_openclaw_auto_upgrade("2026.12.01.1", "2026.12.01.2", home=home)
+                self.assertFalse(updater.evaluate_auto_openclaw_upgrade(True, True, "2026.11.13", home=home))
+            finally:
+                if prev_dis is None:
+                    os.environ.pop("EMTROLY_DISABLE_AUTO_OPENCLAW_UPGRADE", None)
+                else:
+                    os.environ["EMTROLY_DISABLE_AUTO_OPENCLAW_UPGRADE"] = prev_dis
 
 
 if __name__ == "__main__":

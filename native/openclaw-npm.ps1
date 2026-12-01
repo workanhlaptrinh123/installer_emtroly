@@ -2026,7 +2026,7 @@ function Invoke-OpenClawNpmInstall {
   param(
     [Parameter(Mandatory=$true)][string]$RuntimeDir,
     [Parameter(Mandatory=$true)][string]$OpenClawRoot,
-    [string]$OpenClawVersion = '2026.11.4',
+    [string]$OpenClawVersion = '2026.11.13',
     [string]$LogsDir = '',
     [string]$NpmCacheRoot = '',
     [string]$PayloadRoot = '',

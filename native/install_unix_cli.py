@@ -60,7 +60,7 @@ def configure_shell_path(root, home, shell):
     return {"updated": True, "reason": "restart-terminal"}
 
 
-def install(root, home, node, cli_entry, profile, expected_version, extra_bins=()):
+def install(root, home, node, cli_entry, profile, expected_version, extra_bins=(), replace_own=False):
     root, home, node, cli_entry = (Path(value) for value in (root, home, node, cli_entry))
     for path in (root, home, node, cli_entry):
         if not path.is_absolute() or path.resolve() != path or not path.exists():
@@ -112,13 +112,28 @@ def install(root, home, node, cli_entry, profile, expected_version, extra_bins=(
     lines.append("exec " + shlex.quote(str(node)) + " " + shlex.quote(str(cli_entry)) + ' "$@"')
     payload = ("\n".join(lines) + "\n").encode()
 
+    state_marker = ("export OPENCLAW_STATE_DIR=" + shlex.quote(str(root)) + "\n").encode()
+
     def create(name):
         path = user_bin / name
         try:
             descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700)
         except FileExistsError:
-            if not path.is_symlink() and path.is_file() and path.read_bytes() == payload:
-                return path
+            if not path.is_symlink() and path.is_file():
+                existing_bytes = path.read_bytes()
+                if existing_bytes == payload:
+                    return path
+                if replace_own and state_marker in existing_bytes:
+                    descriptor, temp_name = tempfile.mkstemp(prefix=".openclaw-cli-", dir=user_bin)
+                    temp_path = Path(temp_name)
+                    try:
+                        with os.fdopen(descriptor, "wb") as stream:
+                            stream.write(payload)
+                        temp_path.chmod(0o700)
+                        os.replace(temp_path, path)
+                    finally:
+                        temp_path.unlink(missing_ok=True)
+                    return path
             raise ValueError("Existing command was not modified: " + name) from None
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(payload)

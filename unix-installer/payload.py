@@ -7,14 +7,18 @@ import subprocess
 from python_exec import command as python_command
 
 
-def install(root, source, enable_zalo=True):
+def install(root, source, enable_zalo=True, replace_existing=False):
     root, source = Path(root), Path(source)
     if (not root.is_absolute() or root.resolve() != root or not (root / "openclaw.json").is_file() or
             not source.is_absolute() or source.resolve() != source):
         raise ValueError("Invalid instance or installer payload")
     catalog = root / "module-catalog"
-    if catalog.exists() or catalog.is_symlink():
-        raise FileExistsError("Existing module catalog was not changed")
+    if catalog.is_symlink():
+        raise FileExistsError("Existing module catalog symlink was not changed")
+    if catalog.exists():
+        if not replace_existing:
+            raise FileExistsError("Existing module catalog was not changed")
+        shutil.rmtree(catalog)
     required = (source / "modules", source / "profiles", source / "native" / "skills")
     for folder in required:
         if not folder.is_dir() or folder.is_symlink():
@@ -28,10 +32,17 @@ def install(root, source, enable_zalo=True):
     shutil.copy2(source / "native" / "module-skills.json", catalog / "module-skills.json")
     manager = source / "native" / "module-manager.py"
     shutil.copy2(manager, root / "module-manager.py")
-    profile_name = "basic-assistant-full" if enable_zalo else "installer-core"
-    command = python_command(root / "module-manager.py", "install", "--openclaw-root", root,
-                             "--catalog-root", catalog, "--skills-source", catalog / "skills",
-                             "--profile", profile_name)
+    profile_name = ""
+    modules_json = root / "modules.json"
+    if replace_existing and modules_json.is_file():
+        cmd_args = [root / "module-manager.py", "install", "--openclaw-root", root,
+                    "--catalog-root", catalog, "--skills-source", catalog / "skills"]
+    else:
+        profile_name = "basic-assistant-full" if enable_zalo else "installer-core"
+        cmd_args = [root / "module-manager.py", "install", "--openclaw-root", root,
+                    "--catalog-root", catalog, "--skills-source", catalog / "skills",
+                    "--profile", profile_name]
+    command = python_command(*cmd_args)
     try:
         subprocess.run(command, check=True, capture_output=True, timeout=300)
     except (OSError, subprocess.SubprocessError):
@@ -46,3 +57,7 @@ def install(root, source, enable_zalo=True):
     for skill in expected_skills:
         if not (root / "workspace" / "skills" / skill / "SKILL.md").is_file():
             raise RuntimeError("Required skill was not installed: " + skill)
+
+
+def refresh(root, source, enable_zalo=True):
+    return install(root, source, enable_zalo=enable_zalo, replace_existing=True)

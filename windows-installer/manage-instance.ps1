@@ -766,7 +766,7 @@ function Invoke-ManageWorkerMain {
     $cliEntry = if ($instance -and $instance.cli_entry -and (Test-Path -LiteralPath ([string]$instance.cli_entry) -PathType Leaf)) {
       [string]$instance.cli_entry
     } else {
-      Join-Path $root 'runtime\2026.11.4\node_modules\openclaw\openclaw.mjs'
+      Join-Path $root 'runtime\2026.11.13\node_modules\openclaw\openclaw.mjs'
     }
 
     if ($action -eq 'update-config') {
@@ -1326,11 +1326,12 @@ try {
     }
 
     if ($action -eq 'upgrade-openclaw') {
+      $state = Get-EmTroLyInstalledState
       if (-not $state.OpenClawInstalled) { throw 'openclaw-not-installed' }
       $verInfo = if (Get-Command Get-EmTroLyOpenClawVersionInfo -ErrorAction SilentlyContinue) {
         Get-EmTroLyOpenClawVersionInfo -PayloadRoot $PayloadDir -OpenClawRoot $root
       } else { $null }
-      $targetVer = if ($verInfo -and $verInfo.TargetVersion) { [string]$verInfo.TargetVersion } else { '2026.11.4' }
+      $targetVer = if ($verInfo -and $verInfo.TargetVersion) { [string]$verInfo.TargetVersion } else { '2026.11.13' }
       $curVer = if ($verInfo -and $verInfo.InstalledVersion) { [string]$verInfo.InstalledVersion } else { '' }
       if ($verInfo -and $verInfo.IsUpToDate) {
         Write-ManageStatus $StatusPath "Hoàn tất: Em Trợ Lý (OpenClaw) đã ở phiên bản mới nhất (v$curVer) — không cần nâng cấp."
@@ -1441,45 +1442,168 @@ try {
 
       $newCliEntry = Join-Path $rtTarget 'node_modules\openclaw\openclaw.mjs'
       if (-not (Test-Path -LiteralPath $newCliEntry -PathType Leaf)) { throw 'openclaw-upgrade-entry-missing' }
+      $bundledPost = Join-Path $rtTarget 'node_modules\openclaw\scripts\postinstall-bundled-plugins.mjs'
+      if (Test-Path -LiteralPath $bundledPost -PathType Leaf) {
+        try { & $nodeExe $bundledPost *> $null } catch { }
+      }
 
+      $env:OPENCLAW_ROOT = $root
       $env:OPENCLAW_STATE_DIR = $root
       $env:OPENCLAW_CONFIG_PATH = $configPath
+      $env:OPENCLAW_WORKSPACE_DIR = Join-Path $root 'workspace'
       $env:OPENCLAW_CLI_ENTRY = $newCliEntry
       if ($instance -and $instance.profile) { $env:OPENCLAW_PROFILE = [string]$instance.profile }
 
-      Write-ManageStatus $StatusPath 'Đang đồng bộ cấu trúc dữ liệu và khởi động lại Gateway...'
+      Write-ManageStatus $StatusPath 'Đang dừng dịch vụ cũ, đồng bộ cấu trúc dữ liệu và cập nhật...'
       try { [void](Invoke-EmTroLyGatewayInstance -Root $root -CliArgs @('gateway', 'stop')) } catch { }
       try { & $nodeExe $newCliEntry doctor --fix --non-interactive --yes *> $null } catch { }
 
+      $pyExe = Resolve-EmTroLyPythonExe
+      $pyForHelper = if ($pyExe -and $pyExe -ne 'python' -and (Test-Path -LiteralPath $pyExe -PathType Leaf)) { $pyExe } else { '' }
       $instProfile = if ($instance -and $instance.profile) { [string]$instance.profile } else { $state.AccountName }
       $gwPort = if ($state.GatewayPort -match '^[0-9]+$' -and [int]$state.GatewayPort -ge 1024) { [int]$state.GatewayPort } else { 19789 }
+      $isUserGateway = (Test-Path -LiteralPath (Join-Path $root 'user-gateway.cjs') -PathType Leaf) -or ($instance -and $instance.PSObject.Properties['mode'] -and [string]$instance.mode -eq 'user')
       $winInstHelper = Join-Path $PayloadDir 'native\windows-instance.ps1'
       if (Test-Path -LiteralPath $winInstHelper -PathType Leaf) {
         . $winInstHelper
         if (Get-Command Save-OpenClawInstanceLauncher -ErrorAction SilentlyContinue) {
-          Save-OpenClawInstanceLauncher -Root $root -InstanceProfile $instProfile -CliEntry $newCliEntry -Port $gwPort
+          Save-OpenClawInstanceLauncher -Root $root -InstanceProfile $instProfile -CliEntry $newCliEntry -Port $gwPort -Node $nodeExe -Python $pyForHelper
         }
       } else {
         $instMeta = if ($instance) { $instance } else { [pscustomobject]@{ profile = $instProfile; port = $gwPort } }
         $instMeta | Add-Member -NotePropertyName cli_entry -NotePropertyValue $newCliEntry -Force
+        $instMeta | Add-Member -NotePropertyName node -NotePropertyValue $nodeExe -Force
         [IO.File]::WriteAllText((Join-Path $root 'installer-instance.json'), ($instMeta | ConvertTo-Json -Depth 6), $utf8NoBom)
+      }
+      if ($isUserGateway) {
+        $userGwHelper = Join-Path $PayloadDir 'native\user-gateway.ps1'
+        if (Test-Path -LiteralPath $userGwHelper -PathType Leaf) {
+          . $userGwHelper
+          if (Get-Command Install-UserGateway -ErrorAction SilentlyContinue) {
+            try { Install-UserGateway -Root $root -CliEntry $newCliEntry -Port $gwPort -Python $pyForHelper } catch { }
+          }
+        }
       }
 
       $winCliHelper = Join-Path $PayloadDir 'native\windows-cli.ps1'
       if (Test-Path -LiteralPath $winCliHelper -PathType Leaf) {
         . $winCliHelper
         if (Get-Command Install-UserOpenClawCli -ErrorAction SilentlyContinue) {
-          try { Install-UserOpenClawCli -Root $root -CliEntry $newCliEntry -Port $gwPort -Profile $instProfile } catch { }
+          try {
+            $cliParams = @{ Root = $root; CliEntry = $newCliEntry; Port = $gwPort; Profile = $instProfile; ExpectedVersion = $targetVer; Node = $nodeExe }
+            if ($pyForHelper) { $cliParams['Python'] = $pyForHelper }
+            Install-UserOpenClawCli @cliParams
+          } catch { }
         }
       }
 
-      & $nodeExe $newCliEntry gateway restart *> $null
-      if ($LASTEXITCODE -ne 0) {
-        & $nodeExe $newCliEntry gateway install --port $gwPort --force *> $null
+      $psExeUpg = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+      if (-not (Test-Path -LiteralPath $psExeUpg -PathType Leaf)) { $psExeUpg = Join-Path $PSHOME 'pwsh' }
+      $modMgrInstaller = Join-Path $PayloadDir 'native\install-module-manager-windows.ps1'
+      if ((Test-Path -LiteralPath $modMgrInstaller -PathType Leaf) -and ((Test-Path -LiteralPath (Join-Path $root 'modules.json') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $root 'module-catalog') -PathType Container))) {
+        Write-ManageStatus $StatusPath 'Đang cập nhật bộ kỹ năng mới nhất cho trợ lý...'
+        try {
+          & $psExeUpg -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $modMgrInstaller -OpenClawRoot $root *> $null
+          $modMgr = Join-Path $root 'module-manager.ps1'
+          if (Test-Path -LiteralPath $modMgr -PathType Leaf) {
+            $hadSkipMod = Test-Path Env:OPENCLAW_SKIP_MODULE_RESTART
+            $prevSkipMod = if ($hadSkipMod) { $env:OPENCLAW_SKIP_MODULE_RESTART } else { $null }
+            try {
+              $env:OPENCLAW_SKIP_MODULE_RESTART = '1'
+              & $psExeUpg -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $modMgr -Command install *> $null
+            } finally {
+              if ($hadSkipMod) { $env:OPENCLAW_SKIP_MODULE_RESTART = $prevSkipMod } elseif (Test-Path Env:OPENCLAW_SKIP_MODULE_RESTART) { Remove-Item Env:OPENCLAW_SKIP_MODULE_RESTART -ErrorAction SilentlyContinue }
+            }
+          }
+        } catch { }
+      } elseif ((Test-Path -LiteralPath (Join-Path $PayloadDir 'native\sync-skills.ps1') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $root 'workspace\skills') -PathType Container)) {
+        try {
+          & $psExeUpg -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File (Join-Path $PayloadDir 'native\sync-skills.ps1') -OpenClawRoot $root -BundleDir (Join-Path $PayloadDir 'native\skills') *> $null
+        } catch { }
+      }
+
+      $zaloUpgradeNote = ''
+      $hasZaloPlugin = $false
+      $zPluginSrc = ''
+      try {
+        $zInfoRaw = (& $nodeExe $newCliEntry plugins info zalouser --json 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0 -and $zInfoRaw) {
+          $zInfoObj = $zInfoRaw | ConvertFrom-Json
+          if ($zInfoObj -and $zInfoObj.plugin) {
+            $hasZaloPlugin = $true
+            if ($zInfoObj.plugin.source) { $zPluginSrc = [string]$zInfoObj.plugin.source }
+          }
+        }
+      } catch { }
+      $hasZaloQrSkill = Test-Path -LiteralPath (Join-Path $root 'workspace\skills\telegram-zalo-owner-login\scripts\deploy-native.py') -PathType Leaf
+      if ($state.ZaloInstalled -or $hasZaloPlugin -or $hasZaloQrSkill) {
+        Write-ManageStatus $StatusPath "Đang đồng bộ plugin Zalo và lệnh /zaloqr theo OpenClaw v$targetVer..."
+        $zNeedInstall = $true
+        try {
+          if ($hasZaloPlugin -and $zInfoObj.plugin.version -eq $targetVer -and $zInfoObj.plugin.enabled -eq $true) {
+            $zNeedInstall = $false
+          }
+        } catch { }
+        if ($zNeedInstall -and ($hasZaloPlugin -or $state.ZaloInstalled)) {
+          $zPkgOk = $false
+          $hadRegZu = Test-Path Env:NPM_CONFIG_REGISTRY
+          $oldRegZu = if ($hadRegZu) { $env:NPM_CONFIG_REGISTRY } else { $null }
+          try {
+            foreach ($zReg in @('https://registry.npmjs.org/', 'https://registry.npmmirror.com/')) {
+              $env:NPM_CONFIG_REGISTRY = $zReg
+              & $nodeExe $newCliEntry plugins install --pin --force "npm:@openclaw/zalouser@$targetVer" *> $null
+              if ($LASTEXITCODE -eq 0) { $zPkgOk = $true; break }
+            }
+          } finally {
+            if ($hadRegZu) { $env:NPM_CONFIG_REGISTRY = $oldRegZu } elseif (Test-Path Env:NPM_CONFIG_REGISTRY) { Remove-Item Env:NPM_CONFIG_REGISTRY -ErrorAction SilentlyContinue }
+          }
+          if ($zPkgOk) {
+            & $nodeExe $newCliEntry plugins enable zalouser *> $null
+            try {
+              $zAfterRaw = (& $nodeExe $newCliEntry plugins info zalouser --json 2>$null | Out-String).Trim()
+              if ($LASTEXITCODE -eq 0 -and $zAfterRaw) {
+                $zAfterObj = $zAfterRaw | ConvertFrom-Json
+                if ($zAfterObj -and $zAfterObj.plugin -and $zAfterObj.plugin.source) { $zPluginSrc = [string]$zAfterObj.plugin.source }
+              }
+            } catch { }
+          } else {
+            $zaloUpgradeNote = ' (Lưu ý: plugin Zalo chưa cập nhật qua mạng; có thể bấm "Cài / Sửa Zalo" sau nếu cần.)'
+          }
+        }
+        $deployNative = Join-Path $root 'workspace\skills\telegram-zalo-owner-login\scripts\deploy-native.py'
+        $userHome = [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
+        if ([string]::IsNullOrWhiteSpace($userHome)) { $userHome = $env:USERPROFILE }
+        if ((Test-Path -LiteralPath $deployNative -PathType Leaf) -and $pyForHelper) {
+          $instAccount = if ($state.AccountName) { [string]$state.AccountName } else { 'emtroly' }
+          try {
+            & $pyForHelper $deployNative --root $root --home $userHome --node $nodeExe --cli-entry $newCliEntry --telegram-account $instAccount --zalo-account default --agent main --ensure *> $null
+          } catch { }
+        }
+        $mentionScript = Join-Path $PayloadDir 'zalo\install-windows-reply-mention.py'
+        if ((Test-Path -LiteralPath $mentionScript -PathType Leaf) -and $zPluginSrc -and $pyForHelper) {
+          try {
+            & $pyForHelper $mentionScript --plugin-source $zPluginSrc --root $root --node $nodeExe --cli-entry $newCliEntry *> $null
+          } catch { }
+        }
+      }
+
+      Write-ManageStatus $StatusPath 'Đang khởi động lại Gateway phiên bản mới...'
+      if ($isUserGateway -and (Test-Path -LiteralPath (Join-Path $root 'openclaw-instance.ps1') -PathType Leaf)) {
+        try {
+          [void](Invoke-EmTroLyGatewayInstance -Root $root -CliArgs @('gateway', 'restart'))
+        } catch {
+          & $nodeExe $newCliEntry gateway install --port $gwPort --force *> $null
+          & $nodeExe $newCliEntry gateway restart *> $null
+        }
+      } else {
         & $nodeExe $newCliEntry gateway restart *> $null
+        if ($LASTEXITCODE -ne 0) {
+          & $nodeExe $newCliEntry gateway install --port $gwPort --force *> $null
+          & $nodeExe $newCliEntry gateway restart *> $null
+        }
       }
       $fromLabel = if ($curVer) { "v$curVer " } else { '' }
-      Write-ManageStatus $StatusPath "Hoàn tất: Đã nâng cấp Em Trợ Lý (OpenClaw) từ ${fromLabel}lên v$targetVer thành công (giữ nguyên cấu hình, Telegram & Zalo)!"
+      Write-ManageStatus $StatusPath "Hoàn tất: Đã nâng cấp Em Trợ Lý (OpenClaw) từ ${fromLabel}lên v$targetVer thành công (giữ nguyên cấu hình, Telegram & Zalo)!$zaloUpgradeNote"
       exit 0
     }
   } catch {

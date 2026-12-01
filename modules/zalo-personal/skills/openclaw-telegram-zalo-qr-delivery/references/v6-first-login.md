@@ -9,7 +9,7 @@ Chỉ dùng khi owner đã xác minh yêu cầu kết nối Zalo trong chính bo
 3. Kiểm tra `openclaw plugins info zalouser --json`. Nếu plugin chưa được cài, dùng cú pháp đã được runtime hỗ trợ để cài `@openclaw/zalouser` **cùng phiên bản core**, ví dụ:
 
    ```bash
-   openclaw plugins install --pin "@openclaw/zalouser@$CORE_VERSION"
+   openclaw plugins install --pin "npm:@openclaw/zalouser@$CORE_VERSION"
    openclaw plugins enable zalouser
    openclaw plugins doctor
    ```

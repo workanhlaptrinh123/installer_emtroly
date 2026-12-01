@@ -523,6 +523,10 @@ def apply_and_relaunch_update(
                     shutil.rmtree(backup_app, ignore_errors=True)
 
             net_utils.clear_macos_quarantine(target_app)
+            set_pending_openclaw_auto_upgrade(
+                from_version=str(update_info.get("current_version") or ""),
+                to_version=str(update_info.get("latest_version") or ""),
+            )
             if not skip_relaunch:
                 subprocess.Popen(
                     ["open", "-n", str(target_app)],
@@ -576,6 +580,10 @@ def apply_and_relaunch_update(
                 except OSError:
                     pass
 
+        set_pending_openclaw_auto_upgrade(
+            from_version=str(update_info.get("current_version") or ""),
+            to_version=str(update_info.get("latest_version") or ""),
+        )
         if not skip_relaunch:
             subprocess.Popen(
                 [str(target_exe)],
@@ -596,6 +604,10 @@ def apply_and_relaunch_update(
             progress("Đang cài đặt gói .deb mới (vui lòng xác nhận mật khẩu hệ thống nếu được hỏi)...", 98)
         proc = subprocess.run(["pkexec", "dpkg", "-i", str(pkg_path)], check=False)
         if proc.returncode == 0:
+            set_pending_openclaw_auto_upgrade(
+                from_version=str(update_info.get("current_version") or ""),
+                to_version=str(update_info.get("latest_version") or ""),
+            )
             if not skip_relaunch:
                 subprocess.Popen(
                     ["/usr/bin/emtroly"],
@@ -629,3 +641,122 @@ def apply_and_relaunch_update(
         "relaunched": False,
         "installed_path": str(final_dest),
     }
+
+
+def _openclaw_state_dir(home: Path | str | None = None) -> Path:
+    base = Path(home) if home is not None else Path.home()
+    return base / ".local" / "share" / "installer_emtroly"
+
+
+def set_pending_openclaw_auto_upgrade(
+    from_version: str = "",
+    to_version: str = "",
+    *,
+    home: Path | str | None = None,
+) -> bool:
+    from datetime import datetime, timezone
+
+    try:
+        state_dir = _openclaw_state_dir(home)
+        state_dir.mkdir(parents=True, exist_ok=True)
+        marker = state_dir / "pending-openclaw-auto-upgrade.json"
+        payload = {
+            "requestedAt": datetime.now(timezone.utc).isoformat(),
+            "fromVersion": str(from_version or ""),
+            "toVersion": str(to_version or ""),
+        }
+        marker.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
+def consume_pending_openclaw_auto_upgrade(*, home: Path | str | None = None) -> dict | None:
+    try:
+        marker = _openclaw_state_dir(home) / "pending-openclaw-auto-upgrade.json"
+        if not marker.is_file():
+            return None
+        parsed: dict | None = {"requested": True}
+        try:
+            raw = marker.read_text(encoding="utf-8")
+            if raw.strip():
+                obj = json.loads(raw)
+                if isinstance(obj, dict):
+                    parsed = obj
+        except (OSError, json.JSONDecodeError):
+            pass
+        marker.unlink(missing_ok=True)
+        return parsed
+    except OSError:
+        return None
+
+
+def has_attempted_openclaw_auto_upgrade(
+    target_version: str,
+    *,
+    home: Path | str | None = None,
+) -> bool:
+    target = str(target_version or "").strip()
+    if not target:
+        return False
+    try:
+        state_path = _openclaw_state_dir(home) / "openclaw-auto-upgrade-state.json"
+        if not state_path.is_file():
+            return False
+        obj = json.loads(state_path.read_text(encoding="utf-8"))
+        targets = obj.get("targets") if isinstance(obj, dict) else None
+        return bool(isinstance(targets, dict) and target in targets)
+    except (OSError, json.JSONDecodeError):
+        return False
+
+
+def mark_openclaw_auto_upgrade_attempted(
+    target_version: str,
+    status: str = "started",
+    *,
+    home: Path | str | None = None,
+) -> bool:
+    from datetime import datetime, timezone
+
+    target = str(target_version or "").strip()
+    if not target:
+        return False
+    try:
+        state_dir = _openclaw_state_dir(home)
+        state_dir.mkdir(parents=True, exist_ok=True)
+        state_path = state_dir / "openclaw-auto-upgrade-state.json"
+        targets: dict = {}
+        if state_path.is_file():
+            try:
+                prev = json.loads(state_path.read_text(encoding="utf-8"))
+                if isinstance(prev, dict) and isinstance(prev.get("targets"), dict):
+                    targets = dict(prev["targets"])
+            except (OSError, json.JSONDecodeError):
+                targets = {}
+        targets[target] = {
+            "status": str(status or "started"),
+            "updatedAt": datetime.now(timezone.utc).isoformat(),
+        }
+        state_path.write_text(json.dumps({"targets": targets}, ensure_ascii=False, indent=2), encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
+def evaluate_auto_openclaw_upgrade(
+    installed: bool,
+    needs_upgrade: bool,
+    target_version: str,
+    *,
+    home: Path | str | None = None,
+) -> bool:
+    pending = consume_pending_openclaw_auto_upgrade(home=home)
+    if os.environ.get("EMTROLY_DISABLE_AUTO_OPENCLAW_UPGRADE") == "1":
+        return False
+    target = str(target_version or "").strip()
+    if not installed or not needs_upgrade or not target:
+        return False
+    if pending is not None or not has_attempted_openclaw_auto_upgrade(target, home=home):
+        mark_openclaw_auto_upgrade_attempted(target, "started", home=home)
+        return True
+    return False

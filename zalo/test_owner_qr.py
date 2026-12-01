@@ -101,7 +101,7 @@ class OwnerQrTests(unittest.TestCase):
                 elif "inspect" in command:
                     output = json.dumps({"plugin": plugin, "commands": ["zaloqr"]})
                 else:
-                    output = "OpenClaw 2026.11.4" if "--version" in command else "{}"
+                    output = "OpenClaw 2026.11.13" if "--version" in command else "{}"
                 return SimpleNamespace(returncode=0, stdout=output)
 
             with patch.object(sys, "argv", arguments), patch.object(NATIVE.subprocess, "run", side_effect=cli) as invoked, patch("sys.stdout", new_callable=io.StringIO):
@@ -117,7 +117,7 @@ class OwnerQrTests(unittest.TestCase):
                 invoked.reset_mock()
                 NATIVE.main()
                 self.assertEqual(invoked.call_count, 8)
-                self.assertEqual(json.loads(package_path.read_text())["openclaw"]["compat"]["pluginApi"], ">=2026.9.9 <=2026.11.4")
+                self.assertEqual(json.loads(package_path.read_text())["openclaw"]["compat"]["pluginApi"], ">=2026.9.9 <=2026.11.13")
 
 
 if __name__ == "__main__":
