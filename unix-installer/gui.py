@@ -1334,7 +1334,7 @@ def main():
         _toggle_store_env_reveal()
         if state["exists"]:
             store_env_status_var.set(
-                f"Đã nạp từ .env ({state['configured_count']}/3 API Key, {state['configured_url_count']}/3 Base URL). Có thể sửa tên biến hoặc thay đổi giá trị rồi bấm Lưu."
+                f"Đã nạp từ .env ({state['configured_count']}/6 API Key, {state['configured_url_count']}/6 Base URL). Có thể sửa tên biến hoặc thay đổi giá trị rồi bấm Lưu."
             )
             store_env_status_lbl.configure(foreground="#047857")
         else:
@@ -1399,7 +1399,7 @@ def main():
             store_env_url_val_vars[idx].set(str(uslot["key_value"]))
         store_env_status_lbl.configure(foreground="#047857")
         store_env_status_var.set(
-            f"✓ Đã lưu {saved['configured_count']}/3 API Key và {saved['configured_url_count']}/3 Base URL vào {saved['env_path']}."
+            f"✓ Đã lưu {saved['configured_count']}/6 API Key và {saved['configured_url_count']}/6 Base URL vào {saved['env_path']}."
         )
         refresh_store_view()
 
@@ -1426,7 +1426,7 @@ def main():
     env_hdr_row = ttk.Frame(store_env_frame)
     env_hdr_row.grid(row=3, column=0, sticky="ew", pady=(0, 4))
     env_hdr_row.columnconfigure(0, weight=1)
-    ttk.Label(env_hdr_row, text="3 cặp Tên API Key & Mã API Key (lưu vào .env):", font=font_bold, foreground="#334155", background="#FFFFFF").grid(
+    ttk.Label(env_hdr_row, text="6 cặp Tên API Key & Mã API Key (lưu vào .env):", font=font_bold, foreground="#334155", background="#FFFFFF").grid(
         row=0, column=0, sticky="w"
     )
     ttk.Checkbutton(env_hdr_row, text="Hiện mã API Key", variable=store_env_show_var, command=_toggle_store_env_reveal).grid(
@@ -1450,7 +1450,7 @@ def main():
         )
 
     ttk.Separator(store_env_frame, orient="horizontal").grid(row=5, column=0, sticky="ew", pady=(10, 6))
-    ttk.Label(store_env_frame, text="3 cặp Tên Base URL & Địa chỉ Endpoint (http:// hoặc https://):", font=font_bold, foreground="#334155", background="#FFFFFF").grid(
+    ttk.Label(store_env_frame, text="6 cặp Tên Base URL & Địa chỉ Endpoint (http:// hoặc https://):", font=font_bold, foreground="#334155", background="#FFFFFF").grid(
         row=6, column=0, sticky="w", pady=(0, 4)
     )
     env_url_rows_frame = ttk.Frame(store_env_frame)
@@ -1544,7 +1544,10 @@ def main():
             if script_path and script_path.is_file():
                 env_copy = os.environ.copy()
                 env_copy["PYTHONPATH"] = str(script_path.parent)
-                subprocess.Popen([sys.executable, str(script_path)], cwd=str(script_path.parent.parent), env=env_copy)
+                command = [sys.executable, str(script_path)]
+                if installed and force_reinstall and app_item.get("id") == "mc-video":
+                    command.append("--update")
+                subprocess.Popen(command, cwd=str(script_path.parent.parent), env=env_copy)
             else:
                 messagebox.showerror("Không tìm thấy module", f"Không tìm thấy tệp khởi chạy: {rel_script}")
 
@@ -1619,9 +1622,9 @@ def main():
             if installed:
                 badges.append("Đã cài")
             if key_cnt > 0:
-                badges.append(f"{key_cnt}/3 Key")
+                badges.append(f"{key_cnt}/6 Key")
             if url_cnt > 0:
-                badges.append(f"{url_cnt}/3 URL")
+                badges.append(f"{url_cnt}/6 URL")
             title_txt = app_item.get("name", "") + (f" · {' · '.join(badges)}" if badges else "")
             ttk.Label(card, text=title_txt, font=font_bold, foreground="#065F46" if installed else "#0F172A", background="#F8FAFC").grid(
                 row=0, column=0, sticky="w"
@@ -1640,7 +1643,7 @@ def main():
                 ).pack(side="left", padx=(0, 4))
                 ttk.Button(
                     act_wrap,
-                    text="Cập nhật",
+                    text="Cập nhật từ GitHub" if app_item.get("id") == "mc-video" else "Cập nhật",
                     style="Secondary.TButton",
                     command=lambda item=app_item: invoke_store_app(item, True, force_reinstall=True),
                 ).pack(side="left", padx=(0, 4))

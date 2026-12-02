@@ -30,6 +30,10 @@ RUNTIME_DIR_NAMES = {
     "working",
     "media",
 }
+GITHUB_RELEASES_URL = "https://api.github.com/repos/workanhlaptrinh123/videoai/releases?per_page=100"
+MC_VIDEO_RELEASE_PREFIX = "mc-video-v"
+GITHUB_REPO_PREFIX = "https://api.github.com/repos/workanhlaptrinh123/videoai/"
+GITHUB_DOWNLOAD_PREFIX = "https://github.com/workanhlaptrinh123/videoai/releases/download/"
 
 for _stream in (sys.stdout, sys.stderr):
     try:
@@ -56,6 +60,98 @@ def read_lock() -> dict:
             or not re.fullmatch(r"[a-f0-9]{64}", data.get("archive_sha256", ""))):
         raise RuntimeError(f"Manifest MC Video không hợp lệ: {path}")
     return data
+
+
+def _version_key(raw: str) -> tuple[int, ...]:
+    clean = str(raw or "").strip().lstrip("vV")
+    parts = []
+    for item in clean.split("."):
+        match = re.match(r"\d+", item)
+        parts.append(int(match.group(0)) if match else 0)
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
+
+
+def fetch_latest_release(lock: dict) -> dict:
+    """Find the newest MC Video release or source snapshot in VideoAI."""
+    request = urllib.request.Request(
+        GITHUB_RELEASES_URL,
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "EmTroLy-MCVideo/1.0"},
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        releases = json.load(response)
+    candidates = []
+    for release in releases if isinstance(releases, list) else []:
+        tag = str(release.get("tag_name") or "").strip()
+        if release.get("draft") or release.get("prerelease"):
+            continue
+        if tag.startswith(MC_VIDEO_RELEASE_PREFIX):
+            version = tag[len(MC_VIDEO_RELEASE_PREFIX):].strip()
+        elif re.fullmatch(r"v\d+(?:\.\d+){1,3}", tag):
+            version = tag[1:]
+        else:
+            continue
+        if not re.fullmatch(r"\d+(?:\.\d+){0,3}", version):
+            continue
+        assets = release.get("assets") if isinstance(release.get("assets"), list) else []
+        archive = next(
+            (
+                a
+                for a in assets
+                if str(a.get("name") or "").startswith("mc-video-")
+                and str(a.get("name") or "").endswith(".zip")
+            ),
+            None,
+        )
+        if archive:
+            archive_url = str(archive.get("browser_download_url") or "").strip()
+            digest = str(archive.get("digest") or "").strip().removeprefix("sha256:").lower()
+            if not archive_url.startswith(GITHUB_DOWNLOAD_PREFIX):
+                continue
+            if not digest:
+                sha_asset = next(
+                    (a for a in assets if str(a.get("name") or "") == f"{archive.get('name')}.sha256"),
+                    None,
+                )
+                if sha_asset:
+                    sha_url = str(sha_asset.get("browser_download_url") or "").strip()
+                    if not sha_url.startswith(GITHUB_DOWNLOAD_PREFIX):
+                        continue
+                    sha_request = urllib.request.Request(
+                        sha_url,
+                        headers={"User-Agent": "EmTroLy-MCVideo/1.0"},
+                    )
+                    with urllib.request.urlopen(sha_request, timeout=30) as sha_response:
+                        digest_match = re.search(
+                            r"\b([a-fA-F0-9]{64})\b",
+                            sha_response.read().decode("utf-8", "replace"),
+                        )
+                        digest = digest_match.group(1).lower() if digest_match else ""
+            if not re.fullmatch(r"[a-f0-9]{64}", digest):
+                continue
+        else:
+            archive_url = str(release.get("zipball_url") or "").strip()
+            digest = ""
+            if not archive_url.startswith(GITHUB_REPO_PREFIX + "zipball/"):
+                continue
+        if digest and not re.fullmatch(r"[a-f0-9]{64}", digest):
+            continue
+        target_commit = str(release.get("target_commitish") or "").strip().lower()
+        source_ref = target_commit if re.fullmatch(r"[a-f0-9]{40}", target_commit) else ""
+        candidates.append(
+            {
+                "version": version,
+                "source_tag": tag,
+                "source_ref": source_ref,
+                "archive_url": archive_url,
+                "archive_sha256": digest,
+            }
+        )
+    if not candidates:
+        raise RuntimeError("Không tìm thấy release MC Video hợp lệ trong repo VideoAI.")
+    candidates.sort(key=lambda item: _version_key(item["version"]), reverse=True)
+    return {**lock, **candidates[0]}
 
 
 def run(command: list[str], cwd: Path | None = None, timeout: int = 900) -> None:
@@ -89,13 +185,13 @@ def source_dir_from_local_override() -> Path | None:
 
 def download_source(lock: dict, temp_root: Path) -> Path:
     archive = temp_root / "mc-video-source.zip"
-    print(f"Đang tải MC Video {lock['version']} từ source đã ghim...", flush=True)
+    print(f"Đang tải MC Video {lock['version']} từ GitHub...", flush=True)
     request = urllib.request.Request(lock["archive_url"], headers={"User-Agent": "EmTroLy-MCVideo/1.0"})
     with urllib.request.urlopen(request, timeout=120) as response, archive.open("wb") as output:
         shutil.copyfileobj(response, output)
-    expected = lock["archive_sha256"]
+    expected = str(lock.get("archive_sha256") or "").strip().lower()
     actual = hashlib.sha256(archive.read_bytes()).hexdigest().lower()
-    if actual != expected:
+    if expected and actual != expected:
         raise RuntimeError(f"Checksum MC Video không khớp: {actual} != {expected}")
     extract_root = temp_root / "source"
     extract_root.mkdir()
@@ -108,16 +204,25 @@ def download_source(lock: dict, temp_root: Path) -> Path:
     candidates = [p for p in extract_root.iterdir() if p.is_dir()]
     for candidate in candidates:
         if (candidate / "raw-editor" / "server.py").is_file():
-            manifest = json.loads((candidate / "MC-VIDEO-MANIFEST.json").read_text(encoding="utf-8"))
-            if (manifest.get("product") != "mc-video" or manifest.get("version") != lock["version"]
-                    or manifest.get("source_commit") != lock["source_ref"]):
+            manifest_path = candidate / "MC-VIDEO-MANIFEST.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
+            expected_ref = str(lock.get("source_ref") or "").strip()
+            if manifest:
+                valid_manifest = (
+                    manifest.get("product") == "mc-video"
+                    and manifest.get("version") == lock["version"]
+                    and (not expected_ref or manifest.get("source_commit") == expected_ref)
+                )
+            else:
+                valid_manifest = bool(lock.get("source_tag"))
+            if not valid_manifest:
                 raise RuntimeError("Manifest MC Video không khớp phiên bản đã ghim.")
             return candidate
     raise RuntimeError("Không tìm thấy raw-editor trong archive MC Video.")
 
 
-def resolve_source(lock: dict, temp_root: Path) -> Path:
-    local = source_dir_from_local_override()
+def resolve_source(lock: dict, temp_root: Path, allow_local_override: bool = True) -> Path:
+    local = source_dir_from_local_override() if allow_local_override else None
     return local if local else download_source(lock, temp_root)
 
 
@@ -262,17 +367,45 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--open", action="store_true", default=True)
     parser.add_argument("--no-open", action="store_true")
+    parser.add_argument("--update", action="store_true", help="Tìm và cài release MC Video mới nhất từ GitHub")
     args = parser.parse_args()
     lock = read_lock()
+    if args.update:
+        latest = fetch_latest_release(lock)
+        current_path = app_root() / "mc-video.runtime.json"
+        current = {}
+        if current_path.is_file():
+            try:
+                current = json.loads(current_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                current = {}
+        if _version_key(latest["version"]) <= _version_key(str(current.get("version") or "")):
+            print(f"MC Video đang ở bản mới nhất {current.get('version') or latest['version']}.", flush=True)
+            return 0
+        lock = latest
+        print(f"Đang cập nhật MC Video lên {lock['version']} từ {lock['source_repo']}...", flush=True)
     target = app_root()
     with tempfile.TemporaryDirectory(prefix="mc-video-install-") as temp:
-        source = resolve_source(lock, Path(temp))
+        source = resolve_source(lock, Path(temp), allow_local_override=not args.update)
+        source_manifest = {}
+        manifest_path = source / "MC-VIDEO-MANIFEST.json"
+        if manifest_path.is_file():
+            source_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         copy_source(source, target)
     raw_editor = target / "raw-editor"
     install_dependencies(raw_editor)
     merge_plugin_config(find_openclaw_config(), target, lock)
     (target / "mc-video.runtime.json").write_text(
-        json.dumps({"product": "mc-video", "version": lock["version"], "source_ref": lock["source_ref"]}, indent=2) + "\n",
+        json.dumps(
+            {
+                "product": "mc-video",
+                "version": lock["version"],
+                "source_ref": source_manifest.get("source_commit") or lock.get("source_ref", ""),
+                "source_tag": lock.get("source_tag", ""),
+                "source_repo": lock.get("source_repo", ""),
+            },
+            indent=2,
+        ) + "\n",
         encoding="utf-8",
     )
     print(f"MC Video đã cài tại {target}", flush=True)

@@ -1625,7 +1625,7 @@ function Resolve-EmTroLyAppSlotSpecs {
     }
   }
   if ($rawItems) {
-    foreach ($entry in @($rawItems | Select-Object -First 3)) {
+    foreach ($entry in @($rawItems | Select-Object -First 6)) {
       if (-not $entry) { continue }
       $idx = $specs.Count + 1
       $rawKey = if ($entry.PSObject.Properties['env_key']) { ([string]$entry.env_key).Trim() } elseif ($entry.PSObject.Properties['EnvKey']) { ([string]$entry.EnvKey).Trim() } else { '' }
@@ -1639,7 +1639,7 @@ function Resolve-EmTroLyAppSlotSpecs {
       $specs += [pscustomobject]@{ EnvKey = $rawKey; Label = $rawLabel }
     }
   }
-  while ($specs.Count -lt 3) {
+  while ($specs.Count -lt 6) {
     $idx = $specs.Count + 1
     $specs += [pscustomobject]@{ EnvKey = "${DefaultPrefix}_$idx"; Label = "$LabelPrefix $idx" }
   }
@@ -1910,7 +1910,7 @@ function Build-EmTroLyAppSlotList {
   )
   $slots = @()
   $loadedNames = @()
-  for ($i = 0; $i -lt 3; $i++) {
+  for ($i = 0; $i -lt 6; $i++) {
     $spec = $Specs[$i]
     $cand = if ($i -lt $MetaNames.Count -and $MetaNames[$i] -cmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
       $MetaNames[$i]
@@ -2011,7 +2011,7 @@ function ConvertTo-EmTroLyValidatedEnvSlots {
     [bool]$IsUrl = $false
   )
   $normalized = @()
-  for ($i = 0; $i -lt 3; $i++) {
+  for ($i = 0; $i -lt 6; $i++) {
     $entry = if ($RawSlots -and $i -lt $RawSlots.Count) { $RawSlots[$i] } else { $null }
     $rawVal = ''
     $rawName = ''

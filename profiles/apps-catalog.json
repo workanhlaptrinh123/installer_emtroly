@@ -34,12 +34,18 @@
       "api_keys": [
         { "env_key": "OPENAI_API_KEY", "label": "API Key 1 (OpenAI / Codex ngoài)" },
         { "env_key": "EXTERNAL_API_KEY_2", "label": "API Key 2 (Ứng dụng ngoài)" },
-        { "env_key": "EXTERNAL_API_KEY_3", "label": "API Key 3 (Dự phòng / Mở rộng)" }
+        { "env_key": "EXTERNAL_API_KEY_3", "label": "API Key 3 (Dự phòng / Mở rộng)" },
+        { "env_key": "EXTERNAL_API_KEY_4", "label": "API Key 4 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_API_KEY_5", "label": "API Key 5 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_API_KEY_6", "label": "API Key 6 (Dịch vụ mở rộng)" }
       ],
       "base_urls": [
         { "env_key": "OPENAI_BASE_URL", "label": "Base URL 1 (OpenAI / Codex ngoài)" },
         { "env_key": "EXTERNAL_BASE_URL_2", "label": "Base URL 2 (Ứng dụng ngoài)" },
-        { "env_key": "EXTERNAL_BASE_URL_3", "label": "Base URL 3 (Dự phòng / Mở rộng)" }
+        { "env_key": "EXTERNAL_BASE_URL_3", "label": "Base URL 3 (Dự phòng / Mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
       ]
     },
     {
@@ -57,12 +63,18 @@
       "api_keys": [
         { "env_key": "GEMINI_API_KEY", "label": "API Key 1 (Gemini / Google AI)" },
         { "env_key": "OPENAI_API_KEY", "label": "API Key 2 (OpenAI / Codex)" },
-        { "env_key": "EXTERNAL_API_KEY_3", "label": "API Key 3 (Dịch vụ ngoài)" }
+        { "env_key": "EXTERNAL_API_KEY_3", "label": "API Key 3 (Dịch vụ ngoài)" },
+        { "env_key": "EXTERNAL_API_KEY_4", "label": "API Key 4 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_API_KEY_5", "label": "API Key 5 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_API_KEY_6", "label": "API Key 6 (Dịch vụ mở rộng)" }
       ],
       "base_urls": [
         { "env_key": "GEMINI_BASE_URL", "label": "Base URL 1 (Gemini / Google AI)" },
         { "env_key": "OPENAI_BASE_URL", "label": "Base URL 2 (OpenAI / Codex)" },
-        { "env_key": "EXTERNAL_BASE_URL_3", "label": "Base URL 3 (Dịch vụ ngoài)" }
+        { "env_key": "EXTERNAL_BASE_URL_3", "label": "Base URL 3 (Dịch vụ ngoài)" },
+        { "env_key": "EXTERNAL_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
       ]
     },
     {
@@ -78,12 +90,18 @@
       "api_keys": [
         { "env_key": "ZALO_WEBHOOK_API_KEY", "label": "API Key 1 (Webhook / Zalo ngoài)" },
         { "env_key": "CRM_API_KEY", "label": "API Key 2 (CRM / Sheet ngoài)" },
-        { "env_key": "EXTERNAL_API_KEY_3", "label": "API Key 3 (Tích hợp mở rộng)" }
+        { "env_key": "EXTERNAL_API_KEY_3", "label": "API Key 3 (Tích hợp mở rộng)" },
+        { "env_key": "EXTERNAL_API_KEY_4", "label": "API Key 4 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_API_KEY_5", "label": "API Key 5 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_API_KEY_6", "label": "API Key 6 (Dịch vụ mở rộng)" }
       ],
       "base_urls": [
         { "env_key": "ZALO_WEBHOOK_BASE_URL", "label": "Base URL 1 (Webhook / Zalo ngoài)" },
         { "env_key": "CRM_BASE_URL", "label": "Base URL 2 (CRM / Sheet ngoài)" },
-        { "env_key": "EXTERNAL_BASE_URL_3", "label": "Base URL 3 (Tích hợp mở rộng)" }
+        { "env_key": "EXTERNAL_BASE_URL_3", "label": "Base URL 3 (Tích hợp mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
       ]
     },
     {
@@ -103,12 +121,18 @@
       "api_keys": [
         { "env_key": "N8N_API_KEY", "label": "API Key 1 (n8n REST API Key)" },
         { "env_key": "WEBHOOK_API_KEY", "label": "API Key 2 (Webhook / Auth Token)" },
-        { "env_key": "EXTERNAL_API_KEY_3", "label": "API Key 3 (Dịch vụ ngoài)" }
+        { "env_key": "EXTERNAL_API_KEY_3", "label": "API Key 3 (Dịch vụ ngoài)" },
+        { "env_key": "EXTERNAL_API_KEY_4", "label": "API Key 4 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_API_KEY_5", "label": "API Key 5 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_API_KEY_6", "label": "API Key 6 (Dịch vụ mở rộng)" }
       ],
       "base_urls": [
         { "env_key": "N8N_BASE_URL", "label": "Base URL 1 (n8n Server / API URL)" },
         { "env_key": "WEBHOOK_BASE_URL", "label": "Base URL 2 (Webhook Base URL)" },
-        { "env_key": "EXTERNAL_BASE_URL_3", "label": "Base URL 3 (Dịch vụ ngoài)" }
+        { "env_key": "EXTERNAL_BASE_URL_3", "label": "Base URL 3 (Dịch vụ ngoài)" },
+        { "env_key": "EXTERNAL_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
       ]
     },
     {
@@ -127,12 +151,18 @@
       "api_keys": [
         { "env_key": "PEXELS_API_KEY", "label": "API Key 1 (Pexels Video/Ảnh)" },
         { "env_key": "PIXABAY_API_KEY", "label": "API Key 2 (Pixabay Media)" },
-        { "env_key": "ELEVENLABS_API_KEY", "label": "API Key 3 (ElevenLabs / TTS ngoài)" }
+        { "env_key": "ELEVENLABS_API_KEY", "label": "API Key 3 (ElevenLabs / TTS ngoài)" },
+        { "env_key": "EXTERNAL_API_KEY_4", "label": "API Key 4 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_API_KEY_5", "label": "API Key 5 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_API_KEY_6", "label": "API Key 6 (Dịch vụ mở rộng)" }
       ],
       "base_urls": [
         { "env_key": "OPENAI_BASE_URL", "label": "Base URL 1 (AI / Image / LLM Endpoint)" },
         { "env_key": "ELEVENLABS_BASE_URL", "label": "Base URL 2 (TTS / Voice API URL)" },
-        { "env_key": "EXTERNAL_BASE_URL_3", "label": "Base URL 3 (Dịch vụ media ngoài)" }
+        { "env_key": "EXTERNAL_BASE_URL_3", "label": "Base URL 3 (Dịch vụ media ngoài)" },
+        { "env_key": "EXTERNAL_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
       ]
     },
     {
@@ -154,13 +184,21 @@
       "api_keys": [
         { "env_key": "PBAI_CODEX_API_KEY", "label": "API Key 1 (Codex / tạo lời thoại và ảnh)" },
         { "env_key": "HEYGEN_API_KEY", "label": "API Key 2 (HeyGen Avatar tùy chọn)" },
-        { "env_key": "PEXELS_API_KEY", "label": "API Key 3 (Pexels Video tùy chọn)" }
+        { "env_key": "PEXELS_API_KEY", "label": "API Key 3 (Pexels Video tùy chọn)" },
+        { "env_key": "EXTERNAL_API_KEY_4", "label": "API Key 4 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_API_KEY_5", "label": "API Key 5 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_API_KEY_6", "label": "API Key 6 (Dịch vụ mở rộng)" }
       ],
       "base_urls": [
         { "env_key": "PBAI_CODEX_BASE_URL", "label": "Base URL 1 (Codex endpoint tùy chọn)" },
         { "env_key": "HEYGEN_BASE_URL", "label": "Base URL 2 (HeyGen endpoint tùy chọn)" },
-        { "env_key": "MC_VIDEO_BASE_URL_3", "label": "Base URL 3 (Dịch vụ mở rộng)" }
-      ]
+        { "env_key": "MC_VIDEO_BASE_URL_3", "label": "Base URL 3 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
+      ],
+      "update_source_repo": "https://github.com/workanhlaptrinh123/videoai",
+      "update_release_prefix": "v"
     },
     {
       "id": "fanpage-auto-reply",
@@ -177,12 +215,18 @@
       "api_keys": [
         { "env_key": "META_ACCESS_TOKEN", "label": "API Key 1 (Meta / Page Token)" },
         { "env_key": "AI_REPLY_API_KEY", "label": "API Key 2 (AI Trả lời ngoài)" },
-        { "env_key": "WEBHOOK_API_KEY", "label": "API Key 3 (Webhook / CRM)" }
+        { "env_key": "WEBHOOK_API_KEY", "label": "API Key 3 (Webhook / CRM)" },
+        { "env_key": "EXTERNAL_API_KEY_4", "label": "API Key 4 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_API_KEY_5", "label": "API Key 5 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_API_KEY_6", "label": "API Key 6 (Dịch vụ mở rộng)" }
       ],
       "base_urls": [
         { "env_key": "META_GRAPH_BASE_URL", "label": "Base URL 1 (Meta Graph API URL)" },
         { "env_key": "AI_REPLY_BASE_URL", "label": "Base URL 2 (AI Trả lời Endpoint)" },
-        { "env_key": "WEBHOOK_BASE_URL", "label": "Base URL 3 (Webhook / CRM URL)" }
+        { "env_key": "WEBHOOK_BASE_URL", "label": "Base URL 3 (Webhook / CRM URL)" },
+        { "env_key": "EXTERNAL_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
+        { "env_key": "EXTERNAL_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
       ]
     }
   ]

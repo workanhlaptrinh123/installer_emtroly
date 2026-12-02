@@ -1,4 +1,4 @@
-"""Per-app 3 API key + 3 Base URL (.env) management for Kho ung dung (Em Tro Ly)."""
+"""Per-app 6 API key + 6 Base URL (.env) management for Kho ung dung (Em Tro Ly)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import re
 from urllib.parse import urlsplit
 
 
-SLOT_COUNT = 3
+SLOT_COUNT = 6
 SLOT_META_PREFIX = "# emtroly-slots:"
 URL_SLOT_META_PREFIX = "# emtroly-url-slots:"
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -51,7 +51,7 @@ def _normalize_slot_specs(
     default_prefix: str,
     label_prefix: str,
 ) -> list[dict[str, str]]:
-    """Return exact 3 normalized .env slot definitions for either api_keys or base_urls."""
+    """Return exact 6 normalized .env slot definitions for either api_keys or base_urls."""
     raw_specs = app_item.get(field_name) if isinstance(app_item, dict) else None
     specs: list[dict[str, str]] = []
     if isinstance(raw_specs, list):
@@ -350,7 +350,7 @@ def read_app_env_state(
     home: Path | None = None,
     preferred_member: str = "emtroly",
 ) -> dict:
-    """Load the 3 managed API key slots + 3 Base URL slots + metadata for UI editing."""
+    """Load the 6 managed API key slots + 6 Base URL slots + metadata for UI editing."""
     key_specs = normalize_app_api_key_specs(app_or_id)
     url_specs = normalize_app_base_url_specs(app_or_id)
     read_path, write_path = resolve_app_env_paths(app_or_id, home=home, preferred_member=preferred_member)
@@ -454,7 +454,7 @@ def save_app_env_slots(
     home: Path | None = None,
     preferred_member: str = "emtroly",
 ) -> dict:
-    """Validate and save 3 API key pairs and optional 3 Base URL pairs to the app's .env file."""
+    """Validate and save 6 API key pairs and optional 6 Base URL pairs to the app's .env file."""
     key_specs = normalize_app_api_key_specs(app_or_id)
     url_specs = normalize_app_base_url_specs(app_or_id)
     read_path, write_path = resolve_app_env_paths(app_or_id, home=home, preferred_member=preferred_member)
