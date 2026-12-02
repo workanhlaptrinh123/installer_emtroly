@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "product": "mc-video",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "source_repo": "https://github.com/workanhlaptrinh123/videoai",
-  "source_ref": "e8612506814dc88f7fbedd0f84b9772e8b46a711",
-  "source_tag": "v2026.12.01.5",
-  "archive_url": "https://codeload.github.com/workanhlaptrinh123/videoai/zip/e8612506814dc88f7fbedd0f84b9772e8b46a711",
-  "archive_sha256": "b47fc2162db344f726e660f46ca3ecee8c3a154bca993ab31bb258300d6d4c14",
+  "source_ref": "404688225a9c1db35207df9d5f5db4086ec3a68e",
+  "source_tag": "mc-video-v0.2.0",
+  "archive_url": "https://github.com/workanhlaptrinh123/videoai/releases/download/mc-video-v0.2.0/mc-video-0.2.0.zip",
+  "archive_sha256": "8a2f0c47688899273858dbbe028f31cd1921969a73294d3105e468cc99a65da5",
   "plugin_id": "phongbanai-video",
   "account_id": "emtroly"
 }
