@@ -2,6 +2,11 @@ name: Build macOS and Linux Installers
 
 on:
   workflow_dispatch:
+    inputs:
+      build_macos:
+        description: Also build macOS Intel and Apple Silicon installers
+        type: boolean
+        default: false
   pull_request:
     branches:
       - main
@@ -23,15 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: linux-x64
-            os: ubuntu-22.04
-            deb_arch: amd64
-            glibc: '2.35'
-          - target: macos-arm64
-            os: macos-15
-          - target: macos-x64
-            os: macos-15-intel
+        include: ${{ fromJSON(inputs.build_macos && '[{"target":"linux-x64","os":"ubuntu-22.04","deb_arch":"amd64","glibc":"2.35"},{"target":"macos-arm64","os":"macos-15"},{"target":"macos-x64","os":"macos-15-intel"}]' || '[{"target":"linux-x64","os":"ubuntu-22.04","deb_arch":"amd64","glibc":"2.35"}]') }}
 
     runs-on: ${{ matrix.os }}
     env:
