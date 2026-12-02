@@ -87,6 +87,10 @@ if [[ -z "$installed_version" ]]; then
 fi
 runtime openclaw plugins enable zalouser
 runtime openclaw plugins doctor >/dev/null
+python3 "$BASE/../docker/stage-zalo-text-guard.py" --release "$BASE/.." \
+  --state "/root/Apps/member_vps/docker-users/data/$MEMBER_LABEL/root/.openclaw" --onboard
+typing="$BASE/../native/skills/openclaw-zalouser-typing-fix/bundle/install.sh"
+bash "$typing" --container "$CONTAINER" --check-only
 runtime supervisorctl stop openclaw-gateway
 restart_gateway() { runtime supervisorctl start openclaw-gateway; }
 trap restart_gateway EXIT

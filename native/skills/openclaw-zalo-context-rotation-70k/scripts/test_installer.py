@@ -25,7 +25,8 @@ class InstallerTests(unittest.TestCase):
             container="user-fixture", member_label="fixture", member_home="/root",
             member_data_dir=root / "member", center_dir=root / "center",
             backup_root=root / "backup", agent="main", threshold=70000,
-            idle_seconds=180, apply=False,
+            idle_seconds=180, apply=False, runtime_name="rotate_zalo_sessions_70k.py",
+            reset_receipt_mode=None, handoff_dir=None, workspace_dir=None, resume_paused=False,
         )
         self.registry = {"unrelated": {"run_command": "true", "type": "python"}}
         self.cron = "15 6 * * * /usr/bin/true\n"
@@ -94,6 +95,61 @@ class InstallerTests(unittest.TestCase):
              patch.object(installer, "execute") as execute:
             installer.apply_plan(self.args, path, key, registry, cron, cron)
             execute.assert_not_called()
+
+    def test_paused_block_needs_resume_flag_and_is_reenabled(self):
+        line = f"* * * * * {self.args.center_dir}/run_project.sh member_fixture_sessions"
+        cron = ("# BEGIN member_fixture_sessions_70k\n# PAUSED 2026-10-26: reduce host load | " + line +
+                "\n# END member_fixture_sessions_70k\n")
+        with self.assertRaisesRegex(RuntimeError, "PAUSED"):
+            installer.make_plan(self.args, self.registry, cron)
+        self.args.resume_paused = True
+        key, updated, resumed = installer.make_plan(self.args, self.registry, cron)
+        self.assertIn("\n" + line + "\n", resumed)
+        self.assertNotIn("PAUSED", resumed)
+        self.assertEqual(resumed.count("# BEGIN member_fixture_sessions_70k"), 1)
+        # a different PAUSED command must still be rejected
+        other = cron.replace("run_project.sh member_fixture_sessions", "run_project.sh something_else")
+        with self.assertRaisesRegex(RuntimeError, "differs"):
+            installer.make_plan(self.args, self.registry, other)
+
+    def test_dedicated_runtime_and_options_land_in_registry(self):
+        self.args.runtime_name = "rotate_zalo_sessions_70k_handoff.py"
+        self.args.reset_receipt_mode = "reset-boundary"
+        self.args.handoff_dir = Path(self.directory.name) / "ws/memory"
+        key, registry, cron = installer.make_plan(self.args, self.registry, self.cron)
+        command = registry[key]["run_command"]
+        self.assertIn("rotate_zalo_sessions_70k_handoff.py", command)
+        self.assertIn("--reset-receipt-mode reset-boundary", command)
+        self.assertIn("--handoff-dir", command)
+        self.assertEqual(registry["unrelated"], self.registry["unrelated"])
+
+    def test_agents_rules_added_once_with_backup(self):
+        workspace = Path(self.directory.name) / "ws"
+        workspace.mkdir()
+        (workspace / "AGENTS.md").write_text("# Mine\n\nkeep me\n")
+        self.args.workspace_dir = workspace
+        first = installer.plan_agents(self.args)
+        self.assertIn("keep me", first)
+        self.assertIn("sessions_spawn", first)
+        self.assertIn("<!-- BEGIN zalo-context-handoff -->", first)
+        (workspace / "AGENTS.md").write_text(first)
+        self.assertIsNone(installer.plan_agents(self.args))
+        # full apply: AGENTS.md backed up before it is changed
+        home = self.args.member_data_dir / ".openclaw"
+        (home / "state").mkdir(parents=True)
+        (home / "openclaw.json").write_text("{}")
+        with sqlite3.connect(home / "state/openclaw.sqlite") as database:
+            database.execute("create table t (v text)")
+        (workspace / "AGENTS.md").write_text("# Mine\n")
+        path = self.args.center_dir / "project_config.json"
+        installer.atomic_write(path, json.dumps(self.registry).encode())
+        key, registry, cron = installer.make_plan(self.args, self.registry, self.cron)
+        with patch.object(installer, "crontab", side_effect=[self.cron, cron]), \
+             patch.object(installer, "execute", return_value=SimpleNamespace(returncode=0)):
+            installer.apply_plan(self.args, path, key, registry, cron, self.cron)
+        backup = list(self.args.backup_root.glob("*/*"))[0]
+        self.assertEqual((backup / "AGENTS.md.before").read_text(), "# Mine\n")
+        self.assertIn("never stall".lower(), (workspace / "AGENTS.md").read_text().lower())
 
 
 if __name__ == "__main__":

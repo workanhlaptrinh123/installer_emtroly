@@ -1990,6 +1990,7 @@ $xamlText = @'
                     <Button x:Name="ZaloQrRefreshBtn" Style="{StaticResource PrimaryBtn}" Content="Tạo mã QR mới" Margin="0,0,10,0"/>
                     <Button x:Name="ZaloQrBackBtn" Style="{StaticResource SecondaryBtn}" Content="Về Tổng quan"/>
                   </StackPanel>
+                  <Button x:Name="ZaloSkillCatalogBtn" Style="{StaticResource SecondaryBtn}" Content="Kho skill Zalo" Margin="0,10,0,0" HorizontalAlignment="Left"/>
                 </StackPanel>
               </Grid>
             </Border>
@@ -7113,6 +7114,35 @@ $headerZaloBadge.Add_MouseLeftButtonUp({
   }
 })
 
+$zaloSkillCatalogBtn = Get-Ui 'ZaloSkillCatalogBtn'
+$zaloSkillCatalogBtn.Add_Click({
+  $catalogPath = Join-Path $PayloadRoot 'native\skills\core-openclaw-zalo\github-skills.json'
+  $menu = New-Object System.Windows.Controls.ContextMenu
+  $menu.PlacementTarget = $zaloSkillCatalogBtn
+  $menu.Placement = 'Bottom'
+  try {
+    $skills = Get-Content -LiteralPath $catalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($skill in $skills) {
+      $url = [string]$skill.source
+      $commit = [string]$skill.commit
+      if ($url -cnotmatch '^https://github\.com/nhuanlaptrinh/skills/tree/main/[a-z0-9-]+$' -or $commit -cnotmatch '^[a-f0-9]{40}$') { continue }
+      $item = New-Object System.Windows.Controls.MenuItem
+      $item.Header = ([string]$skill.id + ' · ' + $commit.Substring(0, 8))
+      $item.ToolTip = [string]$skill.rule
+      $item.Tag = $url
+      $item.Add_Click({ param($sender, $eventArgs) Start-Process ([string]$sender.Tag) })
+      [void]$menu.Items.Add($item)
+    }
+  } catch { }
+  if ($menu.Items.Count -eq 0) {
+    $item = New-Object System.Windows.Controls.MenuItem
+    $item.Header = 'Không tải được kho skill Zalo'
+    $item.IsEnabled = $false
+    [void]$menu.Items.Add($item)
+  }
+  $zaloSkillCatalogBtn.ContextMenu = $menu
+  $menu.IsOpen = $true
+})
 $zaloQrRefreshBtn.Add_Click({ Start-ZaloQrLoginSession -ForceNewQr })
 $zaloQrBackBtn.Add_Click({
   Stop-ZaloQrSession

@@ -45,6 +45,16 @@ def arguments():
     parser.add_argument("--idle-seconds", type=int, default=180)
     parser.add_argument("--center-dir", type=Path, default=Path("/root/Automation/watchdog/shared_self_healing"))
     parser.add_argument("--backup-root", type=Path, default=Path("/root/_Backups"))
+    parser.add_argument("--runtime-name", default="rotate_zalo_sessions_70k.py",
+                        help="File name of the runner under <center>/scripts. Use a dedicated name to leave other members' shared runner untouched.")
+    parser.add_argument("--reset-receipt-mode", choices=("auto", "new-session-id", "reset-boundary"),
+                        help="Receipt proof passed to the runner. OpenClaw 2026.10.6+ keeps the sessionId on reset: use reset-boundary or auto.")
+    parser.add_argument("--handoff-dir", type=Path,
+                        help="Member workspace memory directory (host path) for pre-reset handoff notes.")
+    parser.add_argument("--workspace-dir", type=Path,
+                        help="Member workspace (host path containing AGENTS.md). When given, the handoff and anti-stall rules are appended idempotently after a backup.")
+    parser.add_argument("--resume-paused", action="store_true",
+                        help="Re-enable this member's cron block when its only line is a '# PAUSED ... | <expected cron line>' comment.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--apply", action="store_true")
@@ -54,12 +64,48 @@ def arguments():
             parser.error("container, member label and agent must be safe identifiers")
     if args.threshold <= 0 or args.idle_seconds < 180:
         parser.error("threshold must be positive; idle must be >= 180 seconds")
-    for path in (args.member_data_dir, args.center_dir, args.backup_root, Path(args.member_home)):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+\.py", args.runtime_name):
+        parser.error("runtime name must be a simple .py file name")
+    for path in (args.member_data_dir, args.center_dir, args.backup_root, Path(args.member_home), *(p for p in (args.handoff_dir, args.workspace_dir) if p)):
         if not path.is_absolute() or "\n" in str(path) or "\r" in str(path):
             parser.error("paths must be absolute and single-line")
     if any(character in str(args.center_dir) for character in " \t%"):
         parser.error("center path must be cron-safe (no whitespace or percent)")
     return args
+
+
+def runtime_options(args):
+    options = []
+    if args.reset_receipt_mode:
+        options += ["--reset-receipt-mode", args.reset_receipt_mode]
+    if args.handoff_dir:
+        options += ["--handoff-dir", str(args.handoff_dir)]
+    return options
+
+
+RULE_BLOCKS = (
+    ("zalo-context-handoff", "agents-md-handoff-rule.md"),
+    ("zalo-anti-stall", "agents-md-anti-stall-rule.md"),
+)
+
+
+def plan_agents(args):
+    """Return the new AGENTS.md text (or None when nothing to do). Idempotent via BEGIN/END markers."""
+    if not args.workspace_dir:
+        return None
+    path = args.workspace_dir / "AGENTS.md"
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    changed = False
+    for name, source in RULE_BLOCKS:
+        begin, end = f"<!-- BEGIN {name} -->", f"<!-- END {name} -->"
+        if text.count(begin) != text.count(end) or text.count(begin) > 1:
+            raise RuntimeError("ambiguous AGENTS.md rule marker")
+        if begin in text:
+            continue
+        body = (SCRIPTS.parent / "references" / source).read_text(encoding="utf-8").strip()
+        text = text.rstrip("\n") + f"\n\n{begin}\n{body}\n{end}\n"
+        changed = True
+    return text if changed else None
 
 
 def verify_target(args):
@@ -85,6 +131,7 @@ def verify_target(args):
                "--container", args.container, "--member-home", args.member_home,
                "--agent", args.agent, "--threshold", str(args.threshold),
                "--active-window-seconds", str(args.idle_seconds), "--dry-run"]
+    command += runtime_options(args)
     result = execute(command)
     if result.returncode:
         raise RuntimeError("Gateway read-only rotation preflight failed")
@@ -120,14 +167,15 @@ def make_plan(args, registry, cron):
                 raise RuntimeError("project key already belongs to another scope")
         elif option(command, "--container") == args.container and option(command, "--key-prefix") == prefix:
             raise RuntimeError("another rotation job already covers this member; review before installing")
-    runtime = args.center_dir / "scripts/rotate_zalo_sessions_70k.py"
+    runtime = args.center_dir / "scripts" / args.runtime_name
     if runtime.exists() and runtime.read_bytes() != (SCRIPTS / "rotate_zalo_sessions.py").read_bytes():
         raise RuntimeError("installed shared runtime differs; review upgrade rather than overwriting other members")
     command = shlex.join([sys.executable, str(runtime), "--container", args.container,
                          "--member-home", args.member_home, "--agent", args.agent,
                          "--key-prefix", prefix, "--threshold", str(args.threshold),
                          "--active-window-seconds", str(args.idle_seconds),
-                         "--state-dir", str(args.center_dir / "state"), "--max-resets-per-run", "1"])
+                         "--state-dir", str(args.center_dir / "state"), "--max-resets-per-run", "1",
+                         *runtime_options(args)])
     updated = dict(registry)
     updated[key] = {
         "project_root": str(args.center_dir), "run_command": command,
@@ -146,8 +194,14 @@ def make_plan(args, registry, cron):
             raise RuntimeError("invalid cron marker order")
         outside = lines[:start] + lines[finish + 1:]
         expected = f"* * * * * {shlex.quote(str(args.center_dir / 'run_project.sh'))} {key}"
-        if lines[start + 1:finish] != [expected]:
-            raise RuntimeError("existing cron block differs; review it before replacement")
+        middle = lines[start + 1:finish]
+        paused = (args.resume_paused and len(middle) == 1
+                  and re.fullmatch(r"#\s*PAUSED[^|]*\|\s*" + re.escape(expected), middle[0].strip()) is not None)
+        if middle != [expected] and not paused:
+            raise RuntimeError("existing cron block differs; review it before replacement (use --resume-paused for a PAUSED block)")
+        if paused:
+            lines[start + 1:finish] = [expected]
+            outside = lines[:start] + lines[finish + 1:]
     else:
         outside = lines
     if any(not line.lstrip().startswith("#") and re.search(r"(?<!\S)" + re.escape(key) + r"(?!\S)", line) for line in outside):
@@ -192,12 +246,22 @@ def apply_plan(args, path, key, registry, cron, previous_cron, previous_registry
         with sqlite3.connect(backup / "openclaw.sqlite") as destination:
             database.backup(destination)
     (backup / "openclaw.sqlite").chmod(0o600)
+    agents_text = plan_agents(args)
+    if args.workspace_dir and (args.workspace_dir / "AGENTS.md").exists():
+        atomic_write(backup / "AGENTS.md.before", (args.workspace_dir / "AGENTS.md").read_bytes())
     launcher = args.center_dir / "run_project.sh"
     if not launcher.exists():
         atomic_write(launcher, (SCRIPTS / "run_project.sh").read_bytes(), 0o750)
     elif not launcher.is_file() or not os.access(launcher, os.X_OK):
         raise RuntimeError("existing shared launcher is not executable")
-    atomic_write(args.center_dir / "scripts/rotate_zalo_sessions_70k.py", (SCRIPTS / "rotate_zalo_sessions.py").read_bytes(), 0o750)
+    atomic_write(args.center_dir / "scripts" / args.runtime_name, (SCRIPTS / "rotate_zalo_sessions.py").read_bytes(), 0o750)
+    if args.handoff_dir:
+        args.handoff_dir.mkdir(parents=True, exist_ok=True)
+    if agents_text is not None:
+        agents_path = args.workspace_dir / "AGENTS.md"
+        mode = (agents_path.stat().st_mode & 0o777) if agents_path.exists() else 0o600
+        atomic_write(agents_path, agents_text.encode("utf-8"), mode)
+        print("agents_rules=added", flush=True)
     if (path.read_bytes() if path.exists() else None) != registry_before:
         raise RuntimeError("registry changed concurrently; inspect before retry")
     if crontab() != previous_cron:
@@ -216,7 +280,10 @@ def main():
     path = args.center_dir / "project_config.json"
     if not args.apply:
         key, unused_registry, unused_cron = make_plan(args, read_registry(path), crontab())
-        print(f"mode=dry-run project={key} threshold={args.threshold} writes=none")
+        agents_text = plan_agents(args)
+        print(f"mode=dry-run project={key} threshold={args.threshold} runtime={args.runtime_name} "
+              f"receipt_mode={args.reset_receipt_mode or 'runner-default'} handoff_dir={'set' if args.handoff_dir else 'off'} "
+              f"agents_rules={'would_add' if agents_text is not None else ('up_to_date' if args.workspace_dir else 'off')} writes=none")
         return 0
     if os.geteuid() != 0:
         raise RuntimeError("apply requires root for host cron, private backups and Docker")

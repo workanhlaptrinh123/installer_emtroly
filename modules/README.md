@@ -34,3 +34,23 @@ Modules contain clean code, skills, scripts and service templates only. They
 must never contain credentials, tokens, cookies, browser profiles, sessions,
 databases, logs, generated media or customer history. The native skill mapping
 used by local installations is stored in `native/module-skills.json`.
+
+
+## Kho skill Zalo Personal
+
+Catalog `native/skills/core-openclaw-zalo/github-skills.json` giữ link GitHub
+gốc, commit đã duyệt và quy tắc sử dụng cho từng skill. Trên Windows, mở
+**Kho skill Zalo** từ màn hình QR để xem commit trong bộ cài và mở nguồn gốc.
+Các bản cài dùng payload đi kèm, kể cả khi repo nguồn có thay đổi.
+
+Để cập nhật, sửa tại repo gốc, chuyển nội dung đã duyệt vào thư mục tương ứng
+trong `native/skills/`, cập nhật commit trong catalog, tăng phiên bản các module
+Zalo liên quan rồi phát hành. Bản quản lý module dùng catalog đi kèm bộ cài
+hoặc payload cập nhật. Với skill typing, chỉ đóng gói bản vá thích ứng hiện
+hành. Quy tắc gửi tệp dùng đường dẫn của workspace thay cho đường dẫn riêng
+trong hướng dẫn gốc.
+
+Bản cài native kiểm tra plugin đang hoạt động để xác định có cần xem xét bản
+vá typing. Vận hành xác nhận lỗi qua log trước khi vá và xác nhận riêng bước
+khởi động lại Gateway. Xoay phiên 70k chạy qua onboarding VPS Docker sau
+dry-run thành công. Cả hai gói Zalo cài quy tắc xử lý Zalo trong `AGENTS.md`.

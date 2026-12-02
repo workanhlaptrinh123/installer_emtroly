@@ -35,3 +35,19 @@ reviewed recovery procedure.
   reset require manual review. A timeout has an uncertain outcome: re-list the
   session and verify identity before another reset. Never retry unchanged in a
   tight loop or replay old messages.
+
+## Rolling back the handoff note and AGENTS.md rules (added)
+
+- Backups also contain `AGENTS.md.before` when `--workspace-dir` was used. To drop only the
+  rules, delete the two marker blocks (`<!-- BEGIN zalo-context-handoff -->` ...
+  `<!-- END ... -->` and `zalo-anti-stall`) from the current AGENTS.md rather than restoring
+  the whole old file, so later edits survive.
+- To stop writing notes without removing rotation, edit the member's registry
+  `run_command` and remove `--handoff-dir <path>`; existing `memory/handoff-*.md` files are
+  harmless and may be deleted.
+- To switch back to the shared runner, change the registry `run_command` script path back and
+  drop `--reset-receipt-mode`/`--handoff-dir`; keep the dedicated runner file for audit.
+- Pause (not remove) rotation: prefix the one cron line inside the member's marker block
+  with `# PAUSED <date>: <reason> | ` and read the crontab back. `--resume-paused` reverses it.
+- A reset on 2026.10.6+ keeps the sessionId, so there is no "old session" to switch back
+  to; recover context only from the archived transcript and the handoff note.

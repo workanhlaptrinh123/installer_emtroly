@@ -98,13 +98,17 @@
     "zalo-auto-send-contact",
     "zalo-buffer-file-send",
     "zalo-reliable-task-delivery",
-    "openclaw-zalo-text-delivery-guard"
+    "openclaw-zalo-text-delivery-guard",
+    "openclaw-zalouser-typing-fix"
   ],
   "zalo-qr-basic": [
     "telegram-zalo-owner-login",
     "core-openclaw-zalo",
     "openclaw-telegram-zalo-qr-delivery",
-    "openclaw-zalo-qr-login"
+    "openclaw-zalo-qr-login",
+    "openclaw-zalo-context-rotation-70k",
+    "openclaw-zalouser-typing-fix",
+    "zalo-reliable-task-delivery"
   ],
   "facebook-fanpage-auto-reply": [
     "core-social-messaging",

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import runpy
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -160,6 +161,8 @@ def install(args: argparse.Namespace) -> None:
             "skills": copied,
             "payload_root": str(module_root),
         })
+    if {"zalo-personal", "zalo-qr-basic"}.intersection(modules):
+        runpy.run_path(str(source / "core-openclaw-zalo/install-policy.py"))["persist"](workspace.parent)
     print("installed=" + ",".join(modules))
 
 

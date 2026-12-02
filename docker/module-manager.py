@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import runpy
 import re
 import shutil
 import sys
@@ -165,6 +166,11 @@ def install(args: argparse.Namespace) -> None:
             "skills": catalog.skill_map.get(module_id, []),
         }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
+    if {"zalo-personal", "zalo-qr-basic"}.intersection(modules):
+        workspace = Path("/root/.openclaw/workspace")
+        policy = workspace / "skills/core-openclaw-zalo/install-policy.py"
+        if policy.is_file():
+            runpy.run_path(str(policy))["persist"](workspace)
     print("installed=" + ",".join(modules))
 
 

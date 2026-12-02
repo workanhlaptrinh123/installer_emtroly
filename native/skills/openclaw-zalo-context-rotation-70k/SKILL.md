@@ -1,6 +1,6 @@
 ---
 name: openclaw-zalo-context-rotation-70k
-description: Install, inspect or update automatic Zalo context rotation at 70000 tokens for one OpenClaw Docker member. Use when a customer wants long Zalo DM/group sessions reset to reduce context growth while preserving transcript archives and skipping active turns. Includes dry-run, backups, minute cron, threshold overrides and rollback; does not change Telegram, login or message routing.
+description: Install, inspect or update automatic Zalo context rotation at 70000 tokens for one OpenClaw Docker member. Use when a customer wants long Zalo DM/group sessions reset to reduce context growth while preserving transcript archives and skipping active turns. Includes dry-run, backups, minute cron, threshold overrides, a pre-reset handoff note, an AGENTS.md anti-stall rule, OpenClaw 2026.11.13 compatibility and rollback; does not change Telegram, login or message routing.
 ---
 
 # OpenClaw Zalo Context Rotation 70k
@@ -15,9 +15,15 @@ fast replies or repair Zalo connectivity.
 ## Scope and prerequisites
 
 - Linux Docker host, Python 3.10+, `docker`, root `crontab`, and a running cron service.
-- OpenClaw Gateway with `sessions.list` and `sessions.reset` RPCs; reset must
-  support `expectedSessionId`. Verified against OpenClaw 2026.9.7; check other
+- OpenClaw Gateway with `sessions.list`, `sessions.get` and `sessions.reset` RPCs; reset must
+  support `expectedSessionId`. Originally verified on 2026.9.7; also verified on
+  2026.11.13 (see "OpenClaw 2026.10.6+ / 2026.11.13 compatibility"). Check other
   releases rather than patching bundles or bypassing schema validation.
+- **Path note:** `--member-data-dir` is `/root/Apps/member_vps/docker-users/data/<member>/root`
+  (the host side of the container's `/root` mount, i.e. HOME), NOT `.../data/<member>`
+  and not `.../data/<member>/home`. It must directly contain `.openclaw/openclaw.json`
+  and `.openclaw/state/openclaw.sqlite`. The member workspace is
+  `<member-data-dir>/.openclaw/workspace` (container path `/root/.openclaw/workspace`).
 - Existing member data must directly contain `.openclaw/openclaw.json` and
   `.openclaw/state/openclaw.sqlite` for consistent pre-install backup.
 - This package is **host-side**. Do not blindly run it inside a member, on the
@@ -42,6 +48,19 @@ python3 "$BASE/scripts/install.py" \
   --dry-run
 ```
 
+For OpenClaw 2026.10.6+ (including 2026.11.13) use the full command below, which adds the
+reset-boundary receipt, the pre-reset handoff note, the AGENTS.md rules and a dedicated
+runner file (so other members' shared runner is never overwritten):
+
+```bash
+D=/root/Apps/member_vps/docker-users/data/<member>/root
+python3 "$BASE/scripts/install.py" \
+  --container user-<member> --member-label <member> --member-home /root --member-data-dir "$D" \
+  --runtime-name rotate_zalo_sessions_70k_handoff.py --reset-receipt-mode reset-boundary \
+  --handoff-dir "$D/.openclaw/workspace/memory" --workspace-dir "$D/.openclaw/workspace" \
+  --threshold 70000 --dry-run          # add --resume-paused if the member's cron block is a "# PAUSED ... |" comment
+```
+
 Review the dry-run, then rerun **the same command with `--apply` instead of
 `--dry-run`** only when that customer's rotation is authorized. Creation of
 this skill alone does not authorize installation on other customers.
@@ -64,6 +83,51 @@ scan. Dry-run creates no backup, file, lock, registry or cron entry. Apply:
    when absent. Infrastructure jobs do not call AI or consume inference tokens.
 5. Enables cron but does not intentionally reset a session inside the installer.
    Once enabled, eligible sessions can reset on the next cron tick.
+
+## Pre-reset handoff note
+
+Before each reset the runner reads the last `--handoff-messages` (default 40) messages with
+the read-only `sessions.get` RPC and writes a short, mechanical note (no AI call, secrets
+pattern-redacted, ≤4.5 KB) to `<workspace>/memory/handoff-<channel>-<kind>-<chat id>.md`:
+latest user requests, the bot's last statements, and an "open work" hint (unanswered user
+message, or a last reply that promised more work). The previous note is kept as
+`.prev.md`. A failed note is logged as `handoff_failed` and never blocks the reset. Dry-run
+prints `would_handoff` and writes nothing. The note says what was last said, not what is
+truly done; it cannot replace a semantic summary.
+
+The new session loads it through an AGENTS.md rule
+([references/agents-md-handoff-rule.md](references/agents-md-handoff-rule.md)): read the
+note for the *current* chat once on the first turn, never another chat's note.
+
+## AGENTS.md rules (anti-stall)
+
+`--workspace-dir` makes the installer back up `AGENTS.md` and append two marker-delimited
+blocks (idempotent, other text untouched): the handoff rule above and
+[references/agents-md-anti-stall-rule.md](references/agents-md-anti-stall-rule.md): heavy
+work (many forms/files, Excel, long PDFs, anything over ~2 minutes) goes to `sessions_spawn`
+and the main session reports progress; a turn must never end with "đang làm tiếp" / "chưa
+xong" unless the work continues in that turn or a worker was spawned. These are prompt
+rules, not hard enforcement.
+
+## OpenClaw 2026.10.6+ / 2026.11.13 compatibility
+
+- `sessions.reset` params are `{key, agentId?, reason?, expectedSessionId?}` (closed schema);
+  `sessions.list` / `sessions.get` work through `openclaw gateway call` inside the container.
+- **Reset keeps the same `sessionId`** (`entry.sessionId = existing ?? randomUUID()`), changes
+  `lifecycleRevision` and returns zeroed counters (`inputTokens/outputTokens/totalTokens = 0`,
+  `totalTokensFresh = true`, `updatedAt == sessionStartedAt`). The original receipt check
+  ("sessionId must change") therefore reports failure **after a successful reset**. Use
+  `--reset-receipt-mode reset-boundary` (or `auto`, the default, which accepts either proof).
+  On 2026.9.7 `new-session-id` is the proof.
+- `sessions.list` has no `ok` field and no `incognito` field; the candidate filter tolerates both.
+  `hasMore=false`, `status=done`, `hasActiveRun`, `activeRunIds` and `totalTokensFresh` are present.
+- The old transcript stays archived as a reset boundary; the new context starts empty apart
+  from the handoff note and workspace files.
+- The installer refuses to overwrite a shared runner with different bytes: install the
+  updated runner under `--runtime-name` instead of replacing other members' file.
+- A paused install (`# PAUSED ... | * * * * * ...` inside the marker block) needs `--resume-paused`.
+- Host load: the job runs `docker exec ... openclaw gateway call` every minute; the shared
+  `run_project.sh` applies a global concurrency limit. Use a slower cron if the host is busy.
 
 ## Rotation safeguards
 
