@@ -4,7 +4,7 @@
 Pipeline:
 1. Validate script JSON (job_id, version, title, caption, scenes[]).
 2. Synthesize ONE continuous Vietnamese voiceover track (input/voice.mp3) with ONE consistent voice
-   via edge-tts (vi-VN-NamMinhNeural +5% default, or vi-VN-HoaiMyNeural) with pronunciation mapping
+   via Piper Quang Huy by default (Edge voices remain selectable) with pronunciation mapping
    and global SentenceBoundary SRT cues. Scene visual transitions align cleanly to the single track.
 3. Generate scene visuals in parallel:
    - "image_prompt": AI image via the Codex image API (gpt-image-2, 1024x1536)
@@ -30,9 +30,11 @@ import inspect
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -59,7 +61,7 @@ ASPECT_PRESETS = {
     "1:1":  {"width": 1080, "height": 1080, "img_size": "1024x1024", "pixabay_orient": "all", "pexels_orient": "square", "comp_desc": "square 1:1 balanced composition"},
 }
 
-DEFAULT_VOICE = "vi-VN-NamMinhNeural"
+DEFAULT_VOICE = "piper-quang-huy"
 DEFAULT_RATE = "+5%"
 SCENE_PAD_S = 0.25
 
@@ -323,6 +325,24 @@ def _synth_gtts_fallback(spoken: str, dest_mp3: Path):
     raw_mp3.unlink(missing_ok=True)
 
 
+def _synth_piper(spoken: str, rate: str, dest_mp3: Path):
+    helper = ROOT / "piper_voice.py"
+    if not helper.is_file():
+        helper = ROOT.parents[2] / "native/skills/core-audio-voice/scripts/piper_voice.py"
+    state = Path(os.environ.get("OPENCLAW_STATE_DIR") or os.environ.get("OPENCLAW_ROOT") or ROOT.parent)
+    with tempfile.TemporaryDirectory(dir=dest_mp3.parent) as temporary:
+        folder = Path(temporary)
+        wav = folder / "narration.wav"
+        mp3 = folder / "narration.mp3"
+        runpy.run_path(str(helper))["synthesize"](spoken, wav, state / "media/piper", rate)
+        subprocess.run(
+            [find_bin("ffmpeg"), "-nostdin", "-v", "error", "-i", str(wav),
+             "-c:a", "libmp3lame", "-q:a", "2", str(mp3)],
+            check=True, timeout=60,
+        )
+        mp3.replace(dest_mp3)
+
+
 def _synth_voice_impl(text: str, voice: str, rate: str, rules, dest_mp3: Path, dest_srt: Path, return_words: bool = False):
     """Synthesize ONE continuous audio track + SRT + word timings using a single consistent voice."""
     spoken, spans = apply_pronunciation(text, rules)
@@ -336,6 +356,15 @@ def _synth_voice_impl(text: str, voice: str, rate: str, rules, dest_mp3: Path, d
         shutil.copy2(c_mp3, dest_mp3)
         cues = [tuple(c) for c in meta["cues"]]
         word_cues = [tuple(c) for c in (meta.get("word_cues") or _derive_word_cues_from_phrases(cues))]
+    elif voice == DEFAULT_VOICE:
+        _synth_piper(spoken, rate, c_mp3)
+        dur = media_duration(c_mp3)
+        cues = _estimate_sentence_cues(text, dur)
+        word_cues = _derive_word_cues_from_phrases(cues)
+        meta = {"duration": dur, "cues": cues, "word_cues": word_cues, "voice": voice,
+                "rate": rate, "engine": "piper"}
+        c_json.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        shutil.copy2(c_mp3, dest_mp3)
     else:
         audio_bytes, raw_cues, engine_used = None, None, "edge-tts"
         for attempt in range(3):
@@ -1114,14 +1143,14 @@ def hyperframes_bin() -> list:
     return [find_bin("npx"), "--yes", "hyperframes@0.9.106"]
 
 
-def build_reel(script_path: Path) -> dict:
+def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
     t0 = time.perf_counter()
     script = json.loads(script_path.read_text(encoding="utf-8-sig"))
     job_id = re.sub(r"[^a-z0-9-]+", "-", str(script.get("job_id") or f"reel-{int(time.time())}").lower()).strip("-")
     version = str(script.get("version") or "v1").strip()
     title = str(script.get("title") or job_id).strip()
     caption = str(script.get("caption") or title).strip()
-    voice_name = str(script.get("voice") or DEFAULT_VOICE).strip()
+    voice_name = str(script.get("voice") or "").strip() or DEFAULT_VOICE
     voice_rate = str(script.get("rate") or DEFAULT_RATE).strip()
     aspect = str(script.get("aspect_ratio") or "9:16").strip()
     if aspect not in ASPECT_PRESETS:
@@ -1134,7 +1163,8 @@ def build_reel(script_path: Path) -> dict:
 
     slug = f"{job_id}-{version}"
     if script.get("reuse_composition"):
-        import sys
+        if review_only:
+            raise ValueError("Review mode requires the original scene script")
         from reuse_composition import render
         return render(sys.modules[__name__], script, slug)
     ws = WORK_DIR / "workspaces" / slug
@@ -1328,6 +1358,23 @@ def build_reel(script_path: Path) -> dict:
         )
         (ws / "index.html").write_text(rendered_html, encoding="utf-8")
 
+    if review_only:
+        manifest = {
+            "ok": True, "stage": "review-ready", "workspace": str(ws),
+            "duration": total_duration, "voice": voice_name, "engine": effective_engine,
+            "narration": str(ws / "input" / "voice.mp3"),
+            "subtitles": str(ws / "input" / "voice.srt"),
+            "preview": str(ws / "index.html"),
+            "scenes": [
+                {"index": item["index"], "start": item["start"], "duration": item["duration"],
+                 "visual": str(ws / "input" / f"scene-{item['index']}.mp4"),
+                 "caption": item["scene"].get("voice", "")}
+                for item in timeline
+            ],
+        }
+        (ws / "review.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        return manifest
+
     # Step 4: Render via HyperFrames 0.9.106 Pro Engine or upgraded Fast Full HD Engine (with safe auto-fallback)
     final_mp4 = out_dir / "final.mp4"
     hf_quality = str(script.get("quality") or "looks").strip().lower()
@@ -1446,9 +1493,10 @@ def build_reel(script_path: Path) -> dict:
 def main():
     ap = argparse.ArgumentParser(description="Em Trợ Lý Video Factory reel creator")
     ap.add_argument("--script", required=True, type=Path, help="Path to JSON script")
+    ap.add_argument("--review-only", action="store_true", help="Prepare scenes, audio and timing for review before final rendering")
     args = ap.parse_args()
     try:
-        res = build_reel(args.script.resolve())
+        res = build_reel(args.script.resolve(), review_only=args.review_only)
         print(json.dumps(res, ensure_ascii=False))
         return 0
     except Exception as exc:

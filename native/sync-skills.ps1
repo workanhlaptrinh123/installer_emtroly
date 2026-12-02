@@ -6,7 +6,7 @@ New-Item -ItemType Directory -Force -Path $destination | Out-Null
 $count = 0
 Get-ChildItem -LiteralPath $BundleDir -Directory | ForEach-Object {
   $target = Join-Path $destination $_.Name
-  if (Test-Path $target) { Copy-Item -LiteralPath (Join-Path $_.FullName '*') -Destination $target -Recurse -Force }
+  if (Test-Path $target) { Get-ChildItem -LiteralPath $_.FullName -Force | Copy-Item -Destination $target -Recurse -Force }
   else { Copy-Item -LiteralPath $_.FullName -Destination $destination -Recurse -Force }
   $count++
 }

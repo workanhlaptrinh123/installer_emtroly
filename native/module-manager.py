@@ -161,6 +161,9 @@ def install(args: argparse.Namespace) -> None:
             "skills": copied,
             "payload_root": str(module_root),
         })
+    if "core-audio-voice" in catalog.skill_map.get("basic-assistant", []) and "basic-assistant" in modules:
+        voice_policy = workspace / "core-audio-voice/scripts/piper_voice.py"
+        runpy.run_path(str(voice_policy))["persist_policy"](workspace.parent)
     if {"zalo-personal", "zalo-qr-basic"}.intersection(modules):
         runpy.run_path(str(source / "core-openclaw-zalo/install-policy.py"))["persist"](workspace.parent)
     print("installed=" + ",".join(modules))

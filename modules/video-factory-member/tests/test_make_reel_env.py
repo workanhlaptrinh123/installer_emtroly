@@ -15,6 +15,23 @@ import make_reel
 
 
 class MakeReelEnvTests(unittest.TestCase):
+    def test_default_voice_uses_piper_and_does_not_fall_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            with (
+                mock.patch.object(make_reel, "CACHE_DIR", folder / "cache"),
+                mock.patch.object(make_reel, "_synth_piper", side_effect=RuntimeError("Piper unavailable")) as piper,
+                mock.patch.object(make_reel, "_synth_edge_once") as edge,
+                mock.patch.object(make_reel, "_synth_gtts_fallback") as gtts,
+            ):
+                self.assertEqual(make_reel.DEFAULT_VOICE, "piper-quang-huy")
+                with self.assertRaisesRegex(RuntimeError, "Piper unavailable"):
+                    make_reel._synth_voice_impl("Xin chào.", make_reel.DEFAULT_VOICE, "+5%", [],
+                                                folder / "voice.mp3", folder / "voice.srt")
+                piper.assert_called_once()
+                edge.assert_not_called()
+                gtts.assert_not_called()
+
     def test_find_bin_discovers_member_installer_ffmpeg(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -139,6 +156,13 @@ class MakeReelEnvTests(unittest.TestCase):
                  mock.patch.object(make_reel, "ffprobe_info", return_value=fake_probe), \
                  mock.patch.object(make_reel.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="", stderr="")), \
                  mock.patch("fast_renderer.render_fast_reel", side_effect=fake_render_fast_reel):
+                review = make_reel.build_reel(script_file, review_only=True)
+                self.assertEqual(review["stage"], "review-ready")
+                self.assertEqual(len(review["scenes"]), 3)
+                self.assertTrue(Path(review["subtitles"]).is_file())
+                self.assertTrue((Path(review["workspace"]) / "review.json").is_file())
+                self.assertFalse(outbound_dir.exists())
+                self.assertEqual(render_calls, [])
                 result = make_reel.build_reel(script_file)
 
             self.assertTrue(result["ok"])

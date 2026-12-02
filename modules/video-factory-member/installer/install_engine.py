@@ -506,6 +506,10 @@ def run_install(
                     "templates/pro-reel/styles.css",
                 ):
                     shutil.copy2(src_vf / rel, vf_dir / rel)
+                piper_src = src_vf / "piper_voice.py"
+                if not piper_src.is_file():
+                    piper_src = bundle_root().parent / "native/skills/core-audio-voice/scripts/piper_voice.py"
+                shutil.copy2(piper_src, vf_dir / "piper_voice.py")
                 social_src = src_vf / "social"
                 if social_src.is_dir():
                     shutil.copytree(social_src, vf_dir / "social", dirs_exist_ok=True)
@@ -671,7 +675,7 @@ def run_install(
 
             pkgs = ["requests", "python-dotenv"]
             if opts.install_video_core:
-                pkgs += ["edge-tts", "gTTS", "Pillow"]
+                pkgs += ["piper-tts==1.8.0", "edge-tts", "gTTS", "Pillow"]
             if opts.install_google:
                 pkgs += ["gspread", "google-auth"]
             if opts.install_youtube:

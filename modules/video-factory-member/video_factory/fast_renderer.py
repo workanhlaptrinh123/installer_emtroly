@@ -352,6 +352,7 @@ def render_fast_reel(
 
     if use_single_audio:
         xfade_styles = ["fade", "slideleft", "smoothup", "circleopen"]
+        transitions = {"fade": "fade", "slide_left": "slideleft", "slide_up": "smoothup", "zoom_cut": "zoomin"}
         for idx, item in enumerate(timeline):
             i = item["index"]
             dur = float(item["duration"])
@@ -365,7 +366,8 @@ def render_fast_reel(
                 offset_cursor += float(timeline[idx]["duration"])
                 xf_offset = max(0.1, round(offset_cursor - trans_dur, 3))
                 out_lbl = "[vbase]" if idx == n - 2 else f"[vxf{idx}]"
-                xf_style = xfade_styles[idx % len(xfade_styles)]
+                transition = timeline[idx + 1].get("scene", {}).get("transition")
+                xf_style = transitions.get(transition, xfade_styles[idx % len(xfade_styles)])
                 v_filters.append(f"{cur_v}[v{idx + 1}]xfade=transition={xf_style}:duration={trans_dur:.2f}:offset={xf_offset:.3f}{out_lbl}")
                 cur_v = out_lbl
             v_concat = None
