@@ -36,6 +36,11 @@ def build(executable, output, version, architecture, minimum_glibc, icon_path=No
         for directory in (control, binary_dir, usr_bin, desktop_dir, pixmap_dir):
             directory.mkdir(parents=True, mode=0o755)
 
+        staging.chmod(0o755)
+        for directory in staging.rglob('*'):
+            if directory.is_dir():
+                directory.chmod(0o755)
+
         binary = binary_dir / "emtroly"
         shutil.copyfile(executable, binary)
         binary.chmod(0o755)
@@ -73,6 +78,8 @@ def build(executable, output, version, architecture, minimum_glibc, icon_path=No
             "Categories=Utility;Development;\n",
             encoding="utf-8",
         )
+        (control / "control").chmod(0o644)
+        (desktop_dir / "emtroly.desktop").chmod(0o644)
         subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(staging), str(output)], check=True)
 
     checksum = hashlib.sha256()
