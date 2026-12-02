@@ -1659,14 +1659,14 @@ $xamlText = @'
               </Grid>
             </Border>
 
-            <!-- Inline 3-slot .env API Key Editor for every app in Kho ung dung -->
+            <!-- Inline 6-slot .env API Key Editor for every app in Kho ung dung -->
             <Border x:Name="StoreAppEnvPanel" Style="{StaticResource CardBorder}" Padding="18,15" Margin="0,0,0,14" Visibility="Collapsed">
               <StackPanel>
                 <DockPanel Margin="0,0,0,4">
                   <Button x:Name="StoreAppEnvCloseBtn" DockPanel.Dock="Right" Style="{StaticResource SecondaryBtn}" Content="Đóng" Height="32" Padding="12,0" FontSize="12"/>
                   <StackPanel>
                     <TextBlock x:Name="StoreAppEnvTitle" Text="API Key &amp; Base URL ứng dụng (.env)" FontSize="15" FontWeight="Bold" Foreground="#0F172A"/>
-                    <TextBlock x:Name="StoreAppEnvSubtitle" Text="Quản lý 3 cặp API Key và 3 cặp Base URL kết nối ứng dụng ngoài. Có thể sửa tên biến và thay đổi giá trị bất cứ lúc nào." FontSize="12" Foreground="#64748B" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="StoreAppEnvSubtitle" Text="Quản lý 6 cặp API Key và 6 cặp Base URL kết nối ứng dụng ngoài. Có thể sửa tên biến và thay đổi giá trị bất cứ lúc nào." FontSize="12" Foreground="#64748B" Margin="0,2,0,0" TextWrapping="Wrap"/>
                   </StackPanel>
                 </DockPanel>
 
@@ -1685,7 +1685,7 @@ $xamlText = @'
 
                 <DockPanel Margin="0,2,0,8">
                   <CheckBox x:Name="StoreAppEnvShowCheck" DockPanel.Dock="Right" Content="Hiện mã API Key" VerticalAlignment="Center" FontSize="12" Foreground="#475569"/>
-                  <TextBlock Text="3 API Key lưu dạng TEN_API_KEY=ma_key trong tệp .env:" FontSize="12" FontWeight="SemiBold" Foreground="#334155" VerticalAlignment="Center"/>
+                  <TextBlock Text="6 API Key lưu dạng TEN_API_KEY=ma_key trong tệp .env:" FontSize="12" FontWeight="SemiBold" Foreground="#334155" VerticalAlignment="Center"/>
                 </DockPanel>
 
                 <Grid Margin="0,0,0,4">
@@ -1757,9 +1757,64 @@ $xamlText = @'
                   </Grid>
                 </StackPanel>
 
+                <StackPanel Margin="0,0,0,8">
+                  <TextBlock x:Name="StoreAppEnvSlotLabel4" Text="API Key 4" FontSize="11" Foreground="#64748B" Margin="0,0,0,3"/>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="210"/>
+                      <ColumnDefinition Width="10"/>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="8"/>
+                      <ColumnDefinition Width="60"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="StoreAppEnvKeyName4" Grid.Column="0" Style="{StaticResource ModernInput}" Height="34" ToolTip="Tên biến môi trường (VD: EXTERNAL_API_KEY_4)"/>
+                    <Grid Grid.Column="2">
+                      <PasswordBox x:Name="StoreAppEnvKeyPwd4" Style="{StaticResource ModernPassword}" Height="34"/>
+                      <TextBox x:Name="StoreAppEnvKeyPlain4" Style="{StaticResource ModernInput}" Height="34" Visibility="Collapsed"/>
+                    </Grid>
+                    <Button x:Name="StoreAppEnvClearBtn4" Grid.Column="4" Style="{StaticResource SecondaryBtn}" Content="Xóa" Height="34" Padding="8,0" FontSize="11.5"/>
+                  </Grid>
+                </StackPanel>
+                <StackPanel Margin="0,0,0,8">
+                  <TextBlock x:Name="StoreAppEnvSlotLabel5" Text="API Key 5" FontSize="11" Foreground="#64748B" Margin="0,0,0,3"/>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="210"/>
+                      <ColumnDefinition Width="10"/>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="8"/>
+                      <ColumnDefinition Width="60"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="StoreAppEnvKeyName5" Grid.Column="0" Style="{StaticResource ModernInput}" Height="34" ToolTip="Tên biến môi trường (VD: EXTERNAL_API_KEY_5)"/>
+                    <Grid Grid.Column="2">
+                      <PasswordBox x:Name="StoreAppEnvKeyPwd5" Style="{StaticResource ModernPassword}" Height="34"/>
+                      <TextBox x:Name="StoreAppEnvKeyPlain5" Style="{StaticResource ModernInput}" Height="34" Visibility="Collapsed"/>
+                    </Grid>
+                    <Button x:Name="StoreAppEnvClearBtn5" Grid.Column="4" Style="{StaticResource SecondaryBtn}" Content="Xóa" Height="34" Padding="8,0" FontSize="11.5"/>
+                  </Grid>
+                </StackPanel>
+                <StackPanel Margin="0,0,0,8">
+                  <TextBlock x:Name="StoreAppEnvSlotLabel6" Text="API Key 6" FontSize="11" Foreground="#64748B" Margin="0,0,0,3"/>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="210"/>
+                      <ColumnDefinition Width="10"/>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="8"/>
+                      <ColumnDefinition Width="60"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="StoreAppEnvKeyName6" Grid.Column="0" Style="{StaticResource ModernInput}" Height="34" ToolTip="Tên biến môi trường (VD: EXTERNAL_API_KEY_6)"/>
+                    <Grid Grid.Column="2">
+                      <PasswordBox x:Name="StoreAppEnvKeyPwd6" Style="{StaticResource ModernPassword}" Height="34"/>
+                      <TextBox x:Name="StoreAppEnvKeyPlain6" Style="{StaticResource ModernInput}" Height="34" Visibility="Collapsed"/>
+                    </Grid>
+                    <Button x:Name="StoreAppEnvClearBtn6" Grid.Column="4" Style="{StaticResource SecondaryBtn}" Content="Xóa" Height="34" Padding="8,0" FontSize="11.5"/>
+                  </Grid>
+                </StackPanel>
+
                 <Border Height="1" Background="#E2E8F0" Margin="0,6,0,10"/>
 
-                <TextBlock Text="3 Base URL lưu dạng TEN_BASE_URL=url trong tệp .env:" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,8"/>
+                <TextBlock Text="6 Base URL lưu dạng TEN_BASE_URL=url trong tệp .env:" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,8"/>
 
                 <Grid Margin="0,0,0,4">
                   <Grid.ColumnDefinitions>
@@ -1818,6 +1873,52 @@ $xamlText = @'
                     <TextBox x:Name="StoreAppEnvUrlName3" Grid.Column="0" Style="{StaticResource ModernInput}" Height="34" ToolTip="Tên biến Base URL trong .env (VD: EXTERNAL_BASE_URL_3)"/>
                     <TextBox x:Name="StoreAppEnvUrlVal3" Grid.Column="2" Style="{StaticResource ModernInput}" Height="34" ToolTip="Địa chỉ endpoint ngoài (VD: http://127.0.0.1:5678)"/>
                     <Button x:Name="StoreAppEnvUrlClearBtn3" Grid.Column="4" Style="{StaticResource SecondaryBtn}" Content="Xóa" Height="34" Padding="8,0" FontSize="11.5"/>
+                  </Grid>
+                </StackPanel>
+
+                <StackPanel Margin="0,0,0,8">
+                  <TextBlock x:Name="StoreAppEnvUrlLabel4" Text="Base URL 4" FontSize="11" Foreground="#64748B" Margin="0,0,0,3"/>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="210"/>
+                      <ColumnDefinition Width="10"/>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="8"/>
+                      <ColumnDefinition Width="60"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="StoreAppEnvUrlName4" Grid.Column="0" Style="{StaticResource ModernInput}" Height="34" ToolTip="Tên biến Base URL trong .env (VD: EXTERNAL_BASE_URL_4)"/>
+                    <TextBox x:Name="StoreAppEnvUrlVal4" Grid.Column="2" Style="{StaticResource ModernInput}" Height="34" ToolTip="Địa chỉ endpoint ngoài (VD: https://example.com/v1)"/>
+                    <Button x:Name="StoreAppEnvUrlClearBtn4" Grid.Column="4" Style="{StaticResource SecondaryBtn}" Content="Xóa" Height="34" Padding="8,0" FontSize="11.5"/>
+                  </Grid>
+                </StackPanel>
+                <StackPanel Margin="0,0,0,8">
+                  <TextBlock x:Name="StoreAppEnvUrlLabel5" Text="Base URL 5" FontSize="11" Foreground="#64748B" Margin="0,0,0,3"/>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="210"/>
+                      <ColumnDefinition Width="10"/>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="8"/>
+                      <ColumnDefinition Width="60"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="StoreAppEnvUrlName5" Grid.Column="0" Style="{StaticResource ModernInput}" Height="34" ToolTip="Tên biến Base URL trong .env (VD: EXTERNAL_BASE_URL_5)"/>
+                    <TextBox x:Name="StoreAppEnvUrlVal5" Grid.Column="2" Style="{StaticResource ModernInput}" Height="34" ToolTip="Địa chỉ endpoint ngoài (VD: https://example.com/v1)"/>
+                    <Button x:Name="StoreAppEnvUrlClearBtn5" Grid.Column="4" Style="{StaticResource SecondaryBtn}" Content="Xóa" Height="34" Padding="8,0" FontSize="11.5"/>
+                  </Grid>
+                </StackPanel>
+                <StackPanel Margin="0,0,0,6">
+                  <TextBlock x:Name="StoreAppEnvUrlLabel6" Text="Base URL 6" FontSize="11" Foreground="#64748B" Margin="0,0,0,3"/>
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="210"/>
+                      <ColumnDefinition Width="10"/>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="8"/>
+                      <ColumnDefinition Width="60"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="StoreAppEnvUrlName6" Grid.Column="0" Style="{StaticResource ModernInput}" Height="34" ToolTip="Tên biến Base URL trong .env (VD: EXTERNAL_BASE_URL_6)"/>
+                    <TextBox x:Name="StoreAppEnvUrlVal6" Grid.Column="2" Style="{StaticResource ModernInput}" Height="34" ToolTip="Địa chỉ endpoint ngoài (VD: https://example.com/v1)"/>
+                    <Button x:Name="StoreAppEnvUrlClearBtn6" Grid.Column="4" Style="{StaticResource SecondaryBtn}" Content="Xóa" Height="34" Padding="8,0" FontSize="11.5"/>
                   </Grid>
                 </StackPanel>
 
@@ -2224,18 +2325,21 @@ $storeAppEnvShowCheck = Get-Ui 'StoreAppEnvShowCheck'
 $storeAppEnvCloseBtn = Get-Ui 'StoreAppEnvCloseBtn'
 $storeAppEnvReloadBtn = Get-Ui 'StoreAppEnvReloadBtn'
 $storeAppEnvSaveBtn = Get-Ui 'StoreAppEnvSaveBtn'
-$storeAppEnvSlotLabels = @((Get-Ui 'StoreAppEnvSlotLabel1'), (Get-Ui 'StoreAppEnvSlotLabel2'), (Get-Ui 'StoreAppEnvSlotLabel3'))
-$storeAppEnvKeyNames = @((Get-Ui 'StoreAppEnvKeyName1'), (Get-Ui 'StoreAppEnvKeyName2'), (Get-Ui 'StoreAppEnvKeyName3'))
+$storeAppEnvSlotLabels = @((Get-Ui 'StoreAppEnvSlotLabel1'), (Get-Ui 'StoreAppEnvSlotLabel2'), (Get-Ui 'StoreAppEnvSlotLabel3'), (Get-Ui 'StoreAppEnvSlotLabel4'), (Get-Ui 'StoreAppEnvSlotLabel5'), (Get-Ui 'StoreAppEnvSlotLabel6'))
+$storeAppEnvKeyNames = @((Get-Ui 'StoreAppEnvKeyName1'), (Get-Ui 'StoreAppEnvKeyName2'), (Get-Ui 'StoreAppEnvKeyName3'), (Get-Ui 'StoreAppEnvKeyName4'), (Get-Ui 'StoreAppEnvKeyName5'), (Get-Ui 'StoreAppEnvKeyName6'))
 $storeAppEnvKeyVals = @(
   (New-WpfSecretBoxAdapter (Get-Ui 'StoreAppEnvKeyPwd1') (Get-Ui 'StoreAppEnvKeyPlain1')),
   (New-WpfSecretBoxAdapter (Get-Ui 'StoreAppEnvKeyPwd2') (Get-Ui 'StoreAppEnvKeyPlain2')),
-  (New-WpfSecretBoxAdapter (Get-Ui 'StoreAppEnvKeyPwd3') (Get-Ui 'StoreAppEnvKeyPlain3'))
+  (New-WpfSecretBoxAdapter (Get-Ui 'StoreAppEnvKeyPwd3') (Get-Ui 'StoreAppEnvKeyPlain3')),
+  (New-WpfSecretBoxAdapter (Get-Ui 'StoreAppEnvKeyPwd4') (Get-Ui 'StoreAppEnvKeyPlain4')),
+  (New-WpfSecretBoxAdapter (Get-Ui 'StoreAppEnvKeyPwd5') (Get-Ui 'StoreAppEnvKeyPlain5')),
+  (New-WpfSecretBoxAdapter (Get-Ui 'StoreAppEnvKeyPwd6') (Get-Ui 'StoreAppEnvKeyPlain6'))
 )
-$storeAppEnvClearBtns = @((Get-Ui 'StoreAppEnvClearBtn1'), (Get-Ui 'StoreAppEnvClearBtn2'), (Get-Ui 'StoreAppEnvClearBtn3'))
-$storeAppEnvUrlLabels = @((Get-Ui 'StoreAppEnvUrlLabel1'), (Get-Ui 'StoreAppEnvUrlLabel2'), (Get-Ui 'StoreAppEnvUrlLabel3'))
-$storeAppEnvUrlNames = @((Get-Ui 'StoreAppEnvUrlName1'), (Get-Ui 'StoreAppEnvUrlName2'), (Get-Ui 'StoreAppEnvUrlName3'))
-$storeAppEnvUrlVals = @((Get-Ui 'StoreAppEnvUrlVal1'), (Get-Ui 'StoreAppEnvUrlVal2'), (Get-Ui 'StoreAppEnvUrlVal3'))
-$storeAppEnvUrlClearBtns = @((Get-Ui 'StoreAppEnvUrlClearBtn1'), (Get-Ui 'StoreAppEnvUrlClearBtn2'), (Get-Ui 'StoreAppEnvUrlClearBtn3'))
+$storeAppEnvClearBtns = @((Get-Ui 'StoreAppEnvClearBtn1'), (Get-Ui 'StoreAppEnvClearBtn2'), (Get-Ui 'StoreAppEnvClearBtn3'), (Get-Ui 'StoreAppEnvClearBtn4'), (Get-Ui 'StoreAppEnvClearBtn5'), (Get-Ui 'StoreAppEnvClearBtn6'))
+$storeAppEnvUrlLabels = @((Get-Ui 'StoreAppEnvUrlLabel1'), (Get-Ui 'StoreAppEnvUrlLabel2'), (Get-Ui 'StoreAppEnvUrlLabel3'), (Get-Ui 'StoreAppEnvUrlLabel4'), (Get-Ui 'StoreAppEnvUrlLabel5'), (Get-Ui 'StoreAppEnvUrlLabel6'))
+$storeAppEnvUrlNames = @((Get-Ui 'StoreAppEnvUrlName1'), (Get-Ui 'StoreAppEnvUrlName2'), (Get-Ui 'StoreAppEnvUrlName3'), (Get-Ui 'StoreAppEnvUrlName4'), (Get-Ui 'StoreAppEnvUrlName5'), (Get-Ui 'StoreAppEnvUrlName6'))
+$storeAppEnvUrlVals = @((Get-Ui 'StoreAppEnvUrlVal1'), (Get-Ui 'StoreAppEnvUrlVal2'), (Get-Ui 'StoreAppEnvUrlVal3'), (Get-Ui 'StoreAppEnvUrlVal4'), (Get-Ui 'StoreAppEnvUrlVal5'), (Get-Ui 'StoreAppEnvUrlVal6'))
+$storeAppEnvUrlClearBtns = @((Get-Ui 'StoreAppEnvUrlClearBtn1'), (Get-Ui 'StoreAppEnvUrlClearBtn2'), (Get-Ui 'StoreAppEnvUrlClearBtn3'), (Get-Ui 'StoreAppEnvUrlClearBtn4'), (Get-Ui 'StoreAppEnvUrlClearBtn5'), (Get-Ui 'StoreAppEnvUrlClearBtn6'))
 $storeVideoModeBox = Get-Ui 'StoreVideoModeBox'
 $storeVideoTokenLabel = Get-Ui 'StoreVideoTokenLabel'
 $storeVideoTokenBox = Get-Ui 'StoreVideoTokenBox'
@@ -3177,11 +3281,11 @@ function Show-StoreAppEnvEditor($App) {
 
   if ($storeAppEnvTitle) { $storeAppEnvTitle.Text = "API Key & Base URL (.env) · $($App.Name)" }
   if ($storeAppEnvSubtitle) {
-    $storeAppEnvSubtitle.Text = 'Thiết lập tối đa 3 API Key và 3 Base URL kết nối ứng dụng ngoài. Có thể sửa tên biến và thay đổi giá trị bất kỳ lúc nào rồi bấm Lưu.'
+    $storeAppEnvSubtitle.Text = 'Thiết lập tối đa 6 API Key và 6 Base URL kết nối ứng dụng ngoài. Có thể sửa tên biến và thay đổi giá trị bất kỳ lúc nào rồi bấm Lưu.'
   }
   if ($storeAppEnvPathBox) { $storeAppEnvPathBox.Text = [string]$envState.EnvPath }
 
-  for ($i = 0; $i -lt 3; $i++) {
+  for ($i = 0; $i -lt 6; $i++) {
     $slot = if ($i -lt $envState.Slots.Count) { $envState.Slots[$i] } else { $null }
     if ($storeAppEnvSlotLabels[$i]) {
       $storeAppEnvSlotLabels[$i].Text = if ($slot -and $slot.Label) { [string]$slot.Label } else { "API Key $($i + 1)" }
@@ -3208,7 +3312,7 @@ function Show-StoreAppEnvEditor($App) {
   if ($storeAppEnvStatusText) {
     if ($envState.Exists) {
       $storeAppEnvStatusText.Foreground = New-Brush '#047857'
-      $storeAppEnvStatusText.Text = "Đã nạp từ tệp .env ($($envState.ConfiguredCount)/3 API Key, $($envState.ConfiguredUrlCount)/3 Base URL). Anh có thể sửa tên hoặc cập nhật giá trị mới rồi bấm Lưu."
+      $storeAppEnvStatusText.Text = "Đã nạp từ tệp .env ($($envState.ConfiguredCount)/6 API Key, $($envState.ConfiguredUrlCount)/6 Base URL). Anh có thể sửa tên hoặc cập nhật giá trị mới rồi bấm Lưu."
     } else {
       $storeAppEnvStatusText.Foreground = New-Brush '#2563EB'
       $storeAppEnvStatusText.Text = 'Chưa tạo tệp .env. Nhập API Key hoặc Base URL cần dùng (không bắt buộc điền đủ) rồi bấm Lưu để tự động tạo tệp .env.'
@@ -3222,7 +3326,7 @@ function Invoke-SaveStoreAppEnv {
   if (-not $script:storeEnvApp) { return }
   $slotsInput = @()
   $urlSlotsInput = @()
-  for ($i = 0; $i -lt 3; $i++) {
+  for ($i = 0; $i -lt 6; $i++) {
     $nameTxt = if ($storeAppEnvKeyNames[$i]) { [string]$storeAppEnvKeyNames[$i].Text } else { '' }
     $valTxt = if ($storeAppEnvKeyVals[$i]) { [string]$storeAppEnvKeyVals[$i].Text } else { '' }
     $slotsInput += [pscustomobject]@{
@@ -3240,7 +3344,7 @@ function Invoke-SaveStoreAppEnv {
     $savedState = Save-EmTroLyAppEnvSlots -AppOrId $script:storeEnvApp -Slots $slotsInput -PreviousSlotNames $script:storeEnvLoadedNames -UrlSlots $urlSlotsInput -PreviousUrlSlotNames $script:storeEnvLoadedUrlNames
     $script:storeEnvLoadedNames = @($savedState.LoadedSlotNames)
     $script:storeEnvLoadedUrlNames = @($savedState.LoadedUrlSlotNames)
-    for ($i = 0; $i -lt 3; $i++) {
+    for ($i = 0; $i -lt 6; $i++) {
       if ($i -lt $savedState.Slots.Count) {
         if ($storeAppEnvKeyNames[$i]) { $storeAppEnvKeyNames[$i].Text = [string]$savedState.Slots[$i].KeyName }
         if ($storeAppEnvKeyVals[$i]) { $storeAppEnvKeyVals[$i].Text = [string]$savedState.Slots[$i].KeyValue }
@@ -3253,7 +3357,7 @@ function Invoke-SaveStoreAppEnv {
     if ($storeAppEnvPathBox) { $storeAppEnvPathBox.Text = [string]$savedState.EnvPath }
     if ($storeAppEnvStatusText) {
       $storeAppEnvStatusText.Foreground = New-Brush '#047857'
-      $storeAppEnvStatusText.Text = "✓ Đã lưu $($savedState.ConfiguredCount)/3 API Key và $($savedState.ConfiguredUrlCount)/3 Base URL vào tệp .env ($($savedState.EnvPath))."
+      $storeAppEnvStatusText.Text = "✓ Đã lưu $($savedState.ConfiguredCount)/6 API Key và $($savedState.ConfiguredUrlCount)/6 Base URL vào tệp .env ($($savedState.EnvPath))."
     }
     Update-StoreView
   } catch {
@@ -5262,8 +5366,11 @@ function Invoke-StoreAppAction($App, [switch]$ForceReinstall) {
     }
     try {
       $psExe = Join-Path $PSHOME 'powershell.exe'
-      Start-Process -FilePath $psExe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $scriptPath) -WindowStyle Hidden | Out-Null
-      Show-Info "Đã mở trình cấu hình & cài đặt $($App.Name). Sau khi hoàn tất, bấm Làm mới để cập nhật trạng thái." $App.Name
+      $scriptArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $scriptPath)
+      if ([string]$App.Id -eq 'mc-video' -and $ForceReinstall) { $scriptArgs += '-Update' }
+      Start-Process -FilePath $psExe -ArgumentList $scriptArgs -WindowStyle Hidden | Out-Null
+      $actionText = if ([string]$App.Id -eq 'mc-video' -and $ForceReinstall) { 'cập nhật từ GitHub' } else { 'cài đặt' }
+      Show-Info "Đã mở trình $actionText $($App.Name). Sau khi hoàn tất, bấm Làm mới để cập nhật trạng thái." $App.Name
     } catch {
       Show-Error "Không thể chạy bộ cài đặt cho $($App.Name)."
     }
@@ -5430,7 +5537,7 @@ function Update-StoreView([switch]$SkipReload) {
       $kWrap.Margin = New-Object System.Windows.Thickness(6, 0, 0, 0)
       $kWrap.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
       $kTxt = New-Object System.Windows.Controls.TextBlock
-      $kTxt.Text = "$keyCnt/3 Key"
+      $kTxt.Text = "$keyCnt/6 Key"
       $kTxt.FontFamily = New-Object System.Windows.Media.FontFamily($uiFontFamily)
       $kTxt.FontSize = 9.5
       $kTxt.FontWeight = [System.Windows.FontWeights]::Bold
@@ -5446,7 +5553,7 @@ function Update-StoreView([switch]$SkipReload) {
       $uWrap.Margin = New-Object System.Windows.Thickness(5, 0, 0, 0)
       $uWrap.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
       $uTxt = New-Object System.Windows.Controls.TextBlock
-      $uTxt.Text = "$urlCnt/3 URL"
+      $uTxt.Text = "$urlCnt/6 URL"
       $uTxt.FontFamily = New-Object System.Windows.Media.FontFamily($uiFontFamily)
       $uTxt.FontSize = 9.5
       $uTxt.FontWeight = [System.Windows.FontWeights]::Bold
@@ -5487,7 +5594,7 @@ function Update-StoreView([switch]$SkipReload) {
 
       $reBtn = New-Object System.Windows.Controls.Button
       $reBtn.Style = $window.FindResource('SoftAccentBtn')
-      $reBtn.Content = 'Cập nhật'
+      $reBtn.Content = if ([string]$app.Id -eq 'mc-video') { 'Cập nhật từ GitHub' } else { 'Cập nhật' }
       $reBtn.Height = 30
       $reBtn.Padding = New-Object System.Windows.Thickness(10, 0, 10, 0)
       $reBtn.FontSize = 12
@@ -5521,7 +5628,7 @@ function Update-StoreView([switch]$SkipReload) {
     $envBtn.Padding = New-Object System.Windows.Thickness(10, 0, 10, 0)
     $envBtn.FontSize = 12
     $envBtn.Margin = New-Object System.Windows.Thickness(0, 0, 0, 4)
-    $envBtn.ToolTip = "Cài đặt & cập nhật 3 API Key + 3 Base URL vào .env ($($app.EnvPath))"
+    $envBtn.ToolTip = "Cài đặt & cập nhật 6 API Key + 6 Base URL vào .env ($($app.EnvPath))"
     $envBtn.Tag = $app
     $envBtn.Add_Click({ param($s, $e) Show-StoreAppEnvEditor $s.Tag })
     [void]$actPanel.Children.Add($envBtn)

@@ -1,4 +1,4 @@
-"""Tests for Kho ung dung 3-slot API key (.env) storage, updates, and Video Factory .env merging."""
+"""Tests for Kho ung dung 6-slot API key (.env) storage, updates, and Video Factory .env merging."""
 
 import json
 import os
@@ -17,7 +17,7 @@ import install_engine as vf_install_engine  # noqa: E402
 
 
 class StoreEnvTests(unittest.TestCase):
-    def test_catalog_every_app_has_three_api_key_slots(self):
+    def test_catalog_every_app_has_six_api_key_slots(self):
         catalog_path = ROOT / "profiles" / "apps-catalog.json"
         catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
         apps = catalog.get("apps") or []
@@ -26,18 +26,18 @@ class StoreEnvTests(unittest.TestCase):
             for field in ("api_keys", "base_urls"):
                 entries = app.get(field)
                 self.assertIsInstance(entries, list, f"Missing {field} for {app.get('id')}")
-                self.assertEqual(len(entries), 3, f"Expected 3 {field} for {app.get('id')}")
+                self.assertEqual(len(entries), 6, f"Expected 6 {field} for {app.get('id')}")
                 for item in entries:
                     self.assertRegex(str(item.get("env_key") or ""), store_env.ENV_KEY_RE)
                     self.assertTrue(str(item.get("label") or "").strip())
             all_names = [str(k.get("env_key") or "") for k in app["api_keys"] + app["base_urls"]]
-            self.assertEqual(len(set(all_names)), 6, f"Duplicate env_key defaults across keys/urls in {app.get('id')}")
+            self.assertEqual(len(set(all_names)), 12, f"Duplicate env_key defaults across keys/urls in {app.get('id')}")
 
-        # Fallback to 3 slots each even for minimal custom catalog entries
+        # Fallback to 6 slots each even for minimal custom catalog entries
         fallback_specs = store_env.normalize_app_api_key_specs({"id": "future-custom-app"})
-        self.assertEqual([s["env_key"] for s in fallback_specs], ["API_KEY_1", "API_KEY_2", "API_KEY_3"])
+        self.assertEqual([s["env_key"] for s in fallback_specs], [f"API_KEY_{i}" for i in range(1, 7)])
         fallback_urls = store_env.normalize_app_base_url_specs({"id": "future-custom-app"})
-        self.assertEqual([s["env_key"] for s in fallback_urls], ["BASE_URL_1", "BASE_URL_2", "BASE_URL_3"])
+        self.assertEqual([s["env_key"] for s in fallback_urls], [f"BASE_URL_{i}" for i in range(1, 7)])
 
     def test_save_reload_update_rename_and_clear_per_app_env(self):
         catalog = json.loads((ROOT / "profiles" / "apps-catalog.json").read_text(encoding="utf-8"))
@@ -46,7 +46,7 @@ class StoreEnvTests(unittest.TestCase):
             for app in catalog["apps"]:
                 state0 = store_env.read_app_env_state(app, home=fake_home)
                 self.assertFalse(state0["exists"])
-                self.assertEqual(len(state0["slots"]), 3)
+                self.assertEqual(len(state0["slots"]), 6)
                 self.assertEqual(state0["configured_count"], 0)
 
                 saved1 = store_env.save_app_env_slots(
@@ -226,7 +226,7 @@ class StoreEnvTests(unittest.TestCase):
             self.assertIn("OPENAI_BASE_URL=https://custom-vf-proxy.example/v1", txt1)
             self.assertIn("TOKEN_CODEX_API_KEY=sk-codex-initial", txt1)
 
-            # Subsequent update updates TOKEN_CODEX_API_KEY & preserves all 3-slot keys and Base URLs untouched
+            # Subsequent update updates TOKEN_CODEX_API_KEY & preserves all 6-slot keys and Base URLs untouched
             ok2 = vf_install_engine.merge_video_factory_env_file(
                 env_path=vf_env,
                 codex_api_key="sk-codex-rotated",

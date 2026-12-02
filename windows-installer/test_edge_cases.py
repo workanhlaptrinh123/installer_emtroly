@@ -116,7 +116,7 @@ class PureUnitTests(unittest.TestCase):
                 self.assertIn("CATALOG_AND_VERSION_UNIT_OK", res.stdout)
 
     @unittest.skipUnless(SHELL and os.name == "nt", "Requires Windows PowerShell")
-    def test_emtroly_branding_and_three_api_keys_env_persistence_windows(self):
+    def test_emtroly_branding_and_six_api_keys_env_persistence_windows(self):
         helpers = ROOT / "windows-installer/wizard-helpers.ps1"
         manage = ROOT / "windows-installer/manage-instance.ps1"
         with tempfile.TemporaryDirectory(prefix="emtroly-env-win-") as td:
@@ -134,8 +134,8 @@ class PureUnitTests(unittest.TestCase):
                 "if ($mgText -match 'Trợ lý OpenClaw|trợ lý OpenClaw') { throw 'legacy-branding-in-manage-instance' }\n"
                 f"$cat = Get-EmTroLyAppCatalog -PayloadRoot '{ROOT}'\n"
                 "foreach ($ap in @($cat.Apps)) {\n"
-                "  if (@($ap.ApiKeys).Count -ne 3) { throw ('expected-3-api-keys:' + $ap.Id) }\n"
-                "  if (@($ap.BaseUrls).Count -ne 3) { throw ('expected-3-base-urls:' + $ap.Id) }\n"
+                "  if (@($ap.ApiKeys).Count -ne 6) { throw ('expected-6-api-keys:' + $ap.Id) }\n"
+                "  if (@($ap.BaseUrls).Count -ne 6) { throw ('expected-6-base-urls:' + $ap.Id) }\n"
                 "}\n"
                 "# Pre-install Video Factory stores keys + Base URLs in AppData fallback without creating openclaw dir\n"
                 "$vf0 = Get-EmTroLyAppEnvState -AppOrId 'video-factory-ai'\n"
@@ -1016,7 +1016,7 @@ Write-Output 'SESSION2_RESTORED_AND_CLEARED'
             self.assertIn("SESSION2_RESTORED_AND_CLEARED", r2.stdout)
 
     @unittest.skipUnless(SHELL and os.name == "nt", "Requires Windows PowerShell")
-    def test_wizard_store_three_api_keys_wpf_and_persist_across_restart(self):
+    def test_wizard_store_six_api_keys_wpf_and_persist_across_restart(self):
         wizard_ps1 = ROOT / "windows-installer/wizard.ps1"
         with tempfile.TemporaryDirectory(prefix="emtroly-store-wpf-") as td:
             temp = Path(td)
