@@ -1042,17 +1042,25 @@ requires_openai_auth = true
       $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
       if (-not (Test-Path -LiteralPath $psExe -PathType Leaf)) { $psExe = Join-Path $PSHOME 'pwsh' }
 
+      Write-ManageStatus $StatusPath 'Đang bổ sung bộ kỹ năng Zalo và mã QR...'
+      $catalogInstaller = Join-Path $PayloadDir 'native\install-module-manager-windows.ps1'
+      $catalogRes = Invoke-SafeSubProcess -FilePath $psExe -ArgumentList @(
+        '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $catalogInstaller,
+        '-OpenClawRoot', $root
+      ) -TimeoutSeconds 180
+      if ($catalogRes.ExitCode -ne 0) { throw 'zalo-plugin-not-loaded' }
       $moduleMgr = Join-Path $root 'module-manager.ps1'
-      if (Test-Path -LiteralPath $moduleMgr -PathType Leaf) {
-        Write-ManageStatus $StatusPath 'Đang bổ sung bộ kỹ năng Zalo và mã QR...'
-        $prevSkip = $env:OPENCLAW_SKIP_MODULE_RESTART
-        try {
-          $env:OPENCLAW_SKIP_MODULE_RESTART = '1'
-          [void](Invoke-SafeSubProcess -FilePath $psExe -ArgumentList @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $moduleMgr, '-Command', 'install', '-Module', 'zalo-qr-basic') -TimeoutSeconds 180)
-        } finally {
-          if ($null -ne $prevSkip) { $env:OPENCLAW_SKIP_MODULE_RESTART = $prevSkip }
-          else { Remove-Item Env:OPENCLAW_SKIP_MODULE_RESTART -ErrorAction SilentlyContinue }
-        }
+      $prevSkip = $env:OPENCLAW_SKIP_MODULE_RESTART
+      try {
+        $env:OPENCLAW_SKIP_MODULE_RESTART = '1'
+        $moduleRes = Invoke-SafeSubProcess -FilePath $psExe -ArgumentList @(
+          '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $moduleMgr,
+          '-Command', 'install', '-Module', 'zalo-qr-basic'
+        ) -TimeoutSeconds 180
+        if ($moduleRes.ExitCode -ne 0) { throw 'zalo-plugin-not-loaded' }
+      } finally {
+        if ($null -ne $prevSkip) { $env:OPENCLAW_SKIP_MODULE_RESTART = $prevSkip }
+        else { Remove-Item Env:OPENCLAW_SKIP_MODULE_RESTART -ErrorAction SilentlyContinue }
       }
 
       Write-ManageStatus $StatusPath 'Đang cài đặt plugin Zalo và đăng ký lệnh /zaloqr, /zalostatus...'

@@ -1,0 +1,20 @@
+[
+  {
+    "id": "openclaw-zalo-context-rotation-70k",
+    "source": "https://github.com/nhuanlaptrinh/skills/tree/main/openclaw-zalo-context-rotation-70k",
+    "commit": "54369e0cbfe746f16b041094e43a3872a819dcd6",
+    "rule": "docker-host-preflight-and-rotation"
+  },
+  {
+    "id": "openclaw-zalouser-typing-fix",
+    "source": "https://github.com/nhuanlaptrinh/skills/tree/main/openclaw-zalouser-typing-fix",
+    "commit": "54369e0cbfe746f16b041094e43a3872a819dcd6",
+    "rule": "check-active-plugin; apply-on-confirmed-fault"
+  },
+  {
+    "id": "zalo-reliable-task-delivery",
+    "source": "https://github.com/nhuanlaptrinh/skills/tree/main/zalo-reliable-task-delivery",
+    "commit": "54369e0cbfe746f16b041094e43a3872a819dcd6",
+    "rule": "required-for-zalo-tasks"
+  }
+]

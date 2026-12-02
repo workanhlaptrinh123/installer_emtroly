@@ -1387,7 +1387,7 @@ requires_openai_auth = true
   }
   if ($stage -eq 'install' -and (Test-Path -LiteralPath $zaloStageFile)) {
     $zaloStep = [IO.File]::ReadAllText($zaloStageFile, [Text.Encoding]::ASCII).Trim()
-    if ($zaloStep -in @('preflight','version','plugin-inspect','plugin-install','plugin-enable','plugin-doctor','plugin-source','gateway-stop','zalo-config','qr-install','mention-patch','gateway-start','verify')) {
+    if ($zaloStep -in @('preflight','version','plugin-inspect','plugin-install','plugin-enable','plugin-doctor','plugin-source','gateway-stop','zalo-config','qr-install','typing-check','mention-patch','gateway-start','verify')) {
       $message = "Chưa hoàn tất cài đặt Zalo (bước: $zaloStep). Dữ liệu đã tạo được giữ nguyên."
       if (Test-Path -LiteralPath $zaloDetailFile) {
         $zaloDetail = [IO.File]::ReadAllText($zaloDetailFile, [Text.Encoding]::ASCII).Trim()

@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 
 
-def stage(release: Path, state: Path) -> bool:
+def stage(release: Path, state: Path, onboard: bool = False) -> bool:
     manager = runpy.run_path(str(release / "docker/module-manager.py"))
     profile, requested = manager["read_selection"](
         state / "modules.json", release / "modules/enabled.txt"
@@ -16,11 +16,14 @@ def stage(release: Path, state: Path) -> bool:
         release / "modules", release / "profiles",
         release / "native/skills", release / "native/module-skills.json"
     )
-    if "zalo-personal" not in catalog.resolve(profile, requested):
+    if not onboard and not {"zalo-personal", "zalo-qr-basic"}.intersection(catalog.resolve(profile, requested)):
         return False
     staged = []
     for skill in (
         "telegram-zalo-owner-login",
+        "core-openclaw-zalo",
+        "openclaw-zalouser-typing-fix",
+        "zalo-reliable-task-delivery",
         "openclaw-zalo-text-delivery-guard",
         "openclaw-zalo-context-rotation-70k",
         "openclaw-compaction-recovery",
@@ -29,10 +32,14 @@ def stage(release: Path, state: Path) -> bool:
         if not (source / "SKILL.md").is_file():
             raise SystemExit(f"Zalo reliability skill payload is missing: {skill}")
         destination = state / "workspace/skills" / skill
-        if destination.exists():
-            raise SystemExit(f"Zalo skill already exists; staging is for new members only: {skill}")
-        shutil.copytree(source, destination)
+        if destination.is_symlink():
+            raise SystemExit(f"Redirected Zalo skill directory: {skill}")
+        if onboard and skill in {"telegram-zalo-owner-login", "openclaw-zalo-text-delivery-guard",
+                                 "openclaw-compaction-recovery"} and destination.exists():
+            continue
+        shutil.copytree(source, destination, dirs_exist_ok=True)
         staged.append(skill)
+    runpy.run_path(str(release / "native/skills/core-openclaw-zalo/install-policy.py"))["persist"](state / "workspace")
     print("zalo_reliability_skills=" + ",".join(staged))
     return True
 
@@ -41,8 +48,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--release", type=Path, required=True)
     parser.add_argument("--state", type=Path, required=True)
+    parser.add_argument("--onboard", action="store_true", help="Stage skills for explicit Zalo onboarding")
     args = parser.parse_args()
-    print("zalo_text_guard_skill=" + ("staged" if stage(args.release, args.state) else "not-selected"))
+    print("zalo_text_guard_skill=" + ("staged" if stage(args.release, args.state, args.onboard) else "not-selected"))
 
 
 if __name__ == "__main__":

@@ -294,6 +294,13 @@ try {
   Set-ZaloInstallStage 'qr-install'
   & $pythonExe $ownerQrInstaller --root $Root --home $env:USERPROFILE --node $node --cli-entry $env:OPENCLAW_CLI_ENTRY --telegram-account $TelegramAccount --zalo-account default --agent main --ensure
   if ($LASTEXITCODE -ne 0) { throw 'Owner-only Zalo QR tool installation failed.' }
+  $zaloSkillPolicy = Join-Path $Root 'workspace\skills\core-openclaw-zalo\install-policy.py'
+  & $pythonExe $zaloSkillPolicy (Join-Path $Root 'workspace')
+  if ($LASTEXITCODE -ne 0) { throw 'Zalo skill policy installation failed.' }
+  $typingCheck = Join-Path $Root 'workspace\skills\openclaw-zalouser-typing-fix\bundle\check-active.py'
+  Set-ZaloInstallStage 'typing-check'
+  & $pythonExe $typingCheck $pluginInfo.plugin.source $Root
+  if ($LASTEXITCODE -ne 0) { throw 'Zalo typing check failed.' }
   if (-not $Quick) {
     $mentionInstaller = Join-Path $PSScriptRoot 'install-windows-reply-mention.py'
     Set-ZaloInstallStage 'mention-patch'

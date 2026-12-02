@@ -29,23 +29,15 @@ description: "Phản hồi sớm, giới hạn câu trả lời, tách việc n�
 
 ## Kiểm tra file trước khi gửi
 
-- Chạy `/home/anhlaptrinh/.openclaw/tools/document-venv/bin/python /home/anhlaptrinh/.openclaw/workspace/tools/validate_zalo_file.py <file>`.
+- Dùng quy trình kiểm tra và staging của skill `reliable-media-delivery` hoặc quy tắc đính kèm đã cài trong workspace hiện tại.
 - Không gửi file thiếu, rỗng hoặc XLSX hỏng cấu trúc.
 - File lớn hơn 8 MB phải tạo thêm bản nhẹ cho điện thoại nếu có thể.
 - Chỉ nói “đã gửi” sau khi file đã được kiểm tra.
 
 ## Session dài
 
-- Với session context 64.000 token, compact/rotate từ khoảng 18.000-20.000 token.
-- Với session context 128.000 token, compact/rotate từ khoảng 40.000 token.
-- Nếu compact timeout hoặc lặp lại lỗi context, lưu thông tin cần thiết rồi dùng session mới.
-
-## Vận hành
-
-- Dry-run session: `bash /root/Automation/openclaw_member_assistant/scripts/audit_member_sessions.sh user-<member>`
-- Chạy thật: `SESSION_PATTERN='agent:main:zalouser:' TOKEN_THRESHOLD_64K=18000 TOKEN_THRESHOLD_128K=40000 SESSION_IDLE_SECONDS=600 MAX_COMPACTIONS_PER_RUN=5 bash /root/Automation/openclaw_member_assistant/scripts/audit_member_sessions.sh user-<member> --apply`
-- Dry-run patch gửi tin: `bash /root/Automation/openclaw_member_assistant/scripts/patch_zalouser_send_reliability.sh`
-- Apply patch gửi tin: `MEMBER_DATA_DIR=/root/Apps/member_vps/docker-users/data/<member> bash /root/Automation/openclaw_member_assistant/scripts/patch_zalouser_send_reliability.sh --apply`
+- Dùng ngưỡng xoay phiên của profile đang chạy. Trên VPS Docker, việc xoay phiên do `openclaw-zalo-context-rotation-70k` quản lý.
+- Khi compact gặp lỗi, giữ thông tin bàn giao cần thiết và dùng quy trình phục hồi của workspace.
 
 ## An toàn
 

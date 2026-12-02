@@ -94,6 +94,9 @@ def configure(root, home, node, entry, env, member, owners, source, enable_zalo=
         plugin = _cli_json(node, entry, environment, ["plugins", "info", "zalouser", "--json"]).get("plugin", {})
     if plugin.get("enabled") is not True or plugin.get("status") != "loaded" or not plugin.get("source"):
         raise RuntimeError("Zalo plugin did not load")
+    typing = root / "workspace/skills/openclaw-zalouser-typing-fix/bundle/check-active.py"
+    print(_run(python_command(typing, plugin["source"], root),
+               environment, 90, "Zalo typing check").strip())
     _run(python_command(source / "zalo/configure-zalo.py", "--root", root, "--private-access"),
          environment, 120, "Zalo configuration")
     qr = root / "workspace/skills/telegram-zalo-owner-login/scripts/deploy-native.py"
