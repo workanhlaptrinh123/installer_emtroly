@@ -468,6 +468,11 @@ if ($FullBundle) {
     else { Remove-Item Env:OPENCLAW_SKIP_MODULE_RESTART -ErrorAction SilentlyContinue }
   }
 }
+if ($FullBundle) {
+  $voicePolicy = Join-Path $workspace 'skills\core-audio-voice\scripts\piper_voice.py'
+  & $verifiedPythonExe $voicePolicy --install-policy $workspace
+  if ($LASTEXITCODE -ne 0) { throw 'Piper voice policy installation failed.' }
+}
 $ensure = Join-Path $PSScriptRoot 'native\skills\tao-tro-ly-openclaw-windows-macos-linux\scripts\ensure_default_telegram_owner.py'
 $training = Join-Path $PSScriptRoot 'native\skills\sync-openclaw-owner-training\scripts\sync_owner_training_policy.py'
 $backup = Join-Path $root 'backups\onboarding'

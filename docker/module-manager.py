@@ -166,8 +166,11 @@ def install(args: argparse.Namespace) -> None:
             "skills": catalog.skill_map.get(module_id, []),
         }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
+    workspace = Path("/root/.openclaw/workspace")
+    voice_policy = workspace / "skills/core-audio-voice/scripts/piper_voice.py"
+    if "basic-assistant" in modules and voice_policy.is_file():
+        runpy.run_path(str(voice_policy))["persist_policy"](workspace)
     if {"zalo-personal", "zalo-qr-basic"}.intersection(modules):
-        workspace = Path("/root/.openclaw/workspace")
         policy = workspace / "skills/core-openclaw-zalo/install-policy.py"
         if policy.is_file():
             runpy.run_path(str(policy))["persist"](workspace)

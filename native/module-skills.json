@@ -1,6 +1,7 @@
 {
   "basic-assistant": [
     "core-openclaw-runtime",
+    "core-audio-voice",
     "validate-openclaw-json",
     "core-security-secrets",
     "tao-tro-ly-openclaw-windows-macos-linux",

@@ -1,6 +1,6 @@
 ---
 name: "tao-video-reel"
-description: "Tạo video dọc 9:16 (1080x1920) với một giọng đọc tiếng Việt đồng nhất (edge-tts, không ghép nhiều audio rời), phụ đề khớp câu, ảnh AI (cx/gpt-image-2) hoặc b-roll Pexels, dựng và render sạch."
+description: "Tạo video dọc 9:16 (1080x1920) với một giọng đọc tiếng Việt đồng nhất (Piper Quang Huy mặc định, không ghép nhiều audio rời), phụ đề khớp câu, ảnh AI (cx/gpt-image-2) hoặc b-roll Pexels, dựng và render sạch."
 ---
 
 # Tạo Video Reel 9:16 (Em Trợ Lý Video Factory)
@@ -14,7 +14,7 @@ Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, v
    - `version`: `"v1"` (khi sửa lại tăng lên `"v2"`, `"v3"`...).
    - `title`: tiêu đề ngắn gọn.
    - `caption`: mô tả + hashtag đăng bài.
-   - `voice`: `"vi-VN-NamMinhNeural"` (mặc định giọng nam) hoặc `"vi-VN-HoaiMyNeural"` (giọng nữ nếu người dùng yêu cầu).
+   - `voice`: `"piper-quang-huy"` (mặc định, có thể bỏ trường này). Chỉ chọn giọng khác khi người dùng chỉ định.
    - `rate`: `"+5%"` (mặc định).
    - `aspect_ratio`: `"9:16"` (video dọc TikTok/Reels/Shorts — mặc định), `"16:9"` (video ngang YouTube/Facebook 1920×1080), hoặc `"1:1"` (video vuông 1080×1080).
    - **Tùy chọn nâng cao chuẩn Editor (HyperFrames 0.9.106)**:
@@ -24,7 +24,7 @@ Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, v
      - `bgm`: `true` (mặc định tạo nhạc nền êm có auto-ducking giảm âm khi giọng đọc nói), đường dẫn `.mp3`/`.wav` tùy chọn, hoặc `false` để tắt.
      - `sfx`: `true` (mặc định thêm hiệu ứng chuyển cảnh `pop`/`whoosh` nhẹ), hoặc `false`.
      - `quality`: `"looks"` (mặc định CRF 16 sắc nét) hoặc `"delivery"` (chất lượng cao nhất).
-   - `scenes`: danh sách 4–8 cảnh (mỗi cảnh ~10–18 từ tiếng Việt, khoảng 3–6 giây):
+   - `scenes`: chia nhịp 2–5 giây mỗi ảnh minh họa. Với clip 15 giây, ưu tiên 4 cảnh, mỗi cảnh có một ảnh và một ý. Viết lời đọc ngắn để câu vừa nhịp cảnh:
      - `voice`: lời thoại tiếng Việt tự nhiên, rõ câu, kết thúc bằng dấu chấm/hỏi/chấm than.
      - `text`: dòng tiêu đề ngắn cho cảnh 1 (hook mở đầu <= 8 từ, hiển thị 3 giây đầu).
      - `lower_third` *(tùy chọn)*: `{"title": "Tiêu đề ngắn", "subtitle": "Mô tả phụ"}` trượt mượt góc dưới trái ở cảnh điểm nhấn.
@@ -40,7 +40,15 @@ Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, v
 2. **Báo tiến độ ngắn trước khi render**:
    - Gửi đúng 1 tin nhắn tiến độ bằng công cụ `message` trước khi chạy lệnh render.
 
-3. **Đưa job vào hàng đợi render**:
+3. **Duyệt bản dựng trước khi đưa vào hàng đợi render**:
+   - Chạy `make_reel.py --script <script.json> --review-only`. Bước này tạo ảnh
+     từ các `image_prompt` bằng `cx/gpt-image-2`, chuẩn bị clip cảnh, thoại và
+     phụ đề, rồi ghi `review.json` để kiểm tra. Chọn một chủ thể, bảng màu và
+     ánh sáng xuyên suốt. Thay đổi góc máy hoặc cỡ cảnh giữa các ảnh.
+   - Xem từng cảnh và kiểm tra thời lượng, crop ảnh dọc, điểm cắt, vùng an toàn
+     cho phụ đề, cách đọc và thời điểm hiển thị chữ. Sửa kịch bản nếu cần rồi
+     chạy lại bước duyệt. Khi đạt, đưa job vào hàng đợi:
+
    ```powershell
    & "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 "{{VIDEO_FACTORY_DIR}}\job_queue.py" submit --payload "{{VIDEO_FACTORY_DIR}}\scripts_in\<job_id>-<version>.json"
    ```

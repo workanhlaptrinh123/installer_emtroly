@@ -101,7 +101,7 @@ class InstallerApp(tk.Tk):
         # Production dashboard state stays in this window after installation.
         self.prod_title_var = tk.StringVar(value="")
         self.prod_aspect_var = tk.StringVar(value="9:16")
-        self.prod_voice_var = tk.StringVar(value="vi-VN-NamMinhNeural")
+        self.prod_voice_var = tk.StringVar(value="piper-quang-huy")
         self.prod_bg_var = tk.StringVar(value="")
         self.prod_status_var = tk.StringVar(value="Sẵn sàng tạo video")
         self.worker_process = None
@@ -287,7 +287,7 @@ class InstallerApp(tk.Tk):
         tk.Label(form, text="Tỷ lệ", font=("Segoe UI", 9, "bold"), bg=BG_CARD, fg=TEXT_MAIN).grid(row=1, column=2, sticky="w", pady=4)
         ttk.Combobox(form, textvariable=self.prod_aspect_var, values=("9:16", "16:9", "1:1"), state="readonly", width=10).grid(row=1, column=3, sticky="w", padx=(8, 0), pady=4)
         tk.Label(form, text="Giọng đọc", font=("Segoe UI", 9, "bold"), bg=BG_CARD, fg=TEXT_MAIN).grid(row=2, column=0, sticky="w", pady=4)
-        ttk.Combobox(form, textvariable=self.prod_voice_var, values=("vi-VN-NamMinhNeural", "vi-VN-HoaiMyNeural"), state="readonly", width=28).grid(row=2, column=1, sticky="w", padx=(8, 18), pady=4)
+        ttk.Combobox(form, textvariable=self.prod_voice_var, values=("piper-quang-huy", "vi-VN-NamMinhNeural", "vi-VN-HoaiMyNeural"), state="readonly", width=28).grid(row=2, column=1, sticky="w", padx=(8, 18), pady=4)
         tk.Label(form, text="Ảnh/video nền", font=("Segoe UI", 9, "bold"), bg=BG_CARD, fg=TEXT_SUB).grid(row=2, column=2, sticky="w", pady=4)
         bg_wrap, _ = self._entry(form, self.prod_bg_var, width=24)
         bg_wrap.grid(row=2, column=3, sticky="ew", padx=(8, 0), pady=4)
@@ -343,7 +343,7 @@ class InstallerApp(tk.Tk):
         tk.Label(c2, text="Chọn các module muốn cài đặt (Cài từng phần)", font=("Segoe UI", 11, "bold"), bg=BG_CARD, fg=TEXT_MAIN).pack(anchor="w", pady=(0, 10))
 
         modules = [
-            ("video", self.mod_video_var, "🎬 Tạo Video tự động (9:16 · 16:9 · 1:1)", "Giọng đọc tiếng Việt (edge-tts + gTTS dự phòng), ảnh AI, Pixabay miễn phí, phụ đề HyperFrames."),
+            ("video", self.mod_video_var, "🎬 Tạo Video tự động (9:16 · 16:9 · 1:1)", "Giọng đọc tiếng Việt Piper Quang Huy mặc định, ảnh AI, Pixabay miễn phí, phụ đề HyperFrames."),
             ("google", self.mod_google_var, "📊 Sổ duyệt Google Sheet & Drive (Tuỳ chọn)", "Tự ghi video vào Google Sheet (PA → PD → POSTED) để duyệt bài tự động từ xa."),
             ("facebook", self.mod_fb_var, "📘 Tự động đăng Facebook Fanpage (Tuỳ chọn)", "Đăng video trực tiếp lên Fanpage của khách qua Facebook Login hoặc Page Access Token."),
             ("youtube", self.mod_yt_var, "▶️ Tự động đăng YouTube Shorts / Video (Tuỳ chọn)", "Tự động tải video lên kênh YouTube của khách thông qua YouTube Data API v3."),
@@ -701,7 +701,7 @@ class InstallerApp(tk.Tk):
                 "version": "v1",
                 "title": title,
                 "caption": title,
-                "voice": self.prod_voice_var.get().strip() or "vi-VN-NamMinhNeural",
+                "voice": self.prod_voice_var.get().strip() or "piper-quang-huy",
                 "rate": "+5%",
                 "aspect_ratio": self.prod_aspect_var.get().strip() or "9:16",
                 "scenes": scenes,

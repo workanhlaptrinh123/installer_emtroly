@@ -55,6 +55,9 @@ bash "$BASE/zalo/register-watchdogs.sh" \
   --member-home /root \
   --member-label "$NAME"
 cp -a "$BASE/modules/image-generation/skills/." "$DATA/root/.openclaw/workspace/skills/"
+cp -a "$BASE/native/skills/core-audio-voice" "$DATA/root/.openclaw/workspace/skills/"
+python3 "$BASE/native/skills/core-audio-voice/scripts/piper_voice.py" \
+  --install-policy "$DATA/root/.openclaw/workspace"
 docker exec "user-$NAME" supervisorctl restart openclaw-gateway
 docker exec "user-$NAME" openclaw infer image providers --json | python3 -c 'import json,sys; providers=json.load(sys.stdin); assert any(provider.get("id")=="openai" and provider.get("configured") and provider.get("selected") for provider in providers), "Native image API provider is not configured"; print("native_image_api=configured")'
 echo "Created user-$NAME. Before handoff, run @BotFather /setprivacy -> select this bot -> Disable, then run: docker exec user-$NAME openclaw channels status --probe"
