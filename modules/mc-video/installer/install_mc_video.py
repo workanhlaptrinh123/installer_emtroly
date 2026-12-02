@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -51,7 +52,8 @@ def module_root() -> Path:
 def read_lock() -> dict:
     path = module_root() / "mc-video.lock.json"
     data = json.loads(path.read_text(encoding="utf-8"))
-    if data.get("product") != "mc-video" or not data.get("archive_url"):
+    if (data.get("product") != "mc-video" or not data.get("archive_url")
+            or not re.fullmatch(r"[a-f0-9]{64}", data.get("archive_sha256", ""))):
         raise RuntimeError(f"Manifest MC Video không hợp lệ: {path}")
     return data
 
@@ -91,9 +93,9 @@ def download_source(lock: dict, temp_root: Path) -> Path:
     request = urllib.request.Request(lock["archive_url"], headers={"User-Agent": "EmTroLy-MCVideo/1.0"})
     with urllib.request.urlopen(request, timeout=120) as response, archive.open("wb") as output:
         shutil.copyfileobj(response, output)
-    expected = str(lock.get("archive_sha256") or "").strip().lower()
+    expected = lock["archive_sha256"]
     actual = hashlib.sha256(archive.read_bytes()).hexdigest().lower()
-    if expected and actual != expected:
+    if actual != expected:
         raise RuntimeError(f"Checksum MC Video không khớp: {actual} != {expected}")
     extract_root = temp_root / "source"
     extract_root.mkdir()
@@ -106,6 +108,10 @@ def download_source(lock: dict, temp_root: Path) -> Path:
     candidates = [p for p in extract_root.iterdir() if p.is_dir()]
     for candidate in candidates:
         if (candidate / "raw-editor" / "server.py").is_file():
+            manifest = json.loads((candidate / "MC-VIDEO-MANIFEST.json").read_text(encoding="utf-8"))
+            if (manifest.get("product") != "mc-video" or manifest.get("version") != lock["version"]
+                    or manifest.get("source_commit") != lock["source_ref"]):
+                raise RuntimeError("Manifest MC Video không khớp phiên bản đã ghim.")
             return candidate
     raise RuntimeError("Không tìm thấy raw-editor trong archive MC Video.")
 
@@ -117,8 +123,9 @@ def resolve_source(lock: dict, temp_root: Path) -> Path:
 
 def copy_source(source: Path, target: Path) -> None:
     target.mkdir(parents=True, exist_ok=True)
+    excluded = ignore_runtime(str(source), [item.name for item in source.iterdir()])
     for item in source.iterdir():
-        if item.name in RUNTIME_DIR_NAMES:
+        if item.name in excluded:
             continue
         destination = target / item.name
         if item.is_dir():
@@ -185,6 +192,18 @@ def find_openclaw_config() -> Path:
     raise RuntimeError("Không tìm thấy openclaw.json để đăng ký plugin MC Video.")
 
 
+def telegram_account(config: dict, existing: str | None, fallback: str) -> str:
+    telegram = config.get("channels", {}).get("telegram", {})
+    accounts = telegram.get("accounts", {})
+    if not accounts:
+        return telegram.get("defaultAccount") or ("default" if telegram else existing or fallback)
+    enabled = [name for name, account in accounts.items() if account.get("enabled") is not False]
+    for name in (existing, telegram.get("defaultAccount"), fallback, "default"):
+        if name in enabled:
+            return name
+    return enabled[0] if len(enabled) == 1 else (existing or fallback)
+
+
 def merge_plugin_config(config_path: Path, target: Path, lock: dict) -> None:
     original = json.loads(config_path.read_text(encoding="utf-8-sig"))
     if not isinstance(original, dict):
@@ -199,11 +218,16 @@ def merge_plugin_config(config_path: Path, target: Path, lock: dict) -> None:
         paths.append(plugin_dir)
     load["paths"] = paths
     entries = plugins.setdefault("entries", {})
-    current = entries.setdefault(lock.get("plugin_id", "phongbanai-video"), {})
+    plugin_id = lock.get("plugin_id", "phongbanai-video")
+    allowed = plugins.get("allow")
+    if isinstance(allowed, list) and allowed and plugin_id not in allowed:
+        allowed.append(plugin_id)
+    current = entries.setdefault(plugin_id, {})
     current["enabled"] = True
     current.setdefault("hooks", {})["allowPromptInjection"] = False
     plugin_config = current.setdefault("config", {})
-    plugin_config.setdefault("accountId", lock.get("account_id", "emtroly"))
+    plugin_config["accountId"] = telegram_account(config, plugin_config.get("accountId"),
+                                                   lock.get("account_id", "emtroly"))
     plugin_config["rawEditorDir"] = (target / "raw-editor").resolve().as_posix()
 
     stamp = __import__("datetime").datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -216,6 +240,14 @@ def merge_plugin_config(config_path: Path, target: Path, lock: dict) -> None:
 
 
 def start_editor(raw_editor: Path) -> None:
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8183/api/health", timeout=1) as response:
+            running = json.load(response).get("service") == "phongbanai-raw-editor"
+    except (OSError, ValueError):
+        running = False
+    if running:
+        print("MC Video đang chạy. Sau khi xuất xong, dừng và mở lại trình dựng để dùng bản vừa cài.", flush=True)
+        return
     python = raw_editor / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     command = [str(python), str(raw_editor / "server.py"), "serve", "--open"]
     kwargs = {"cwd": str(raw_editor), "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
