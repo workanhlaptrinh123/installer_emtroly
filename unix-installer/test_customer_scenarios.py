@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import cli
+import configuration
 import net_utils
 import runner
 import settings
@@ -425,8 +426,6 @@ class UnixCustomerScenarioTests(unittest.TestCase):
                 self.assertNotIn("installer_emtroly PATH", rc_after)
 
     def test_multi_group_normalization_validation_and_no_mention_config(self):
-        from . import configuration
-
         raw = {
             "member": "emtroly",
             "assistant_name": "Em Trợ Lý",
