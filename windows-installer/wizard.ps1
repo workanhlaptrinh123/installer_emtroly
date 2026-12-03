@@ -5367,10 +5367,19 @@ function Invoke-StoreAppAction($App, [switch]$ForceReinstall) {
     try {
       $psExe = Join-Path $PSHOME 'powershell.exe'
       $scriptArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $scriptPath)
-      if ([string]$App.Id -eq 'mc-video' -and $ForceReinstall) { $scriptArgs += '-Update' }
+      $supportsGitHubUpdate = ([string]$App.Id -in @('mc-video', 'openmontage-video')) -or (-not [string]::IsNullOrWhiteSpace([string]$App.UpdateSourceRepo))
+      if ($supportsGitHubUpdate -and $ForceReinstall) {
+        $scriptArgs += '-Update'
+      } elseif ([string]$App.Id -eq 'openmontage-video' -and $App.Installed -and -not $ForceReinstall) {
+        $scriptArgs += '-OpenOnly'
+      }
       Start-Process -FilePath $psExe -ArgumentList $scriptArgs -WindowStyle Hidden | Out-Null
-      $actionText = if ([string]$App.Id -eq 'mc-video' -and $ForceReinstall) { 'cập nhật từ GitHub' } else { 'cài đặt' }
-      Show-Info "Đã mở trình $actionText $($App.Name). Sau khi hoàn tất, bấm Làm mới để cập nhật trạng thái." $App.Name
+      if ($App.Installed -and -not $ForceReinstall) {
+        Show-Info "Đã mở $($App.Name)." $App.Name
+      } else {
+        $actionText = if ($supportsGitHubUpdate -and $ForceReinstall) { 'cập nhật từ GitHub' } else { 'cài đặt' }
+        Show-Info "Đã mở trình $actionText $($App.Name). Sau khi hoàn tất, bấm Làm mới để cập nhật trạng thái." $App.Name
+      }
     } catch {
       Show-Error "Không thể chạy bộ cài đặt cho $($App.Name)."
     }
@@ -5594,7 +5603,8 @@ function Update-StoreView([switch]$SkipReload) {
 
       $reBtn = New-Object System.Windows.Controls.Button
       $reBtn.Style = $window.FindResource('SoftAccentBtn')
-      $reBtn.Content = if ([string]$app.Id -eq 'mc-video') { 'Cập nhật từ GitHub' } else { 'Cập nhật' }
+      $hasGitHubUpdate = ([string]$app.Id -in @('mc-video', 'openmontage-video')) -or (-not [string]::IsNullOrWhiteSpace([string]$app.UpdateSourceRepo))
+      $reBtn.Content = if ($hasGitHubUpdate) { 'Cập nhật từ GitHub' } else { 'Cập nhật' }
       $reBtn.Height = 30
       $reBtn.Padding = New-Object System.Windows.Thickness(10, 0, 10, 0)
       $reBtn.FontSize = 12

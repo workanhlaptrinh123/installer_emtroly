@@ -116,6 +116,9 @@ def resolve_app_env_paths(
     if app_id == "mc-video":
         p = base_data / "apps/mc-video/raw-editor/.env"
         return p, p
+    if app_id == "openmontage-video":
+        p = base_data / "apps/openmontage-video/.env"
+        return p, p
 
     safe_id = SAFE_APP_ID_RE.sub("_", app_id).strip("_") or "custom-app"
     p = base_data / "apps" / safe_id / ".env"

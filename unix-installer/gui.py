@@ -1545,8 +1545,11 @@ def main():
                 env_copy = os.environ.copy()
                 env_copy["PYTHONPATH"] = str(script_path.parent)
                 command = [sys.executable, str(script_path)]
-                if installed and force_reinstall and app_item.get("id") == "mc-video":
+                supports_gh_update = app_item.get("id") in ("mc-video", "openmontage-video") or bool(app_item.get("update_source_repo"))
+                if installed and force_reinstall and supports_gh_update:
                     command.append("--update")
+                elif installed and not force_reinstall and app_item.get("id") == "openmontage-video":
+                    command.append("--open-only")
                 subprocess.Popen(command, cwd=str(script_path.parent.parent), env=env_copy)
             else:
                 messagebox.showerror("Không tìm thấy module", f"Không tìm thấy tệp khởi chạy: {rel_script}")
@@ -1643,7 +1646,7 @@ def main():
                 ).pack(side="left", padx=(0, 4))
                 ttk.Button(
                     act_wrap,
-                    text="Cập nhật từ GitHub" if app_item.get("id") == "mc-video" else "Cập nhật",
+                    text="Cập nhật từ GitHub" if (app_item.get("id") in ("mc-video", "openmontage-video") or app_item.get("update_source_repo")) else "Cập nhật",
                     style="Secondary.TButton",
                     command=lambda item=app_item: invoke_store_app(item, True, force_reinstall=True),
                 ).pack(side="left", padx=(0, 4))

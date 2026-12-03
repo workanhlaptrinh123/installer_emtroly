@@ -137,6 +137,9 @@
     "transcript-centered-video-render"
   ],
   "mc-video": [],
+  "openmontage-video": [
+    "openmontage-video"
+  ],
   "google-drive-sync": [
     "google-drive-rclone-setup",
     "google-drive-vps-sync"
