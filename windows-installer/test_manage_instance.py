@@ -21,7 +21,7 @@ class ManageInstanceTests(unittest.TestCase):
     def _create_fixture_instance(self, home: Path, local_app: Path):
         oc = home / "openclaw"
         (oc / "workspace").mkdir(parents=True)
-        runtime = oc / "runtime/2026.11.13/node_modules/openclaw"
+        runtime = oc / "runtime/2026.12.1/node_modules/openclaw"
         runtime.mkdir(parents=True)
 
         cli_mjs = runtime / "openclaw.mjs"

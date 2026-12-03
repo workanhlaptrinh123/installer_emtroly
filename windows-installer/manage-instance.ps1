@@ -766,7 +766,7 @@ function Invoke-ManageWorkerMain {
     $cliEntry = if ($instance -and $instance.cli_entry -and (Test-Path -LiteralPath ([string]$instance.cli_entry) -PathType Leaf)) {
       [string]$instance.cli_entry
     } else {
-      Join-Path $root 'runtime\2026.11.13\node_modules\openclaw\openclaw.mjs'
+      Join-Path $root 'runtime\2026.12.1\node_modules\openclaw\openclaw.mjs'
     }
 
     if ($action -eq 'update-config') {
@@ -1339,7 +1339,7 @@ try {
       $verInfo = if (Get-Command Get-EmTroLyOpenClawVersionInfo -ErrorAction SilentlyContinue) {
         Get-EmTroLyOpenClawVersionInfo -PayloadRoot $PayloadDir -OpenClawRoot $root
       } else { $null }
-      $targetVer = if ($verInfo -and $verInfo.TargetVersion) { [string]$verInfo.TargetVersion } else { '2026.11.13' }
+      $targetVer = if ($verInfo -and $verInfo.TargetVersion) { [string]$verInfo.TargetVersion } else { '2026.12.1' }
       $curVer = if ($verInfo -and $verInfo.InstalledVersion) { [string]$verInfo.InstalledVersion } else { '' }
       if ($verInfo -and $verInfo.IsUpToDate) {
         Write-ManageStatus $StatusPath "Hoàn tất: Em Trợ Lý (OpenClaw) đã ở phiên bản mới nhất (v$curVer) — không cần nâng cấp."

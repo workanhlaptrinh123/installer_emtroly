@@ -9,7 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$expectedVersion = '2026.11.13'
+$expectedVersion = '2026.12.1'
 $manifestPathInit = Join-Path $PayloadRoot 'MANIFEST.txt'
 if (Test-Path -LiteralPath $manifestPathInit -PathType Leaf) {
   try {

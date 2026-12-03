@@ -106,12 +106,12 @@ def main():
     package_root = next((parent for parent in candidates if _fs_path(parent / "package.json").is_file()
                          and json.loads(_fs_path(parent / "package.json").read_text(encoding="utf-8"))
                          .get("name") == "@openclaw/zalouser"), None)
-    if package_root is None or json.loads(_fs_path(package_root / "package.json").read_text(encoding="utf-8")).get("version") != "2026.11.13":
-        raise ValueError("Only the reviewed Zalo plugin 2026.11.13 is supported")
+    if package_root is None or json.loads(_fs_path(package_root / "package.json").read_text(encoding="utf-8")).get("version") != "2026.12.1":
+        raise ValueError("Only the reviewed Zalo plugin 2026.12.1 is supported")
     setup = package_root / "dist" / ".setup"
     setup.resolve(strict=True).relative_to(root)
     skill = root / "workspace" / "skills" / "openclaw-zalo-reply-mention"
-    patch = skill / "references" / "zalouser-2026.11.13.patch"
+    patch = skill / "references" / "zalouser-2026.12.1.patch"
     candidate = prepare(setup, patch)
     sdk = args.cli_entry.parent / "dist" / "plugin-sdk" / "text-chunking.js"
     test = skill / "scripts" / "test-mention.mjs"
