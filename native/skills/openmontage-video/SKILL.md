@@ -1,41 +1,34 @@
 ---
 name: openmontage-video
-description: Điều phối hệ thống sản xuất video chuyên nghiệp OpenMontageInc Video đã cài trong Em Trợ Lý (12+ pipeline, Remotion, HyperFrames, Piper TTS, FFmpeg và bảng theo dõi trực quan Backlot). Dùng khi người dùng yêu cầu tạo video bằng OpenMontage / OpenMontageInc Video, dựng explainer, motion reel, trailer, documentary montage hoặc mở Backlot storyboard.
+description: Điều phối hệ thống sản xuất video chuyên nghiệp OpenMontageInc Video đã cài trong Em Trợ Lý qua OpenClaw Telegram hoặc trực tiếp (giọng mặc định Piper Quang Huy speaker=2, thiết kế tối giản Full HD, Remotion, HyperFrames & Backlot).
 ---
 
-# OpenMontageInc Video Studio
+# OpenMontageInc Video Studio (OpenClaw & Telegram)
 
-Skill này kết nối Em Trợ Lý với ứng dụng **OpenMontageInc Video** trong Kho ứng dụng (`https://github.com/OpenMontageInc/OpenMontage`).
+Skill này kết nối Em Trợ Lý với ứng dụng **OpenMontageInc Video** (`https://github.com/OpenMontageInc/OpenMontage`) trong Kho ứng dụng.
 
-## Vị trí cài đặt Runtime
+## 1. Giọng đọc mặc định bắt buộc
 
-- **Windows:** `%LOCALAPPDATA%\EmTroLy\Apps\openmontage-video`
-- **macOS / Linux:** `~/.local/share/installer_emtroly/apps/openmontage-video`
-- **Python thực thi:** `.venv\Scripts\python.exe` (Windows) hoặc `.env/bin/python` / `.venv/bin/python` (Unix)
-- **Tệp cấu hình khóa API:** `.env` ngay tại thư mục gốc của `openmontage-video` (quản lý trực tiếp từ nút `API Key & URL` trong Kho ứng dụng).
-- **Bảng theo dõi trực quan Backlot:** `http://127.0.0.1:4750/` (`python -m backlot open [project-id]`).
+- Mặc định sử dụng **Piper Quang Huy** (`vi_VN-csa-voice-piper-v3-medium.onnx` với **`speaker_id = 2`**) — đồng bộ 100% với chuẩn giọng đọc của Em Trợ Lý trong `AGENTS.md` và `core-audio-voice`.
+- Tự động chuẩn hóa phát âm tiếng Việt cho từ viết tắt tiếng Anh khi đọc (`AI → ây ai`, `Full HD → phun hát đê`, `MP4 → em pi bốn`, `OpenClaw → Ô pần Clo`, `OpenMontage → Ô pần Mông ta`) nhưng giữ nguyên chữ chuẩn trên màn hình và phụ đề.
 
-## Quy trình sản xuất chuẩn 7 bước (Bắt buộc tuân thủ)
+## 2. Cách sử dụng đơn giản qua OpenClaw Telegram
 
-OpenMontage vận hành theo kiến trúc pipeline có kiểm soát chất lượng, không gọi rời rạc từng lệnh tự phát:
+Sau khi cài ứng dụng từ Kho ứng dụng, plugin `openmontage-video` tự động đăng ký lệnh `/openmontage` vào `openclaw.json`:
 
-1. **Đọc hợp đồng điều phối & kiểm tra công cụ sẵn có**
-   - Đọc `AGENT_GUIDE.md` và `PROJECT_CONTEXT.md` trong thư mục runtime.
-   - Kiểm tra công cụ khả dụng qua `tools.tool_registry.registry.support_envelope()`.
-2. **Chọn Pipeline phù hợp (`pipeline_defs/*.yaml`)**
-   - `animation`: Motion graphics, kinetic typography, giới thiệu sản phẩm/thương hiệu ngắn (10s–60s).
-   - `animated-explainer`: Video giải thích có thuyết minh, biểu đồ, thẻ số liệu, phụ đề.
-   - `documentary-montage`: Dựng tư liệu chuyển động thật từ kho mở (Archive.org, NASA, Wikimedia, Pexels).
-   - `cinematic`: Trailer, teaser giàu cảm xúc.
-3. **Khởi tạo dự án & mở Backlot (`projects/<project-id>/`)**
-   - Khởi tạo `project.json` và ghi checkpoint từng chặng qua `lib.checkpoint` để Backlot hiển thị trực tiếp tiến độ.
-   - Mở bảng theo dõi: `python -m backlot open <project-id>`.
-4. **Lên kịch bản & phân cảnh (`research` -> `proposal` -> `script` -> `scene_plan`)**
-   - Xác định rõ thời lượng mục tiêu (ví dụ 10 giây gồm Hook 0–2.5s, Value/Stat 2.5–6.5s, Proof/Feature 6.5–8.5s, CTA/Brand Outro 8.5–10s), nhịp chuyển cảnh và engine kết xuất (`remotion` hoặc `hyperframes`).
-5. **Tạo tài nguyên âm thanh & hình ảnh (`assets`)**
-   - Sinh giọng đọc (Piper TTS offline miễn phí hoặc ElevenLabs/OpenAI TTS nếu có key trong `.env`), nhạc nền/SFX và hình minh họa.
-6. **Biên tập & Kết xuất (`edit` -> `compose`)**
-   - Đóng gói `edit_decisions` + `asset_manifest` và kết xuất qua `remotion-composer` (`npx remotion render`) hoặc `hyperframes` + `ffmpeg` ra `projects/<project-id>/renders/final.mp4` chuẩn H.264 (`yuv420p`) + AAC.
-7. **Tự kiểm định hậu kỳ bắt buộc (`final_review`)**
-   - Dùng `ffprobe` kiểm tra độ phân giải, FPS, thời lượng chính xác, codec hình/tiếng.
-   - Trích xuất khung hình đại diện ở đầu, giữa và cuối video bằng `ffmpeg` để xác nhận bố cục không lỗi chữ, không đen hình, âm lượng rõ ràng trước khi bàn giao cho người dùng.
+- **Lệnh nhanh (1 dòng):** `/openmontage 3 lợi ích khi dùng trợ lý AI mỗi ngày`
+- **Chat tự nhiên trong DM chủ bot:** `Tạo video OpenMontage 10s về [chủ đề]` (thêm từ `dọc` hoặc `9:16` nếu muốn xuất khung dọc Reels/TikTok `1080×1920`).
+- **Kiểm tra / nhận lại file:** `Tiến độ OpenMontage` hoặc `Gửi lại video OpenMontage`.
+
+## 3. Gọi trực tiếp từ dòng lệnh của Agent
+
+Khi OpenClaw Agent cần dựng nhanh một video tối giản, sang trọng và gửi qua Telegram/Zalo:
+
+```bash
+python "<OPENMONTAGE_DIR>/studio/telegram_studio_render.py" \
+  --job-id "om-custom-10s" \
+  --prompt "Tạo video OpenMontage 10s về [chủ đề]" \
+  --outbound-mp4 "<OPENCLAW_STATE_DIR>/media/outbound/om-custom-10s.mp4"
+```
+
+Trình dựng tự thực thi đầy đủ **7 bước chuẩn của OpenMontage** (`research` → `proposal` → `script` → `scene_plan` → `assets` với giọng Piper Quang Huy `speaker=2` + nhạc nền stereo ấm → `edit` → `compose` qua Remotion Atelier `MinimalStudioReel` + tự kiểm định hậu kỳ `ffprobe` 4 khung hình) trước khi xuất MP4.

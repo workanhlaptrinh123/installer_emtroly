@@ -1,0 +1,15 @@
+{
+  "id": "openmontage-video",
+  "name": "OpenMontageInc Video",
+  "description": "Tạo video chuyển động tối giản Full HD bằng OpenMontage (giọng Piper Quang Huy) ngay trong Telegram.",
+  "commandAliases": [{"name": "openmontage", "kind": "runtime-slash"}],
+  "activation": {"onStartup": true},
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "accountId": {"type": "string", "minLength": 1},
+      "openmontageDir": {"type": "string", "minLength": 1}
+    }
+  }
+}
