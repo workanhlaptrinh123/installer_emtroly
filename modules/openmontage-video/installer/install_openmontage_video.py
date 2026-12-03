@@ -311,6 +311,94 @@ def install_dependencies(target: Path) -> None:
         run([npm_cmd, "install", "--no-audit", "--no-fund"], cwd=composer_dir, timeout=900)
 
 
+def sync_emtroly_addons(target: Path) -> None:
+    """Copy EmTroLy's Telegram studio renderer and OpenClaw plugin into the runtime directory."""
+    mod_dir = module_root()
+    for folder_name in ("studio", "openclaw-plugin"):
+        src_folder = mod_dir / folder_name
+        if not src_folder.is_dir():
+            continue
+        dst_folder = target / folder_name
+        for src_file in src_folder.rglob("*"):
+            if not src_file.is_file() or "__pycache__" in src_file.parts or src_file.suffix == ".pyc":
+                continue
+            rel = src_file.relative_to(src_folder)
+            dst_file = dst_folder / rel
+            dst_file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_file, dst_file)
+
+
+def _resolve_telegram_account(config: dict, existing: str | None) -> str:
+    telegram = config.get("channels", {}).get("telegram", {})
+    accounts = telegram.get("accounts", {})
+    if not accounts:
+        return telegram.get("defaultAccount") or ("default" if telegram else existing or "emtroly")
+    enabled = [name for name, acc in accounts.items() if isinstance(acc, dict) and acc.get("enabled") is not False]
+    for cand in (existing, telegram.get("defaultAccount"), "emtroly", "default"):
+        if cand in enabled:
+            return cand
+    return enabled[0] if len(enabled) == 1 else (existing or "emtroly")
+
+
+def register_openclaw_plugin(target: Path) -> None:
+    """Register openmontage-video Telegram plugin in openclaw.json if OpenClaw is installed."""
+    plugin_dir = (target / "openclaw-plugin").resolve()
+    if not (plugin_dir / "openclaw.plugin.json").is_file():
+        return
+
+    candidates: list[Path] = []
+    configured = os.environ.get("OPENCLAW_CONFIG_PATH", "").strip()
+    if configured:
+        candidates.append(Path(configured).expanduser())
+    else:
+        home = Path.home()
+        candidates.extend([home / "openclaw" / "openclaw.json", home / ".openclaw" / "openclaw.json"])
+        candidates.extend(sorted(home.glob(".openclaw-member-*/openclaw.json")))
+
+    seen: set[Path] = set()
+    for cfg_path in candidates:
+        if not cfg_path.is_file():
+            continue
+        resolved_cfg = cfg_path.resolve()
+        if resolved_cfg in seen:
+            continue
+        seen.add(resolved_cfg)
+
+        original = json.loads(resolved_cfg.read_text(encoding="utf-8-sig"))
+        if not isinstance(original, dict):
+            continue
+        config = json.loads(json.dumps(original))
+        plugins = config.setdefault("plugins", {})
+        load = plugins.setdefault("load", {})
+        raw_paths = [str(p) for p in (load.get("paths") or []) if str(p).strip()]
+        plugin_posix = plugin_dir.as_posix()
+        # Place openmontage-video first so explicit 'OpenMontage' Telegram messages
+        # are handled before generic presenter-video plugins.
+        raw_paths = [plugin_posix] + [p for p in raw_paths if p != plugin_posix]
+        load["paths"] = raw_paths
+
+        allowed = plugins.get("allow")
+        if isinstance(allowed, list) and allowed and "openmontage-video" not in allowed:
+            allowed.append("openmontage-video")
+
+        entries = plugins.setdefault("entries", {})
+        entry = entries.setdefault("openmontage-video", {})
+        entry["enabled"] = True
+        entry.setdefault("hooks", {})["allowPromptInjection"] = False
+        p_cfg = entry.setdefault("config", {})
+        p_cfg["accountId"] = _resolve_telegram_account(config, p_cfg.get("accountId"))
+        p_cfg["openmontageDir"] = target.resolve().as_posix()
+
+        if config != original:
+            stamp = __import__("datetime").datetime.now().strftime("%Y%m%d-%H%M%S")
+            backup = resolved_cfg.with_name(f"{resolved_cfg.name}.bak-openmontage-video-{stamp}")
+            shutil.copy2(resolved_cfg, backup)
+            tmp = resolved_cfg.with_name(f".{resolved_cfg.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            os.replace(tmp, resolved_cfg)
+            print(f"Đã đăng ký plugin Telegram openmontage-video trong {resolved_cfg} (backup: {backup.name})", flush=True)
+
+
 def sync_openclaw_skill() -> None:
     skill_src = module_root() / "skills" / "openmontage-video" / "SKILL.md"
     if not skill_src.is_file():
@@ -380,11 +468,14 @@ def main() -> int:
     port = int(lock.get("backlot_port") or 4750)
 
     if args.open_only and is_already_installed(target):
+        sync_emtroly_addons(target)
         open_backlot(target, port=port)
         return 0
 
     if not args.update and not args.reinstall and is_already_installed(target):
+        sync_emtroly_addons(target)
         sync_openclaw_skill()
+        register_openclaw_plugin(target)
         if args.open and not args.no_open:
             open_backlot(target, port=port)
         return 0
@@ -407,8 +498,10 @@ def main() -> int:
         print(f"Đang cập nhật OpenMontageInc Video từ {lock['source_repo']} ({lock.get('source_ref', '')[:10]})...", flush=True)
 
     stage_source_into_target(lock, target, allow_local_override=not args.update)
+    sync_emtroly_addons(target)
     install_dependencies(target)
     sync_openclaw_skill()
+    register_openclaw_plugin(target)
 
     (target / "openmontage-video.runtime.json").write_text(
         json.dumps(

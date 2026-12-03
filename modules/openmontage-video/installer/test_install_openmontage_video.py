@@ -1,4 +1,4 @@
-"""Unit tests for OpenMontageInc Video installer and App Store catalog integration."""
+"""Unit tests for OpenMontageInc Video installer, OpenClaw Telegram plugin, and studio renderer."""
 
 from __future__ import annotations
 
@@ -13,13 +13,16 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[3]
 INSTALLER_DIR = Path(__file__).resolve().parent
+STUDIO_DIR = Path(__file__).resolve().parents[1] / "studio"
 sys.path.insert(0, str(INSTALLER_DIR))
+sys.path.insert(0, str(STUDIO_DIR))
 
 import install_openmontage_video as om_installer  # noqa: E402
+import telegram_studio_render as om_studio  # noqa: E402
 
 
 class OpenMontageVideoModuleTests(unittest.TestCase):
-    def test_catalog_lock_and_skill_entries_are_valid(self):
+    def test_catalog_lock_plugin_and_skill_entries_are_valid(self):
         catalog = json.loads((ROOT / "profiles/apps-catalog.json").read_text(encoding="utf-8"))
         matches = [a for a in catalog["apps"] if a.get("id") == "openmontage-video"]
         self.assertEqual(len(matches), 1)
@@ -35,6 +38,12 @@ class OpenMontageVideoModuleTests(unittest.TestCase):
         self.assertEqual(lock["product"], "openmontage-video")
         self.assertEqual(lock["source_repo"], "https://github.com/OpenMontageInc/OpenMontage")
 
+        plugin_manifest = json.loads(
+            (ROOT / "modules/openmontage-video/openclaw-plugin/openclaw.plugin.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(plugin_manifest["id"], "openmontage-video")
+        self.assertEqual(plugin_manifest["commandAliases"][0]["name"], "openmontage")
+
         registry = json.loads((ROOT / "modules/registry.json").read_text(encoding="utf-8"))
         self.assertIn("openmontage-video", registry["optional_modules"])
 
@@ -43,7 +52,22 @@ class OpenMontageVideoModuleTests(unittest.TestCase):
         self.assertTrue((ROOT / "native/skills/openmontage-video/SKILL.md").is_file())
         self.assertTrue((ROOT / "modules/openmontage-video/skills/openmontage-video/SKILL.md").is_file())
 
-    def test_zip_staging_preserves_env_strips_top_dir_and_handles_deep_paths(self):
+    def test_piper_quang_huy_defaults_and_minimal_plan(self):
+        self.assertEqual(om_studio.VOICE_ID, "piper-quang-huy")
+        self.assertEqual(om_studio.PIPER_SPEAKER_ID, 2)
+        spoken = om_studio.normalize_vi_pronunciation("Dùng OpenClaw và OpenMontage xuất MP4 Full HD")
+        self.assertIn("Ô pần Clo", spoken)
+        self.assertIn("Ô pần Mông ta", spoken)
+        self.assertIn("em pi bốn", spoken)
+
+        clean, dur, aspect = om_studio.parse_brief_options("/openmontage Tạo video 15s dọc về AI")
+        self.assertEqual(dur, 15)
+        self.assertEqual(aspect, "9:16")
+        props, sections = om_studio.build_minimal_plan(clean, dur, aspect)
+        self.assertEqual(len(sections), 3)
+        self.assertEqual(len(props["steps"]), 3)
+
+    def test_zip_staging_preserves_env_registers_plugin_and_handles_deep_paths(self):
         with tempfile.TemporaryDirectory(prefix="om-test-") as td:
             tmp = Path(td)
             fake_zip = tmp / "OpenMontage-mock.zip"
@@ -60,7 +84,10 @@ class OpenMontageVideoModuleTests(unittest.TestCase):
             local_appdata = tmp / "LocalAppData"
             oc_home = tmp / "openclaw"
             (oc_home / "workspace").mkdir(parents=True)
-            (oc_home / "openclaw.json").write_text("{}", encoding="utf-8")
+            (oc_home / "openclaw.json").write_text(
+                json.dumps({"channels": {"telegram": {"defaultAccount": "emtroly"}}}),
+                encoding="utf-8",
+            )
 
             target = local_appdata / "EmTroLy" / "Apps" / "openmontage-video"
             target.mkdir(parents=True)
@@ -80,9 +107,14 @@ class OpenMontageVideoModuleTests(unittest.TestCase):
                 os.environ.update(old_env)
 
             self.assertTrue((target / "render_demo.py").is_file())
+            self.assertTrue((target / "studio/telegram_studio_render.py").is_file())
+            self.assertTrue((target / "openclaw-plugin/index.mjs").is_file())
             self.assertEqual((target / ".env").read_text(encoding="utf-8"), "OPENAI_API_KEY=keep-user-secret\n")
-            self.assertTrue((target / "openmontage-video.runtime.json").is_file())
             self.assertTrue((oc_home / "workspace/skills/openmontage-video/SKILL.md").is_file())
+
+            oc_cfg = json.loads((oc_home / "openclaw.json").read_text(encoding="utf-8"))
+            self.assertTrue(oc_cfg["plugins"]["entries"]["openmontage-video"]["enabled"])
+            self.assertEqual(oc_cfg["plugins"]["entries"]["openmontage-video"]["config"]["accountId"], "emtroly")
 
 
 if __name__ == "__main__":
