@@ -71,6 +71,16 @@ class RuntimePaths:
         )
 
 
+def _default_state_dir() -> Path:
+    module_root = Path(__file__).resolve().parent
+    if module_root.name == "video-factory" and (module_root.parent / "openclaw.json").is_file():
+        return module_root.parent
+    home = Path.home()
+    if (home / "openclaw" / "openclaw.json").is_file():
+        return home / "openclaw"
+    return home / ".openclaw"
+
+
 def runtime_from_env() -> RuntimePaths:
     """Resolve the same state directory used by the OpenClaw instance."""
 
@@ -78,7 +88,7 @@ def runtime_from_env() -> RuntimePaths:
     if not state_dir:
         state_dir = os.environ.get("OPENCLAW_ROOT")
     if not state_dir:
-        state_dir = str(Path.home() / ".openclaw")
+        state_dir = str(_default_state_dir())
     paths = RuntimePaths.from_state_dir(state_dir).ensure()
     paths.write_default_config()
     return paths
