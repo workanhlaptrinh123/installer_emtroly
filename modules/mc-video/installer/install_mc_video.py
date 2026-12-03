@@ -239,6 +239,21 @@ def copy_source(source: Path, target: Path) -> None:
             shutil.copy2(item, destination)
 
 
+def apply_module_overlays(target: Path, version: str) -> None:
+    overlay_root = module_root() / "overlays"
+    if not overlay_root.is_dir():
+        return
+    for src in overlay_root.rglob("*"):
+        if not src.is_file() or "__pycache__" in src.parts or src.suffix == ".pyc":
+            continue
+        rel = src.relative_to(overlay_root)
+        if src.suffix == ".py" and version != "0.2.0":
+            continue
+        dst = target / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+
+
 def ignore_runtime(_path: str, names: list[str]) -> set[str]:
     return {name for name in names if name in RUNTIME_DIR_NAMES or name in {".env", ".env.local"}}
 
@@ -309,6 +324,21 @@ def telegram_account(config: dict, existing: str | None, fallback: str) -> str:
     return enabled[0] if len(enabled) == 1 else (existing or fallback)
 
 
+def sync_openclaw_skill(config_path: Path) -> None:
+    skill_src = module_root() / "skills" / "mc-video" / "SKILL.md"
+    if not skill_src.is_file():
+        return
+    ws_skill = config_path.parent / "workspace" / "skills" / "mc-video" / "SKILL.md"
+    ws_skill.parent.mkdir(parents=True, exist_ok=True)
+    raw = skill_src.read_text(encoding="utf-8")
+    rendered = (
+        raw.replace("{{MC_VIDEO_RAW_EDITOR}}", (app_root() / "raw-editor").resolve().as_posix())
+        .replace("{{OPENCLAW_STATE_DIR}}", config_path.parent.resolve().as_posix())
+    )
+    ws_skill.write_text(rendered, encoding="utf-8")
+    print(f"Đã đồng bộ skill mc-video vào {ws_skill}", flush=True)
+
+
 def merge_plugin_config(config_path: Path, target: Path, lock: dict) -> None:
     original = json.loads(config_path.read_text(encoding="utf-8-sig"))
     if not isinstance(original, dict):
@@ -329,11 +359,15 @@ def merge_plugin_config(config_path: Path, target: Path, lock: dict) -> None:
         allowed.append(plugin_id)
     current = entries.setdefault(plugin_id, {})
     current["enabled"] = True
-    current.setdefault("hooks", {})["allowPromptInjection"] = False
+    hooks = current.setdefault("hooks", {})
+    hooks.pop("allowPromptInjection", None)
+    hooks["allowPromptModification"] = False
     plugin_config = current.setdefault("config", {})
     plugin_config["accountId"] = telegram_account(config, plugin_config.get("accountId"),
                                                    lock.get("account_id", "emtroly"))
     plugin_config["rawEditorDir"] = (target / "raw-editor").resolve().as_posix()
+    defaults = config.setdefault("agents", {}).setdefault("defaults", {})
+    defaults["timeoutSeconds"] = max(int(defaults.get("timeoutSeconds") or 0), 1800)
 
     stamp = __import__("datetime").datetime.now().strftime("%Y%m%d-%H%M%S")
     backup = config_path.with_name(f"{config_path.name}.bak-mc-video-{stamp}")
@@ -342,6 +376,7 @@ def merge_plugin_config(config_path: Path, target: Path, lock: dict) -> None:
     temporary.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     temporary.replace(config_path)
     print(f"Đã đăng ký plugin MC Video, backup tại {backup}", flush=True)
+    sync_openclaw_skill(config_path)
 
 
 def start_editor(raw_editor: Path) -> None:
@@ -392,6 +427,7 @@ def main() -> int:
         if manifest_path.is_file():
             source_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         copy_source(source, target)
+    apply_module_overlays(target, str(source_manifest.get("version") or lock.get("version") or ""))
     raw_editor = target / "raw-editor"
     install_dependencies(raw_editor)
     merge_plugin_config(find_openclaw_config(), target, lock)

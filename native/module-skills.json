@@ -136,7 +136,9 @@
     "video-to-fanpage-alt-sheet",
     "transcript-centered-video-render"
   ],
-  "mc-video": [],
+  "mc-video": [
+    "mc-video"
+  ],
   "openmontage-video": [
     "openmontage-video"
   ],

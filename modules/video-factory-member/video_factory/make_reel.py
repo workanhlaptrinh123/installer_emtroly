@@ -998,8 +998,8 @@ def _build_pro_composition(
                     )
                     sfx_events.append({"path": trans_sfx, "start": s_time, "volume": 0.16})
 
-    # Scene videos staggered on alternating tracks 0 and 1 with 0.42s overlap for smooth transitions
-    overlap = 0.42
+    # Scene videos staggered on alternating tracks 0 and 1 with crisp 0.24s overlap (prevents ghosting on portraits)
+    overlap = 0.24
     trans_cycle = ("zoom_cut", "slide_left", "slide_up", "fade")
     scene_specs = []
     overlay_clips = []
@@ -1054,7 +1054,8 @@ def _build_pro_composition(
             )
 
         lt = sc.get("lower_third")
-        if lt:
+        # Avoid cluttering Scene 1 with both an explicit Hook banner and a Lower-Third on 4+ scene reels
+        if lt and not (i == 1 and hook_spec and total_scenes >= 4 and str(sc.get("text") or "").strip()):
             lt_title = str(lt.get("title") or "").strip() if isinstance(lt, dict) else str(lt).strip()
             lt_sub = str(lt.get("subtitle") or "").strip() if isinstance(lt, dict) else ""
             if lt_title:
@@ -1143,9 +1144,48 @@ def hyperframes_bin() -> list:
     return [find_bin("npx"), "--yes", "hyperframes@0.9.106"]
 
 
+_MOJIBAKE_RE = re.compile(r"(?:\u00e1\u00ba|\u00e1\u00bb|\u00c4\u2018|\u00c4\u0192|\u00c6\u00b0|\u00c6\u00a1|\u00c3\u0192|\u00c3\u201a|\u00c4\x90)")
+
+
+def _repair_mojibake_tree(obj):
+    """Automatically heal Windows PowerShell CP1252/Latin-1 UTF-8 mojibake in script JSON strings."""
+    if isinstance(obj, str):
+        cur = obj
+        for _ in range(2):
+            if not _MOJIBAKE_RE.search(cur):
+                break
+            buf = bytearray()
+            ok = True
+            for ch in cur:
+                try:
+                    buf.extend(ch.encode("cp1252"))
+                except UnicodeEncodeError:
+                    code = ord(ch)
+                    if code <= 0xFF:
+                        buf.append(code)
+                    else:
+                        ok = False
+                        break
+            if not ok:
+                break
+            try:
+                decoded = buf.decode("utf-8")
+            except UnicodeDecodeError:
+                break
+            if decoded == cur:
+                break
+            cur = decoded
+        return cur
+    if isinstance(obj, list):
+        return [_repair_mojibake_tree(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _repair_mojibake_tree(v) for k, v in obj.items()}
+    return obj
+
+
 def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
     t0 = time.perf_counter()
-    script = json.loads(script_path.read_text(encoding="utf-8-sig"))
+    script = _repair_mojibake_tree(json.loads(script_path.read_text(encoding="utf-8-sig")))
     job_id = re.sub(r"[^a-z0-9-]+", "-", str(script.get("job_id") or f"reel-{int(time.time())}").lower()).strip("-")
     version = str(script.get("version") or "v1").strip()
     title = str(script.get("title") or job_id).strip()
@@ -1359,9 +1399,67 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
         (ws / "index.html").write_text(rendered_html, encoding="utf-8")
 
     if review_only:
+        lint_ok = True
+        lint_detail = ""
+        review_frames = []
+        warnings = []
+        word_count = len([w_tok for w_tok in full_text.split() if w_tok.strip()])
+        wps = round(word_count / max(0.5, audio_dur), 2)
+        target_dur = float(script.get("target_duration") or 0.0)
+        if target_dur > 0 and abs(total_duration - target_dur) > 2.0:
+            warnings.append(
+                f"Thời lượng thực tế ({total_duration:.1f}s) lệch mục tiêu ({target_dur:.1f}s) quá ±2.0s; hãy tạo bản v2 rút gọn/mở rộng lời thoại (giữ nguyên image_prompt)."
+            )
+        if wps > 5.6:
+            warnings.append(f"Nhịp đọc hơi nhanh ({wps} từ/giây); nên rút gọn lời thoại hoặc giảm rate.")
+        for item in timeline:
+            if item["duration"] < 2.2:
+                warnings.append(f"Cảnh {item['index']} ngắn ({item['duration']}s < 2.2s); có thể làm chữ lướt nhanh.")
+        if effective_engine == "pro" and _has_local_hyperframes():
+            try:
+                hf = hyperframes_bin()
+                r_lint = subprocess.run(hf + ["lint"], cwd=str(ws), capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+                lint_ok = r_lint.returncode == 0
+                if not lint_ok:
+                    lint_detail = (r_lint.stderr or r_lint.stdout or "")[-400:].strip()
+                    warnings.append(f"HyperFrames lint cảnh báo: {lint_detail}")
+                snap_dir = ws / "review_frames"
+                snap_dir.mkdir(parents=True, exist_ok=True)
+                sample_indices = sorted({0, len(timeline) // 2, len(timeline) - 1})
+                sample_times = [
+                    f"{min(max(0.4, total_duration - 0.3), round(float(timeline[idx]['start']) + float(timeline[idx]['duration']) * 0.45, 2)):.2f}"
+                    for idx in sample_indices
+                ]
+                r_snap = subprocess.run(
+                    hf + ["snapshot", ".", "--at", ",".join(sample_times), "--no-end", "--keep", "-o", str(snap_dir), "--json"],
+                    cwd=str(ws), capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL,
+                )
+                if r_snap.returncode == 0:
+                    brace = (r_snap.stdout or "").find("{")
+                    if brace >= 0:
+                        snap_json = json.loads(r_snap.stdout[brace:])
+                        review_frames = [
+                            str(Path(fr["path"]))
+                            for fr in (snap_json.get("frames") or [])
+                            if isinstance(fr, dict) and fr.get("path") and Path(fr["path"]).is_file()
+                        ]
+            except Exception as snap_exc:
+                warnings.append(f"Snapshot tiền kiểm bỏ qua: {str(snap_exc)[:180]}")
+
         manifest = {
-            "ok": True, "stage": "review-ready", "workspace": str(ws),
-            "duration": total_duration, "voice": voice_name, "engine": effective_engine,
+            "ok": lint_ok,
+            "stage": "review-ready",
+            "workspace": str(ws),
+            "duration": total_duration,
+            "audio_duration": round(audio_dur, 2),
+            "word_count": word_count,
+            "speech_rate_wps": wps,
+            "lint_ok": lint_ok,
+            "lint_detail": lint_detail,
+            "warnings": warnings,
+            "review_frames": review_frames,
+            "voice": voice_name,
+            "engine": effective_engine,
             "narration": str(ws / "input" / "voice.mp3"),
             "subtitles": str(ws / "input" / "voice.srt"),
             "preview": str(ws / "index.html"),

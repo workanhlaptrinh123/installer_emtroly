@@ -105,13 +105,13 @@
           var wDur = Math.max(0.08, Math.min(gEnd - wStart, wd.end - wStart));
           tl.to(
             wEl,
-            { color: "#ffd84d", scale: 1.13, y: -3, duration: 0.08, ease: "power2.out" },
+            { color: "#ffd84d", scale: 1.06, y: -2, textShadow: "0 0 16px rgba(255,216,77,0.42), 0 3px 10px rgba(0,0,0,0.85)", duration: 0.08, ease: "power2.out" },
             wStart
           );
           if (wStart + wDur < gEnd - 0.06) {
             tl.to(
               wEl,
-              { color: "#f8fafc", scale: 1, y: 0, duration: 0.1, ease: "power2.inOut" },
+              { color: "#f8fafc", scale: 1, y: 0, textShadow: "0 3px 10px rgba(0,0,0,0.82)", duration: 0.1, ease: "power2.inOut" },
               wStart + wDur
             );
           }

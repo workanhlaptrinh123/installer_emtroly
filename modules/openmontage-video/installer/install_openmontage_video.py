@@ -384,7 +384,9 @@ def register_openclaw_plugin(target: Path) -> None:
         entries = plugins.setdefault("entries", {})
         entry = entries.setdefault("openmontage-video", {})
         entry["enabled"] = True
-        entry.setdefault("hooks", {})["allowPromptInjection"] = False
+        hooks = entry.setdefault("hooks", {})
+        hooks.pop("allowPromptInjection", None)
+        hooks["allowPromptModification"] = False
         p_cfg = entry.setdefault("config", {})
         p_cfg["accountId"] = _resolve_telegram_account(config, p_cfg.get("accountId"))
         p_cfg["openmontageDir"] = target.resolve().as_posix()

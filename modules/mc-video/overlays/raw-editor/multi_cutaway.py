@@ -96,10 +96,11 @@ def build_seamless_captions(voice_wav: Path, lines: list[str], cuts: list[list[f
 
 
 def select_backgrounds(count: int) -> list[Path]:
-    order = ["bg_workflow.jpg", "bg_media.jpg", "bg_lifestyle.jpg", "bg_command.jpg"]
+    # Intentionally exclude bg_lifestyle.jpg so cutaway cards never display a second competing human face.
+    order = ["bg_workflow.jpg", "bg_command.jpg", "bg_media.jpg"]
     available = [BG_DIR / name for name in order if (BG_DIR / name).is_file()]
     if not available:
-        available = sorted(BG_DIR.glob("*.jpg")) + sorted(BG_DIR.glob("*.png"))
+        available = [p for p in (sorted(BG_DIR.glob("*.jpg")) + sorted(BG_DIR.glob("*.png"))) if "lifestyle" not in p.name.lower()]
     if not available:
         return []
     return [available[i % len(available)] for i in range(count)]

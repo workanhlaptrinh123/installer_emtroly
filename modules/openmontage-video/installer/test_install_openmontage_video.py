@@ -60,11 +60,12 @@ class OpenMontageVideoModuleTests(unittest.TestCase):
         self.assertIn("Ô pần Mông ta", spoken)
         self.assertIn("em pi bốn", spoken)
 
-        clean, dur, aspect = om_studio.parse_brief_options("/openmontage Tạo video 15s dọc về AI")
+        clean, dur, aspect = om_studio.parse_brief_options("/openmontage Tạo video 15s dọc về 3 mẹo tiết kiệm điện")
         self.assertEqual(dur, 15)
         self.assertEqual(aspect, "9:16")
+        self.assertIn("tiết kiệm điện", clean)
         props, sections = om_studio.build_minimal_plan(clean, dur, aspect)
-        self.assertEqual(len(sections), 3)
+        self.assertEqual(len(sections), 4)
         self.assertEqual(len(props["steps"]), 3)
 
     def test_zip_staging_preserves_env_registers_plugin_and_handles_deep_paths(self):
@@ -114,6 +115,8 @@ class OpenMontageVideoModuleTests(unittest.TestCase):
 
             oc_cfg = json.loads((oc_home / "openclaw.json").read_text(encoding="utf-8"))
             self.assertTrue(oc_cfg["plugins"]["entries"]["openmontage-video"]["enabled"])
+            self.assertNotIn("allowPromptInjection", oc_cfg["plugins"]["entries"]["openmontage-video"].get("hooks", {}))
+            self.assertFalse(oc_cfg["plugins"]["entries"]["openmontage-video"]["hooks"]["allowPromptModification"])
             self.assertEqual(oc_cfg["plugins"]["entries"]["openmontage-video"]["config"]["accountId"], "emtroly")
 
 

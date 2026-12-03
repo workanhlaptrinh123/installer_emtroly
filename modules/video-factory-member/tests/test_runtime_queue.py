@@ -88,6 +88,21 @@ class RuntimeQueueTests(unittest.TestCase):
             self.assertIn("show_chapters", doc)
             self.assertIn("lower_third", doc)
 
+    def test_repair_mojibake_tree_heals_powershell_cp1252_vietnamese(self):
+        import make_reel
+        original = {
+            "title": "3 lợi ích thực tế khi tự động hóa văn phòng bằng AI",
+            "tag": "MẸO TỰ ĐỘNG HÓA",
+            "scenes": [{"text": "AI TỐI ƯU VĂN PHÒNG", "voice": "Nhanh hơn · Chính xác hơn"}],
+        }
+        corrupted_single = {
+            "title": original["title"].encode("utf-8").decode("latin-1"),
+            "tag": original["tag"].encode("utf-8").decode("latin-1"),
+            "scenes": [{"text": original["scenes"][0]["text"].encode("utf-8").decode("latin-1"), "voice": original["scenes"][0]["voice"]}],
+        }
+        self.assertEqual(make_reel._repair_mojibake_tree(corrupted_single), original)
+        self.assertEqual(make_reel._repair_mojibake_tree(original), original)
+
 
 if __name__ == "__main__":
     unittest.main()
