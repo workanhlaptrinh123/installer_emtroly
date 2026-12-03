@@ -1,0 +1,7 @@
+{
+  "id": "social-publishing",
+  "version": "1.0.0",
+  "description": "Đăng Bài Tự Động từ Google Sheet lên Facebook, YouTube và TikTok",
+  "extends": "basic-assistant-full",
+  "modules": ["social-auto-publisher"]
+}

@@ -120,6 +120,13 @@
     "messenger-bstuannk-fanpage",
     "facebook-youtube-auto-publisher"
   ],
+  "social-auto-publisher": [
+    "core-social-publishing",
+    "facebook-youtube-auto-publisher",
+    "tiktok-auto-publisher",
+    "schedule-task-cron",
+    "shared-watchdog-center"
+  ],
   "video-factory-member": [
     "core-video-production",
     "video-clone-ytb",

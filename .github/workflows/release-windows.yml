@@ -55,6 +55,18 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Building version $version"
 
+          manifest_version="$(sed -n 's/^installer_version=//p' MANIFEST.txt | head -n 1 | tr -d '\r')"
+          if [[ ! "$manifest_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "Invalid installer_version in MANIFEST.txt: $manifest_version" >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$version" != "$manifest_version" ]]; then
+            echo "Release tag v$version does not match MANIFEST.txt installer_version=$manifest_version" >&2
+            echo "Update MANIFEST.txt before creating the release tag." >&2
+            exit 1
+          fi
+          echo "Verified release version $version matches MANIFEST.txt"
+
       - name: Resolve OpenClaw runtime version
         id: openclaw
         shell: powershell
