@@ -202,7 +202,7 @@ if (-not (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore)) {
 function Get-EmTroLyAppVersion {
   param([string]$PayloadRoot = '')
   $installerVer = '2026.12.02.1'
-  $openClawVer = '2026.11.13'
+  $openClawVer = '2026.12.1'
   if ($PayloadRoot) {
     $manifestPath = Join-Path $PayloadRoot 'MANIFEST.txt'
     if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
@@ -647,7 +647,7 @@ function Get-EmTroLyLiveDashboardStatus {
     AntigravityInstalled     = $ideReady
     CodexExtensionInstalled  = $codexExtReady
     OpenClawInstalledVersion = if ($ocVerDash) { [string]$ocVerDash.InstalledVersion } else { '' }
-    OpenClawTargetVersion    = if ($ocVerDash) { [string]$ocVerDash.TargetVersion } else { '2026.11.13' }
+    OpenClawTargetVersion    = if ($ocVerDash) { [string]$ocVerDash.TargetVersion } else { '2026.12.1' }
     OpenClawNeedsUpgrade     = if ($ocVerDash) { [bool]$ocVerDash.NeedsUpgrade } else { $false }
     ZaloLinked               = [bool]$zaloLinked
     ZaloConnected            = [bool]$zaloConnected
@@ -1392,7 +1392,7 @@ function Get-EmTroLyModularStatus {
     Get-EmTroLyOpenClawVersionInfo -OpenClawRoot $(if ($ocState) { [string]$ocState.Root } else { '' })
   } else { $null }
   $ocCurVer = if ($ocVerInfo) { [string]$ocVerInfo.InstalledVersion } else { '' }
-  $ocTargetVer = if ($ocVerInfo) { [string]$ocVerInfo.TargetVersion } else { '2026.11.13' }
+  $ocTargetVer = if ($ocVerInfo) { [string]$ocVerInfo.TargetVersion } else { '2026.12.1' }
   $ocNeedsUpgrade = ($ocInstalled -and $ocVerInfo -and [bool]$ocVerInfo.NeedsUpgrade)
   $ocDetail = if ($ocInstalled) {
     $zTxt = if ($zaloInstalled) { 'Có Zalo QR' } else { 'Không kèm Zalo' }
@@ -2294,7 +2294,7 @@ function Get-EmTroLyOpenClawVersionInfo {
     [string]$PayloadRoot = '',
     [string]$OpenClawRoot = ''
   )
-  $targetVer = '2026.11.13'
+  $targetVer = '2026.12.1'
   try {
     $appVer = Get-EmTroLyAppVersion -PayloadRoot $PayloadRoot
     if ($appVer -and -not [string]::IsNullOrWhiteSpace([string]$appVer.OpenClawVersion)) {

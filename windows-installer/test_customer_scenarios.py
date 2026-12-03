@@ -105,8 +105,8 @@ class WindowsCustomerScenarioTests(unittest.TestCase):
             with tempfile.TemporaryDirectory(prefix="emtroly-qr-dm-") as td:
                 temp = Path(td)
                 oc_root = temp / "openclaw"
-                (oc_root / "runtime/2026.11.13/node_modules/openclaw").mkdir(parents=True)
-                cli_mjs = oc_root / "runtime/2026.11.13/node_modules/openclaw/openclaw.mjs"
+                (oc_root / "runtime/2026.12.1/node_modules/openclaw").mkdir(parents=True)
+                cli_mjs = oc_root / "runtime/2026.12.1/node_modules/openclaw/openclaw.mjs"
                 cli_mjs.write_text(
                     'const args = process.argv.slice(2);\n'
                     'if (args[0] === "gateway" && args[1] === "call") {\n'

@@ -138,7 +138,7 @@ def write_full_artifacts():
     bin_dir = prefix_dir / "node_modules" / ".bin"
     oc_dir.mkdir(parents=True, exist_ok=True)
     bin_dir.mkdir(parents=True, exist_ok=True)
-    (oc_dir / "package.json").write_text('{{"name":"openclaw","version":"2026.11.13"}}', encoding="utf-8")
+    (oc_dir / "package.json").write_text('{{"name":"openclaw","version":"2026.12.1"}}', encoding="utf-8")
     (oc_dir / "openclaw.mjs").write_text('console.log("ok");\\n', encoding="utf-8")
     (bin_dir / "openclaw.cmd").write_text('@echo off\\r\\necho ok\\r\\n', encoding="ascii")
 
@@ -184,7 +184,7 @@ elif scenario == "exit_zero_missing_package_json":
 elif scenario == "exit_zero_missing_openclaw_cmd":
     oc_dir = prefix_dir / "node_modules" / "openclaw"
     oc_dir.mkdir(parents=True, exist_ok=True)
-    (oc_dir / "package.json").write_text('{{"name":"openclaw","version":"2026.11.13"}}', encoding="utf-8")
+    (oc_dir / "package.json").write_text('{{"name":"openclaw","version":"2026.12.1"}}', encoding="utf-8")
     sys.exit(0)
 
 elif scenario == "openssl_fails_all_then_schannel_bridge_succeeds":
@@ -192,7 +192,7 @@ elif scenario == "openssl_fails_all_then_schannel_bridge_succeeds":
     if reg_env.startswith("http://127.0.0.1:") and count == 2:
         import urllib.request
         pkg_meta = json.loads(urllib.request.urlopen(reg_env.rstrip("/") + "/openclaw", timeout=10).read().decode("utf-8"))
-        dist = pkg_meta["versions"]["2026.11.13"]["dist"]
+        dist = pkg_meta["versions"]["2026.12.1"]["dist"]
         tb_url = dist["tarball"]
         if not tb_url.startswith(reg_env.rstrip("/") + "/__tarball__/"):
             sys.stderr.write(f"Tarball URL was not rewritten: {{tb_url}}\\n")
@@ -223,10 +223,10 @@ sys.exit(99)
             '{"name":"member-openclaw-runtime","version":"1.0.0","private":true}', encoding="utf-8"
         )
         (stage / "node_modules" / "openclaw" / "package.json").write_text(
-            '{"name":"openclaw","version":"2026.11.13"}', encoding="utf-8"
+            '{"name":"openclaw","version":"2026.12.1"}', encoding="utf-8"
         )
         (stage / "node_modules" / "openclaw" / "openclaw.mjs").write_text(
-            'console.log("openclaw 2026.11.13");\n', encoding="utf-8"
+            'console.log("openclaw 2026.12.1");\n', encoding="utf-8"
         )
         (stage / "node_modules" / "openclaw" / "scripts" / "postinstall-bundled-plugins.mjs").write_text(
             'console.log("plugins ok");\n', encoding="utf-8"
@@ -234,7 +234,7 @@ sys.exit(99)
         (stage / "node_modules" / ".bin" / "openclaw.cmd").write_text(
             '@echo off\r\necho openclaw\r\n', encoding="ascii"
         )
-        archive = base / "openclaw-runtime-2026.11.13-win-x64.tar.gz"
+        archive = base / "openclaw-runtime-2026.12.1-win-x64.tar.gz"
         tar = shutil.which("tar.exe") or str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "tar.exe")
         subprocess.run(
             [tar, "-czf", str(archive), "-C", str(stage), "node_modules", "package.json"],
@@ -248,7 +248,7 @@ sys.exit(99)
             f"""
             $ErrorActionPreference = 'Stop'
             . {_ps_quote(str(ROOT / 'native' / 'openclaw-npm.ps1'))}
-            $result = Invoke-OpenClawNpmInstall -RuntimeDir {_ps_quote(str(runtime_dir))} -OpenClawRoot {_ps_quote(str(root))} -OpenClawVersion '2026.11.13' -LogsDir {_ps_quote(str(logs))}
+            $result = Invoke-OpenClawNpmInstall -RuntimeDir {_ps_quote(str(runtime_dir))} -OpenClawRoot {_ps_quote(str(root))} -OpenClawVersion '2026.12.1' -LogsDir {_ps_quote(str(logs))}
             [pscustomobject]@{{
               Success = [bool]$result.Success
               Prebuilt = [bool]$result.Prebuilt
@@ -317,7 +317,7 @@ sys.exit(99)
             try:
                 local_app = base / "LocalAppData"
                 root = base / "openclaw"
-                runtime = root / "runtime" / "2026.11.13"
+                runtime = root / "runtime" / "2026.12.1"
                 logs = root / "logs"
                 dep_root = local_app / "MemberInstaller" / "dependencies"
                 self._create_mock_toolchain(
@@ -384,7 +384,7 @@ sys.exit(99)
             try:
                 root = base / "openclaw"
                 proc = self._run_ps(
-                    self._prebuilt_ps(root / "runtime" / "2026.11.13", root, root / "logs"),
+                    self._prebuilt_ps(root / "runtime" / "2026.12.1", root, root / "logs"),
                     env_overrides={
                         "LOCALAPPDATA": str(local_app),
                         "EMTROLY_PREBUILT_RUNTIME_URL": f"http://127.0.0.1:{server.server_address[1]}/runtime.tar.gz",
@@ -442,7 +442,7 @@ sys.exit(99)
                     local_app = base / "LocalAppData"
                     dep_root = local_app / "MemberInstaller" / "dependencies"
                     root = base / "openclaw"
-                    runtime = root / "runtime" / "2026.11.13"
+                    runtime = root / "runtime" / "2026.12.1"
                     logs = root / "logs"
                     state_file = base / "npm_count.txt"
                     attempts = base / "attempts.jsonl"
@@ -550,7 +550,7 @@ sys.exit(99)
             oc_root.mkdir(parents=True, exist_ok=True)
             user_cfg = oc_root / "openclaw.json"
             user_cfg.write_text('{"preserve":true}', encoding="utf-8")
-            rt_dir = oc_root / "runtime" / "2026.11.13"
+            rt_dir = oc_root / "runtime" / "2026.12.1"
             logs_dir = oc_root / "logs"
 
             state_file = base / "npm_count.txt"
@@ -571,7 +571,7 @@ sys.exit(99)
                 $res = Invoke-OpenClawNpmInstall `
                   -RuntimeDir {_ps_quote(str(rt_dir))} `
                   -OpenClawRoot {_ps_quote(str(oc_root))} `
-                  -OpenClawVersion '2026.11.13' `
+                  -OpenClawVersion '2026.12.1' `
                   -LogsDir {_ps_quote(str(logs_dir))} `
                   -SecretsToRedact @('tok_secret_value_123456') `
                   -StatusCallback {{ param($m) $statuses.Add($m) }}
@@ -647,7 +647,7 @@ sys.exit(99)
             local_app = base / "LocalAppData"
             dep_root = local_app / "MemberInstaller" / "dependencies"
             oc_root = base / "UserProfile" / "openclaw"
-            rt_dir = oc_root / "runtime" / "2026.11.13"
+            rt_dir = oc_root / "runtime" / "2026.12.1"
             logs_dir = oc_root / "logs"
 
             state_file = base / "npm_count.txt"
@@ -660,7 +660,7 @@ sys.exit(99)
                 f"""
                 $ErrorActionPreference = 'Stop'
                 . {_ps_quote(str(ROOT / 'native' / 'openclaw-npm.ps1'))}
-                $res = Invoke-OpenClawNpmInstall -RuntimeDir {_ps_quote(str(rt_dir))} -OpenClawRoot {_ps_quote(str(oc_root))} -OpenClawVersion '2026.11.13' -LogsDir {_ps_quote(str(logs_dir))}
+                $res = Invoke-OpenClawNpmInstall -RuntimeDir {_ps_quote(str(rt_dir))} -OpenClawRoot {_ps_quote(str(oc_root))} -OpenClawVersion '2026.12.1' -LogsDir {_ps_quote(str(logs_dir))}
                 [pscustomobject]@{{
                   Success = $res.Success
                   AttemptCount = $res.Attempts.Count
@@ -685,7 +685,7 @@ sys.exit(99)
             local_app = base / "LocalAppData"
             dep_root = local_app / "MemberInstaller" / "dependencies"
             oc_root = base / "UserProfile" / "openclaw"
-            rt_dir = oc_root / "runtime" / "2026.11.13"
+            rt_dir = oc_root / "runtime" / "2026.12.1"
             logs_dir = oc_root / "logs"
 
             state_file = base / "npm_count.txt"
@@ -704,7 +704,7 @@ sys.exit(99)
                 . {_ps_quote(str(ROOT / 'native' / 'openclaw-npm.ps1'))}
                 $errMsg = ''
                 try {{
-                  [void](Invoke-OpenClawNpmInstall -RuntimeDir {_ps_quote(str(rt_dir))} -OpenClawRoot {_ps_quote(str(oc_root))} -OpenClawVersion '2026.11.13' -LogsDir {_ps_quote(str(logs_dir))})
+                  [void](Invoke-OpenClawNpmInstall -RuntimeDir {_ps_quote(str(rt_dir))} -OpenClawRoot {_ps_quote(str(oc_root))} -OpenClawVersion '2026.12.1' -LogsDir {_ps_quote(str(logs_dir))})
                 }} catch {{
                   $errMsg = $_.Exception.Message
                 }}
@@ -752,7 +752,7 @@ sys.exit(99)
                 local_app = base / "LocalAppData"
                 dep_root = local_app / "MemberInstaller" / "dependencies"
                 oc_root = base / "UserProfile" / "openclaw"
-                rt_dir = oc_root / "runtime" / "2026.11.13"
+                rt_dir = oc_root / "runtime" / "2026.12.1"
                 logs_dir = oc_root / "logs"
 
                 state_file = base / "npm_count.txt"
@@ -771,7 +771,7 @@ sys.exit(99)
                     . {_ps_quote(str(ROOT / 'native' / 'openclaw-npm.ps1'))}
                     $errMsg = ''
                     try {{
-                      [void](Invoke-OpenClawNpmInstall -RuntimeDir {_ps_quote(str(rt_dir))} -OpenClawRoot {_ps_quote(str(oc_root))} -OpenClawVersion '2026.11.13' -LogsDir {_ps_quote(str(logs_dir))})
+                      [void](Invoke-OpenClawNpmInstall -RuntimeDir {_ps_quote(str(rt_dir))} -OpenClawRoot {_ps_quote(str(oc_root))} -OpenClawVersion '2026.12.1' -LogsDir {_ps_quote(str(logs_dir))})
                     }} catch {{
                       $errMsg = $_.Exception.Message
                     }}
@@ -793,7 +793,7 @@ sys.exit(99)
     def test_wait_runtime_process_exit_waits_for_active_node_process(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            rt_dir = base / "openclaw" / "runtime" / "2026.11.13"
+            rt_dir = base / "openclaw" / "runtime" / "2026.12.1"
             rt_dir.mkdir(parents=True, exist_ok=True)
             marker_js = rt_dir / "hold.js"
             marker_js.write_text("setTimeout(() => {}, 700);", encoding="utf-8")
@@ -986,11 +986,11 @@ sys.exit(99)
                         {
                             "name": "openclaw",
                             "versions": {
-                                "2026.11.13": {
+                                "2026.12.1": {
                                     "name": "openclaw",
-                                    "version": "2026.11.13",
+                                    "version": "2026.12.1",
                                     "dist": {
-                                        "tarball": f"http://127.0.0.1:{port}/openclaw/-/openclaw-2026.11.13.tgz",
+                                        "tarball": f"http://127.0.0.1:{port}/openclaw/-/openclaw-2026.12.1.tgz",
                                         "integrity": "sha512-TEST_INTEGRITY_KEEP_123==",
                                     },
                                 }
@@ -1002,7 +1002,7 @@ sys.exit(99)
                     self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
                     self.wfile.write(payload)
-                elif self.path == "/openclaw/-/openclaw-2026.11.13.tgz":
+                elif self.path == "/openclaw/-/openclaw-2026.12.1.tgz":
                     body = b"FAKE-TGZ-PAYLOAD-BYTES-OK"
                     self.send_response(200)
                     self.send_header("Content-Type", "application/octet-stream")
@@ -1027,7 +1027,7 @@ sys.exit(99)
                 local_app = base / "LocalAppData"
                 dep_root = local_app / "MemberInstaller" / "dependencies"
                 oc_root = base / "UserProfile" / "openclaw"
-                rt_dir = oc_root / "runtime" / "2026.11.13"
+                rt_dir = oc_root / "runtime" / "2026.12.1"
                 logs_dir = oc_root / "logs"
 
                 state_file = base / "npm_count.txt"
@@ -1047,7 +1047,7 @@ sys.exit(99)
                     $res = Invoke-OpenClawNpmInstall `
                       -RuntimeDir {_ps_quote(str(rt_dir))} `
                       -OpenClawRoot {_ps_quote(str(oc_root))} `
-                      -OpenClawVersion '2026.11.13' `
+                      -OpenClawVersion '2026.12.1' `
                       -LogsDir {_ps_quote(str(logs_dir))} `
                       -PrimaryRegistry {_ps_quote(f'http://127.0.0.1:{mock_port}/')}
                     [pscustomobject]@{{

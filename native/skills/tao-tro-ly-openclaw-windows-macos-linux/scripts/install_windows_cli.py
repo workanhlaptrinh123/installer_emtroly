@@ -15,7 +15,7 @@ import time
 from local_install import atomic_write
 
 
-VERSION = "2026.11.13"
+VERSION = "2026.12.1"
 
 
 def merge_path(current, additions):

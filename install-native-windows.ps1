@@ -12,7 +12,7 @@ param(
   [string]$Style = '',
   [string[]]$Modules = @(),
   [string]$QrOwnerId = '',
-  [string]$OpenClawVersion = '2026.11.13',
+  [string]$OpenClawVersion = '2026.12.1',
   [ValidateSet('auto','new','upgrade')][string]$InstallMode = 'auto',
   [string]$ExistingRoot = '',
   [string]$InstallRoot = '',

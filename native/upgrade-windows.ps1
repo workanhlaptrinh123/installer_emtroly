@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$ExistingRoot, [string]$OpenClawVersion = '2026.11.13', [switch]$DryRun)
+param([Parameter(Mandatory=$true)][string]$ExistingRoot, [string]$OpenClawVersion = '2026.12.1', [switch]$DryRun)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'windows-instance.ps1')
 $openClawNpmScript = Join-Path $PSScriptRoot 'openclaw-npm.ps1'
