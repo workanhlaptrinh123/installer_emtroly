@@ -5,17 +5,20 @@ description: "Tạo video dọc 9:16 (1080x1920), ngang 16:9 hoặc vuông 1:1 c
 
 # Tạo Video Reel Chuẩn Editor Pro (Em Trợ Lý — Xưởng Video AI)
 
-Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, video TikTok/Reels/Shorts, hoặc chỉnh sửa/làm lại video đã tạo qua Telegram.
+Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, video TikTok/Reels/Shorts, hoặc yêu cầu đích danh **Xưởng Video AI**.
+- Nếu người dùng yêu cầu đích danh **MC Video** / người dẫn ảo khẩu hình nói chuyện: dùng skill `mc-video`.
+- Nếu người dùng yêu cầu đích danh **OpenMontage**: dùng skill `openmontage-video`.
 
 ## Quy trình chuẩn Editor Pro
 
 1. **Lên kịch bản JSON chuẩn Pro** (lưu vào `{{VIDEO_FACTORY_DIR}}\scripts_in\<job_id>-<version>.json`):
    - `job_id`: slug chữ thường không dấu, chỉ gồm `a-z`, `0-9`, `-` (ví dụ `loi-ich-cua-ai-20261204`).
    - `version`: `"v1"` (khi tinh chỉnh thời lượng hoặc sửa lại tăng lên `"v2"`, `"v3"`...).
+   - `target_duration`: thời lượng mục tiêu tính bằng giây (ví dụ `20` khi khách yêu cầu video 20s) để `--review-only` tự kiểm tra độ lệch.
    - `title`: tiêu đề ngắn gọn.
    - `caption`: mô tả thu hút + hashtag đăng bài.
    - `voice`: `"piper-quang-huy"` (mặc định, giữ một giọng đọc đồng nhất xuyên suốt). Chỉ chọn giọng khác khi người dùng chỉ định.
-   - `rate`: `"-3%"` đến `"+0%"` (mặc định khuyên dùng `"-3%"` để nhịp đọc điềm đạm, rõ chữ tiếng Việt; với `piper-quang-huy` tốc độ trung bình đạt **4.6 – 4.8 tiếng/giây**, ví dụ video **20 giây** cần khoảng **90–95 tiếng** chia đều 5 cảnh).
+   - `rate`: `"-3%"` đến `"+0%"` (mặc định khuyên dùng `"-3%"` để nhịp đọc điềm đạm, rõ chữ tiếng Việt; với `piper-quang-huy` tốc độ trung bình đạt **4.6 – 4.8 tiếng/giây**, ví dụ video **20 giây** cần đúng **85–95 tiếng** chia đều 5 cảnh).
    - `aspect_ratio`: `"9:16"` (video dọc TikTok/Reels/Shorts `1080x1920` — mặc định), `"16:9"` (`1920x1080`), hoặc `"1:1"` (`1080x1080`).
    - **Cấu hình đồ họa & âm thanh Pro (`HyperFrames 0.9.106`)**:
      - `engine`: `"pro"` (mặc định khuyên dùng để bật chuyển cảnh mượt, phụ đề highlight từng từ, nhạc nền auto-ducking & SFX; tự động fallback an toàn nếu môi trường thiếu trình duyệt).
@@ -25,12 +28,12 @@ Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, v
      - `sfx`: `true` (thêm hiệu ứng `pop` mở đầu và `whoosh` chuyển cảnh nhẹ), hoặc `false`.
      - `quality`: `"looks"` (mặc định CRF 16 sắc nét, dung lượng tối ưu dưới trần 50 MB của Telegram) hoặc `"delivery"`.
    - **Nhịp cảnh & Đồng nhất nhân vật (`scenes`)**:
-     - Chia nhịp **~4 giây/cảnh** (clip 15s chọn **4 cảnh**, clip 20s chọn **5 cảnh**, clip 30s chọn **7–8 cảnh**). Mỗi cảnh một ý gọn (~18–19 tiếng với clip 20s):
+     - Chia nhịp **~4 giây/cảnh** (clip 15s chọn **4 cảnh**, clip 20s chọn **5 cảnh**, clip 30s chọn **7–8 cảnh**). **Đếm kỹ số tiếng**: với clip 20s mỗi cảnh chỉ viết **1 câu gọn 16–19 tiếng** (tổng cả 5 cảnh đúng **85–95 tiếng**, tuyệt đối không viết dài 130–150 tiếng làm video vọt lên >30s!):
        - `voice`: lời thoại tiếng Việt tự nhiên, viết chuẩn từ viết tắt (`AI`, `ChatGPT`, `API`, `KPI` để bộ phát âm tự đọc `"ây ai"` nhưng vẫn giữ nguyên chữ `AI` trên phụ đề), kết thúc bằng dấu `.`/`?`/`!`.
-       - `text`: dòng tiêu đề ngắn cho cảnh 1 (hook mở đầu `<= 8 từ`, hiển thị 3 giây đầu).
-       - **Xen kẽ đồ họa điểm nhấn** để khung hình sinh động chuẩn Editor:
-         - Cảnh chẵn (ví dụ cảnh 2, 4): gắn thẻ KPI `stat` góc trên phải, ví dụ `{"value": "3x", "label": "Tốc độ xử lý"}` hoặc `{"value": "80%", "label": "Giảm việc lặp lại"}`.
-         - Cảnh lẻ & cảnh kết (ví dụ cảnh 3, 5): gắn `lower_third` góc dưới trái, ví dụ `{"title": "Tự Động Hóa Quy Trình", "subtitle": "Tổng hợp dữ liệu · Lên lịch · Báo cáo"}`.
+       - `text`: **chỉ đặt ở Cảnh 1** (hook mở đầu `<= 7 từ`, hiển thị ~3 giây đầu). Không đặt `lower_third` hay `stat` ở Cảnh 1 để khung hình đầu thoáng đẹp.
+       - **Xen kẽ đồ họa điểm nhấn từ Cảnh 2 trở đi**:
+         - Cảnh 2, 4: gắn thẻ KPI `stat` góc trên phải, ví dụ `{"value": "3x", "label": "Tốc độ xử lý"}` hoặc `{"value": "80%", "label": "Giảm việc lặp lại"}`.
+         - Cảnh 3, 5: gắn `lower_third` góc dưới trái, ví dụ `{"title": "Tự Động Hóa Quy Trình", "subtitle": "Tổng hợp dữ liệu · Lên lịch · Báo cáo"}`.
        - Luân phiên `transition` (`"zoom_cut"`, `"slide_left"`, `"slide_up"`, `"fade"`) và `motion` (`"zoom_in"`, `"pan_right"`, `"zoom_out"`, `"pan_left"`).
      - **Nguồn hình ảnh & Quy tắc đồng nhất xuyên suốt**:
        - `video`: đường dẫn MP4/MOV do khách gửi hoặc có sẵn trên máy.
@@ -38,28 +41,30 @@ Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, v
        - `image_prompt` (mặc định khi khách không gửi ảnh/video): mô tả chi tiết bằng tiếng Anh cho `cx/gpt-image-2`. **Bắt buộc giữ đồng nhất cùng 1 nhân vật Việt Nam + cùng trang phục + cùng bảng màu ánh sáng** (ví dụ nắng ấm tự nhiên qua cửa kính văn phòng hiện đại kết hợp ánh màn hình xanh teal) xuyên suốt mọi cảnh; chỉ thay đổi cỡ cảnh và góc máy giữa các cảnh (`Medium close-up` → `Over-the-shoulder` → `Wide medium shot` → `Medium two-shot` → `Hero portrait golden hour`). Tuyệt đối không yêu cầu chữ, biển hiệu hay watermark trong ảnh.
        - `pixabay_query`: từ khóa tiếng Anh tìm video/ảnh nền miễn phí từ Pixabay (khi `.env` có `PIXABAY_API_KEY`).
 
-2. **Báo tiến độ ngắn trước khi render**:
-   - Gửi đúng 1 tin nhắn tiến độ bằng công cụ `message` trước khi chạy lệnh duyệt/render.
+2. **Báo tiến độ ngắn & chờ lệnh hoàn tất trọn vẹn**:
+   - Gửi đúng 1 tin nhắn tiến độ bằng công cụ `message` trước khi chạy lệnh duyệt/render (luôn truyền tường minh `channel: "telegram"` và `target` là ID số của người nhận/nhóm, tuyệt đối không dùng `target: "current"`).
+   - Khi gọi `exec` chạy `--review-only` hoặc `worker.py`, luôn đặt `timeout: 300` (hoặc `timeoutMs: 300000`) và chờ lệnh kết thúc trọn vẹn trong cùng lượt chạy (tuyệt đối không gọi `sessions_yield` khi lệnh đang chạy dở).
 
-3. **Canh chuẩn thời lượng 2 bước (`--review-only`) rồi đưa vào hàng đợi SQLite**:
-   - Chạy bước duyệt nháp để sinh song song ảnh AI, thu giọng đọc và đo `duration` thực tế:
+3. **Tiền kiểm bắt buộc trước khi render (`--review-only`) rồi đưa vào hàng đợi SQLite**:
+   - Chạy bước tiền kiểm để sinh song song ảnh AI, thu giọng đọc, kiểm tra `hyperframes lint`, xuất ảnh chụp khung hình mẫu (`review_frames`) và đo `duration` thực tế trước khi render MP4:
      ```powershell
      & "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 "{{VIDEO_FACTORY_DIR}}\make_reel.py" --script "{{VIDEO_FACTORY_DIR}}\scripts_in\<job_id>-<version>.json" --review-only
      ```
-   - Kiểm tra `duration` trong JSON trả về. Nếu người dùng yêu cầu độ dài cụ thể (ví dụ 20s) mà `duration` lệch quá `±1.5s`: tạo bản `v2` điều chỉnh độ dài câu `voice` hoặc `rate`, nhưng **giữ nguyên 100% các chuỗi `image_prompt`** để tái sử dụng tức thì ảnh đã lưu trong `.cache/images/` (không tốn thời gian sinh lại ảnh), rồi chạy lại `--review-only` xác nhận.
-   - Khi đạt, đưa job vào hàng đợi bền vững và kích hoạt worker xử lý ngay (truyền tường minh `--state-dir "{{OPENCLAW_STATE_DIR}}"`):
+   - Kiểm tra kỹ JSON trả về trước khi render:
+     - `lint_ok == true` và mảng `warnings` trống (nếu có cảnh báo thời lượng lệch mục tiêu quá `±2.0s`, nhịp đọc quá nhanh hoặc cảnh quá ngắn `< 2.2s`, phải tạo bản `v2` điều chỉnh độ dài câu `voice` hoặc `rate` ngay, nhưng **giữ nguyên 100% các chuỗi `image_prompt`** để ăn ngay ảnh đã cache trong `.cache/images/`).
+     - Kiểm tra `review_frames` đảm bảo chữ tiếng Việt không tràn lề, không đè mặt nhân vật, khoảng cách từ trên phụ đề thoáng rõ.
+   - Khi tiền kiểm đạt 100%, đưa job vào hàng đợi bền vững và kích hoạt worker xử lý ngay (truyền tường minh `--state-dir "{{OPENCLAW_STATE_DIR}}"`):
      ```powershell
      & "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 "{{VIDEO_FACTORY_DIR}}\job_queue.py" submit --state-dir "{{OPENCLAW_STATE_DIR}}" --payload "{{VIDEO_FACTORY_DIR}}\scripts_in\<job_id>-<version>.json"
      & "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 "{{VIDEO_FACTORY_DIR}}\worker.py" --state-dir "{{OPENCLAW_STATE_DIR}}" --once
      ```
-     *(Nếu tiến trình nền `worker.py` đã nhận job trước, lệnh `--once` sẽ thoát an toàn ngay; nếu chưa có worker nền, `--once` sẽ trực tiếp render Full HD và ghi biên nhận vào SQLite, đảm bảo không bao giờ kẹt `QUEUED`.)*
 
 4. **Kiểm tra biên nhận và gửi video kết quả qua Telegram**:
    - Kiểm tra trạng thái bằng:
      ```powershell
      & "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 "{{VIDEO_FACTORY_DIR}}\job_queue.py" status "<job_id>" --state-dir "{{OPENCLAW_STATE_DIR}}"
      ```
-   - Khi `status == "SUCCEEDED"`, gửi file tại đường dẫn `outbound_video` trong `result` kèm caption qua Telegram.
+   - Khi `status == "SUCCEEDED"`, gửi file tại đường dẫn `outbound_video` trong `result` kèm caption qua Telegram bằng công cụ `message` (truyền tường minh `channel: "telegram"` và `target` là ID số thực của người nhận, không dùng `"current"`).
    - Nếu `FAILED`, kiểm tra log trong `{{VIDEO_FACTORY_DIR}}\logs`, xử lý nguyên nhân rồi chạy `job_queue.py retry <job_id> --state-dir "{{OPENCLAW_STATE_DIR}}"`.
    - Sau khi gửi thành công (có `messageId`), kết thúc lượt bằng `NO_REPLY`.
 

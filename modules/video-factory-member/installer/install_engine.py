@@ -306,14 +306,23 @@ def _send_install_completion_notice(
             delivered = False
             on_log(f"  ⚠ Chưa gửi được tin nhắn tới Owner {owner}: {str(exc)[-240:]}")
             continue
+        raw_out = (result.stdout or "").strip()
         payload = None
-        for line in reversed((result.stdout or "").splitlines()):
+        if raw_out:
             try:
-                payload = json.loads(line)
-                break
+                payload = json.loads(raw_out)
             except json.JSONDecodeError:
-                continue
+                brace = raw_out.find("{")
+                if brace >= 0:
+                    try:
+                        payload = json.loads(raw_out[brace:])
+                    except json.JSONDecodeError:
+                        payload = None
         message_id = _find_message_id(payload)
+        if not message_id:
+            m_txt = re.search(r"Message ID:\s*([0-9]+)", raw_out, flags=re.IGNORECASE)
+            if m_txt:
+                message_id = m_txt.group(1)
         if result.returncode == 0 and message_id:
             on_log(f"  ✓ Đã gửi tin nhắn hoàn tất tới Owner {owner} (messageId {message_id}).")
         else:

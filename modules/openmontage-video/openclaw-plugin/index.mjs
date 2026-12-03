@@ -219,7 +219,7 @@ export default {
       proc.unref();
 
       return {
-        text: "🎬 Em đang dựng video bằng OpenMontage (giọng Piper Quang Huy, thiết kế tối giản Full HD). Hoàn tất sau ít giây em gửi MP4 thẳng vào đây nhé.",
+        text: "🎬 Em đang dựng video bằng OpenMontage Studio (4 cảnh Editorial · Ảnh AI · Giọng Piper Quang Huy Full HD). Hoàn tất sau ít giây em gửi MP4 thẳng vào đây nhé.",
       };
     }
 

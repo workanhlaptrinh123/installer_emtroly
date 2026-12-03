@@ -1,34 +1,48 @@
 ---
 name: openmontage-video
-description: Điều phối hệ thống sản xuất video chuyên nghiệp OpenMontageInc Video đã cài trong Em Trợ Lý qua OpenClaw Telegram hoặc trực tiếp (giọng mặc định Piper Quang Huy speaker=2, thiết kế tối giản Full HD, Remotion, HyperFrames & Backlot).
+description: Điều phối hệ thống sản xuất video chuyên nghiệp OpenMontageInc Video (Remotion Studio 4 cảnh + AI Hero Visual + giọng Piper Quang Huy speaker=2 khớp từng cảnh + phụ đề highlight từng từ + tiền kiểm --precheck) qua OpenClaw Telegram.
 ---
 
 # OpenMontageInc Video Studio (OpenClaw & Telegram)
 
-Skill này kết nối Em Trợ Lý với ứng dụng **OpenMontageInc Video** (`https://github.com/OpenMontageInc/OpenMontage`) trong Kho ứng dụng.
+Skill này kết nối Em Trợ Lý với ứng dụng **OpenMontageInc Video** trong Kho ứng dụng để sản xuất video Motion Graphics & Editorial Studio Full HD (`1920×1080` ngang `16:9` hoặc `1080×1920` dọc `9:16`).
 
-## 1. Giọng đọc mặc định bắt buộc
+- Nếu người dùng yêu cầu **Xưởng Video AI** (video reel B-roll đa cảnh nhân vật AI xuyên suốt): dùng skill `tao-video-reel`.
+- Nếu người dùng yêu cầu **MC Video** (người dẫn AI khẩu hình nói chuyện): dùng skill `mc-video`.
 
-- Mặc định sử dụng **Piper Quang Huy** (`vi_VN-csa-voice-piper-v3-medium.onnx` với **`speaker_id = 2`**) — đồng bộ 100% với chuẩn giọng đọc của Em Trợ Lý trong `AGENTS.md` và `core-audio-voice`.
-- Tự động chuẩn hóa phát âm tiếng Việt cho từ viết tắt tiếng Anh khi đọc (`AI → ây ai`, `Full HD → phun hát đê`, `MP4 → em pi bốn`, `OpenClaw → Ô pần Clo`, `OpenMontage → Ô pần Mông ta`) nhưng giữ nguyên chữ chuẩn trên màn hình và phụ đề.
+## 1. Chuẩn chất lượng Studio bắt buộc
 
-## 2. Cách sử dụng đơn giản qua OpenClaw Telegram
+- **Kịch bản AI 4 cảnh bám sát 100% chủ đề**:
+  1. `01 / 04` — **Hero Hook + Ảnh AI minh họa chủ đề** (`cx/gpt-image-2` có chuyển động Ken Burns mượt).
+  2. `02 / 04` — **3 Bước / 3 Trụ cột triển khai** (thẻ kính mờ giật cấp rõ ràng).
+  3. `03 / 04` — **Chỉ số trọng tâm & Đối chiếu Trước → Sau khi tối ưu**.
+  4. `04 / 04` — **Thông điệp đúc kết & Nhận diện Studio**.
+- **Giọng đọc mặc định**: **Piper Quang Huy** (`vi_VN-csa-voice-piper-v3-medium.onnx`, `speaker_id = 2`) thu riêng từng cảnh để điểm cắt hình khớp 100% điểm ngắt câu, chuẩn hóa âm lượng `-16 LUFS` kèm nhạc nền ambient ấm và phụ đề highlight từng từ.
 
-Sau khi cài ứng dụng từ Kho ứng dụng, plugin `openmontage-video` tự động đăng ký lệnh `/openmontage` vào `openclaw.json`:
+## 2. Cách gọi nhanh qua Telegram Plugin
 
-- **Lệnh nhanh (1 dòng):** `/openmontage 3 lợi ích khi dùng trợ lý AI mỗi ngày`
-- **Chat tự nhiên trong DM chủ bot:** `Tạo video OpenMontage 10s về [chủ đề]` (thêm từ `dọc` hoặc `9:16` nếu muốn xuất khung dọc Reels/TikTok `1080×1920`).
-- **Kiểm tra / nhận lại file:** `Tiến độ OpenMontage` hoặc `Gửi lại video OpenMontage`.
+- `/openmontage 18s 9:16 về 3 bí quyết quản lý thời gian hiệu quả`
+- Hoặc nhắn tự nhiên trong DM chủ bot: `Tạo video OpenMontage 18s về [chủ đề]` (thêm `dọc` hoặc `9:16` nếu muốn khung dọc Reels/TikTok).
 
-## 3. Gọi trực tiếp từ dòng lệnh của Agent
+## 3. Quy trình chuẩn của Agent (Ưu tiên Tiền Kiểm Trước Khi Render)
 
-Khi OpenClaw Agent cần dựng nhanh một video tối giản, sang trọng và gửi qua Telegram/Zalo:
+Khi OpenClaw Agent trực tiếp sản xuất video bằng OpenMontageInc Video, **bắt buộc chạy `--precheck` trước khi render MP4**:
 
-```bash
-python "<OPENMONTAGE_DIR>/studio/telegram_studio_render.py" \
-  --job-id "om-custom-10s" \
-  --prompt "Tạo video OpenMontage 10s về [chủ đề]" \
-  --outbound-mp4 "<OPENCLAW_STATE_DIR>/media/outbound/om-custom-10s.mp4"
-```
+1. **Bước 1 — Chạy tiền kiểm (`--precheck`)**:
+   Sinh kịch bản AI, ảnh Hero AI, giọng đọc từng cảnh và xuất 4 ảnh chụp khung hình thật (`review_frames/scene_1..4.png` qua `remotion still`):
+   ```powershell
+   $omDir = "$env:LOCALAPPDATA\EmTroLy\Apps\openmontage-video"
+   & "$omDir\.venv\Scripts\python.exe" -X utf8 "$omDir\studio\telegram_studio_render.py" --job-id "om-<slug>" --prompt "<yeu_cau_cua_khach>" --precheck
+   ```
+   - Kiểm tra `ok == true`, mảng `warnings` trống, `duration_seconds` khớp yêu cầu, và xem nhanh `review_frames` đảm bảo bố cục 4 cảnh cân đối, chữ tiếng Việt chuẩn nét, không tràn dòng.
 
-Trình dựng tự thực thi đầy đủ **7 bước chuẩn của OpenMontage** (`research` → `proposal` → `script` → `scene_plan` → `assets` với giọng Piper Quang Huy `speaker=2` + nhạc nền stereo ấm → `edit` → `compose` qua Remotion Atelier `MinimalStudioReel` + tự kiểm định hậu kỳ `ffprobe` 4 khung hình) trước khi xuất MP4.
+2. **Bước 2 — Kết xuất MP4 Full HD (tận dụng 100% cache từ bước tiền kiểm)**:
+   ```powershell
+   $omDir = "$env:LOCALAPPDATA\EmTroLy\Apps\openmontage-video"
+   $outbound = "$env:USERPROFILE\openclaw\media\outbound\om-<slug>.mp4"
+   & "$omDir\.venv\Scripts\python.exe" -X utf8 "$omDir\studio\telegram_studio_render.py" --job-id "om-<slug>" --prompt "<yeu_cau_cua_khach>" --outbound-mp4 "$outbound"
+   ```
+
+3. **Bước 3 — Gửi video qua Telegram**:
+   - Khi chạy `exec`, đặt `timeout` đủ rộng (`300` giây) và chờ hoàn tất trong cùng lượt chạy (không gọi `sessions_yield`).
+   - Xác nhận `review_status == "pass"` và file `$outbound` `< 49 MB`, sau đó gửi bằng công cụ `message` (truyền tường minh `channel: "telegram"` và `target` là ID số thực của người nhận, tuyệt đối không dùng `target: "current"`), nhận `messageId` rồi kết thúc bằng `NO_REPLY`.

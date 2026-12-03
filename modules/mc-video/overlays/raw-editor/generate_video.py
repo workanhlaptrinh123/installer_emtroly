@@ -125,10 +125,24 @@ def settings(brief, script="", image=None):
 
 
 def configured_key():
-    names = ("TOKEN_CODEX_API_KEY", "PBAI_CODEX_API_KEY")
+    names = ("TOKEN_CODEX_API_KEY", "PBAI_CODEX_API_KEY", "OPENAI_API_KEY")
     local = speech.tts.load_env(edit.HERE / ".env")
-    return next((value for settings in (os.environ, local) for name in names
-                 if (value := settings.get(name, "").strip())), "")
+    found = next((value for settings in (os.environ, local) for name in names
+                  if (value := settings.get(name, "").strip())), "")
+    if found:
+        return found
+    for secret_file in (
+        Path.home() / "openclaw" / "member-provider.secret",
+        Path.home() / ".openclaw" / "member-provider.secret",
+    ):
+        try:
+            if secret_file.is_file():
+                val = secret_file.read_text(encoding="utf-8-sig").strip()
+                if val:
+                    return val
+        except OSError:
+            continue
+    return ""
 
 
 def configured_base_url():
@@ -434,7 +448,19 @@ def build(destination, config, clip, progress, *, storyboard=None):
                     asset = add_illustration(project, p, cue, visual, brief + " " + " ".join(lines))
                     inset = False
                 p["brolls"].append(dict(asset=asset["id"], start=start, end=end, mode="inset" if inset else "full"))
-        social_video.apply(p, cues, headline=title if storyboard else "", beats=labels, brief=brief, theme=visual)
+        # Remove beat labels on cue indices that are already covered by full-frame cutaway cards
+        filtered_labels = {
+            cue_idx: beat
+            for cue_idx, beat in labels.items()
+            if not any(
+                row.get("mode") != "inset"
+                and cue_idx < len(cues)
+                and row["start"] < cues[cue_idx][1]["end"] - 0.15
+                and row["end"] > cues[cue_idx][1]["start"] + 0.15
+                for row in p["brolls"]
+            )
+        }
+        social_video.apply(p, cues, headline=title, beats=filtered_labels, brief=brief, theme=visual)
         if multi_zooms and not social_video.opted_out(plain(brief), "zoom"):
             p["zooms"] = multi_zooms
         for layer_name in ("titles", "graphics"):
@@ -445,7 +471,7 @@ def build(destination, config, clip, progress, *, storyboard=None):
         edit.write_json(project/"project.json", edit.validate(p,p))
         (project/"Mo-Ta-Va-Kich-Ban.txt").write_text(brief+"\n\n"+(script or "\n".join(lines))+"\n", encoding="utf-8")
         script_notes = social_video.script_text(
-            title, lines, labels, p["theme"],
+            title, lines, filtered_labels, p["theme"],
             illustrated=any(row.get("mode") != "inset" for row in p["brolls"]),
         )
         if stock_url:
@@ -453,3 +479,127 @@ def build(destination, config, clip, progress, *, storyboard=None):
         (project/"Kich-ban-dung.txt").write_text(script_notes, encoding="utf-8")
         render(project)
         project.rename(destination)
+
+
+def run_precheck(brief: str, out_dir: Path) -> dict:
+    """Validate script, voice timing, and render cutaway card PNG previews BEFORE Ditto & full video render."""
+    import shutil
+    cfg = settings(brief)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    storyboard = plan(cfg.key, cfg.brief, cfg.seconds, False)
+    sb_path = out_dir / "storyboard.json"
+    edit.write_json(sb_path, storyboard)
+
+    lines = storyboard["lines"]
+    gender, _ = presenter_direction(cfg.brief, storyboard["portrait"], has_photo=True)
+    voice_config = speech.cloud_config()
+    cloud = bool(voice_config)
+    ffmpeg = edit.tool("ffmpeg")
+    env = {
+        **os.environ,
+        "PATH": os.pathsep.join([str(Path(ffmpeg).parent), os.environ.get("PATH", "")]),
+        "PYTHONIOENCODING": "utf-8",
+        "PBAI_TTS_PROVIDER": "giongai" if cloud else "piper",
+    }
+    with tempfile.TemporaryDirectory(prefix="mc-precheck-", dir=out_dir) as tmp:
+        work = Path(tmp)
+        edit.write_json(work / "lines.json", lines)
+        res = edit.run(
+            [sys.executable, str(edit.HERE / "generate_voice.py"), str(cfg.runtime), str(work), str(cfg.seconds or 0), gender],
+            env={**env, **voice_config},
+            timeout=180,
+        )
+        timing = json.loads(res.strip().splitlines()[-1])
+        actual_voice_s = float(timing["seconds"])
+        cuts = timing["cuts"]
+        shutil.copy2(work / "voice.wav", out_dir / "voice_preview.wav")
+
+        # Render cutaway card preview PNGs to verify Vietnamese typography & layout before full render
+        dummy_proj = out_dir / "card_previews"
+        if dummy_proj.exists():
+            shutil.rmtree(dummy_proj)
+        dummy_proj.mkdir(parents=True, exist_ok=True)
+        (dummy_proj / "media").mkdir(exist_ok=True)
+        cues = [(i, dict(text=ln, start=a, end=min(b, actual_voice_s))) for i, (ln, (a, b)) in enumerate(zip(lines, cuts))]
+        proj_dict = {"assets": []}
+        brolls, _ = multi_cutaway.build_alternating_cutaways(dummy_proj, proj_dict, cues, actual_voice_s, storyboard["visual"])
+        preview_cards = [str((dummy_proj / a["file"]).resolve()) for a in proj_dict["assets"] if (dummy_proj / a["file"]).is_file()]
+
+    total_words = sum(len(ln.split()) for ln in lines)
+    wps = round(total_words / max(0.5, actual_voice_s), 2)
+    warnings = []
+    if cfg.seconds and abs(actual_voice_s - cfg.seconds) > 4.0:
+        warnings.append(f"Thời lượng giọng đọc ({actual_voice_s:.1f}s) lệch mục tiêu ({cfg.seconds:.1f}s) > 4s.")
+    if wps > 5.8:
+        warnings.append(f"Tốc độ đọc hơi nhanh ({wps} từ/giây).")
+    if len(lines) < 4:
+        warnings.append("Số câu thoại ít (< 4 câu); nên có 5–7 câu để xen kẽ MC và thẻ minh họa mượt mà.")
+
+    report = {
+        "ok": True,
+        "stage": "precheck-ready",
+        "title": storyboard["title"],
+        "line_count": len(lines),
+        "word_count": total_words,
+        "target_seconds": cfg.seconds,
+        "voice_duration_seconds": round(actual_voice_s, 2),
+        "speech_rate_wps": wps,
+        "cutaway_count": len(brolls),
+        "cutaway_previews": preview_cards,
+        "storyboard_file": str(sb_path.resolve()),
+        "lines": lines,
+        "warnings": warnings,
+    }
+    edit.write_json(out_dir / "precheck_report.json", report)
+    return report
+
+
+def _cli_main() -> int:
+    import argparse
+    import shutil
+    import uuid
+    parser = argparse.ArgumentParser(description="MC Video CLI (Pre-check & Headless Render)")
+    parser.add_argument("--precheck", action="store_true", help="Run fast storyboard + voice + cutaway card snapshot check before render")
+    parser.add_argument("--render", action="store_true", help="Render full 1080x1920 MC Video MP4")
+    parser.add_argument("--brief", required=True, help="Vietnamese video brief")
+    parser.add_argument("--storyboard-file", default="", help="Optional verified storyboard.json from --precheck")
+    parser.add_argument("--out-dir", default="", help="Working/output directory for precheck")
+    parser.add_argument("--output-mp4", default="", help="Destination MP4 file for --render")
+    args = parser.parse_args()
+
+    if args.precheck:
+        target_dir = Path(args.out_dir).resolve() if args.out_dir else (edit.HERE / "working" / f"precheck-{uuid.uuid4().hex[:8]}")
+        rep = run_precheck(args.brief, target_dir)
+        print(json.dumps(rep, ensure_ascii=False, indent=2), flush=True)
+        return 0
+
+    if args.render:
+        cfg = settings(args.brief)
+        sb = json.loads(Path(args.storyboard_file).read_text(encoding="utf-8-sig")) if args.storyboard_file else None
+        jobs_dir = edit.HERE / "jobs"
+        jobs_dir.mkdir(parents=True, exist_ok=True)
+        job_id = uuid.uuid4().hex
+        dest_proj = jobs_dir / job_id
+        build(dest_proj, cfg, None, lambda st: print(f"[stage] {st}", file=sys.stderr, flush=True), storyboard=sb)
+        rendered_mp4 = dest_proj / "export.mp4"
+        final_mp4 = Path(args.output_mp4).resolve() if args.output_mp4 else rendered_mp4
+        if final_mp4 != rendered_mp4:
+            final_mp4.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(rendered_mp4, final_mp4)
+        _, dur, _ = edit.probe(final_mp4)
+        print(json.dumps({
+            "ok": True,
+            "job_id": job_id,
+            "mp4_path": str(final_mp4),
+            "project_dir": str(dest_proj),
+            "duration_seconds": round(dur, 2),
+            "resolution": "1080x1920",
+        }, ensure_ascii=False, indent=2), flush=True)
+        return 0
+
+    parser.error("Specify either --precheck or --render")
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli_main())

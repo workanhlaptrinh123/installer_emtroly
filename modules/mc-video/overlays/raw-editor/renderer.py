@@ -166,9 +166,9 @@ def mix_social_sound(out, p, spans, duration):
 
 
 def scene_motion(selector, start, duration, offset, transition, *, ends=True):
-    edge = min(.28, duration/4)
+    edge = min(.16, duration/5)
     hidden = {"wipe": 'clipPath:"inset(0% 100% 0% 0%)"',
-              "slide": 'xPercent:8,opacity:0'}.get(transition, "opacity:0")
+              "slide": 'xPercent:6,opacity:0'}.get(transition, "opacity:0")
     shown = {"wipe": 'clipPath:"inset(0% 0% 0% 0%)"',
              "slide": 'xPercent:0,opacity:1'}.get(transition, "opacity:1")
     tween = f'duration:{edge:.6f},ease:"sine.inOut",immediateRender:false'
