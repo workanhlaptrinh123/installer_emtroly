@@ -36,7 +36,18 @@
       "api_keys": [
         { "env_key": "META_ACCESS_TOKEN", "label": "Kết nối Fanpage Facebook" },
         { "env_key": "GOOGLE_OAUTH_REFRESH_TOKEN", "label": "Kết nối Google Sheet và YouTube" },
-        { "env_key": "TIKTOK_ACCESS_TOKEN", "label": "Kết nối TikTok" }
+        { "env_key": "TIKTOK_ACCESS_TOKEN", "label": "Kết nối TikTok" },
+        { "env_key": "SOCIAL_PUBLISHER_API_KEY_4", "label": "API Key 4 (Dịch vụ mở rộng)" },
+        { "env_key": "SOCIAL_PUBLISHER_API_KEY_5", "label": "API Key 5 (Dịch vụ mở rộng)" },
+        { "env_key": "SOCIAL_PUBLISHER_API_KEY_6", "label": "API Key 6 (Dịch vụ mở rộng)" }
+      ],
+      "base_urls": [
+        { "env_key": "META_GRAPH_BASE_URL", "label": "Base URL 1 (Meta Graph API)" },
+        { "env_key": "GOOGLE_SHEETS_BASE_URL", "label": "Base URL 2 (Google Sheets API)" },
+        { "env_key": "TIKTOK_API_BASE_URL", "label": "Base URL 3 (TikTok API)" },
+        { "env_key": "SOCIAL_PUBLISHER_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
+        { "env_key": "SOCIAL_PUBLISHER_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
+        { "env_key": "SOCIAL_PUBLISHER_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
       ]
     },
     {
