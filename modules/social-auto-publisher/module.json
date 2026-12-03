@@ -1,0 +1,20 @@
+{
+  "id": "social-auto-publisher",
+  "version": "1.0.0",
+  "name": "Đăng Bài Tự Động",
+  "description": "Đọc nội dung từ Google Sheet và đăng theo lịch lên Fanpage, YouTube và TikTok",
+  "tier": "optional",
+  "requires": ["basic-assistant", "scheduler-watchdog"],
+  "conflicts": [],
+  "platforms": ["docker", "linux", "macos", "windows"],
+  "restart": ["openclaw-gateway"],
+  "healthcheck": "builtin",
+  "requires_external_credentials": true,
+  "runtime": {
+    "state_subdir": "social-auto-publisher",
+    "queue": "sqlite",
+    "approval_required": true,
+    "source": "google-sheet"
+  },
+  "channels": ["facebook_page", "youtube", "tiktok"]
+}
