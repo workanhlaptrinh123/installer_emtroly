@@ -71,6 +71,7 @@ def main() -> int:
         enable_codex_heal=bool(config.get("enable_codex_heal", True)),
         brand_logo_enabled=bool(config.get("brand_logo_enabled")),
         brand_logo_path=str(config.get("brand_logo_path") or ""),
+        preserve_existing_brand=("brand_logo_enabled" not in config),
         install_video_core=selected["video"],
         install_google=selected["google"],
         install_facebook=selected["facebook"],

@@ -39,6 +39,7 @@ class InstallOptions:
     # Optional brand logo
     brand_logo_enabled: bool = False
     brand_logo_path: str = ""
+    preserve_existing_brand: bool = False
     # Modular selection flags (Cài từng phần)
     install_video_core: bool = True
     install_google: bool = False
@@ -339,6 +340,75 @@ def _find_python312() -> str:
     return py or ""
 
 
+def _sync_brand_logo_config(
+    vf_dir: Path,
+    brand_logo_enabled: bool,
+    brand_logo_path: str,
+    preserve_existing: bool,
+    on_log: Callable[[str], None],
+) -> None:
+    brand_dir = vf_dir / "assets" / "brand"
+    brand_dir.mkdir(parents=True, exist_ok=True)
+    logo_dst = brand_dir / "logo.png"
+    brand_cfg_path = vf_dir / "config" / "brand.json"
+    brand_cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    if brand_logo_enabled and brand_logo_path.strip() and Path(brand_logo_path.strip()).is_file():
+        shutil.copy2(Path(brand_logo_path.strip()), logo_dst)
+        brand_cfg_path.write_text(
+            json.dumps({"enabled": True, "logo_path": str(logo_dst)}, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        on_log(f"  Đã gắn logo thương hiệu: {logo_dst}")
+        return
+    if preserve_existing and brand_cfg_path.is_file():
+        return
+    brand_cfg_path.write_text(
+        json.dumps({"enabled": False, "logo_path": ""}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _ensure_worker_started(vf_dir: Path, state_dir: Path, on_log: Callable[[str], None]) -> bool:
+    """Start the durable Video Factory queue worker in the background if not already running."""
+    worker_py = vf_dir / "worker.py"
+    if os.name == "nt":
+        venv_py = vf_dir / ".venv" / "Scripts" / "python.exe"
+    else:
+        venv_py = vf_dir / ".venv" / "bin" / "python"
+    if not worker_py.is_file() or not venv_py.is_file():
+        return False
+
+    launcher_ps1 = Path(__file__).resolve().parent.parent / "launch-video-worker.ps1"
+    env = dict(os.environ, OPENCLAW_STATE_DIR=str(state_dir), PYTHONUTF8="1")
+    try:
+        if os.name == "nt" and launcher_ps1.is_file():
+            res = _run(
+                ["powershell", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(launcher_ps1)],
+                cwd=vf_dir,
+                timeout=30,
+                env=env,
+            )
+            if res.returncode == 0:
+                on_log("  ✓ Đã kích hoạt tiến trình nền Video Factory Worker.")
+                return True
+        flags = NO_WINDOW | getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        subprocess.Popen(
+            [str(venv_py), "-X", "utf8", str(worker_py), "--state-dir", str(state_dir)],
+            cwd=str(vf_dir),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags if os.name == "nt" else 0,
+            start_new_session=(os.name != "nt"),
+        )
+        on_log("  ✓ Đã kích hoạt tiến trình nền Video Factory Worker.")
+        return True
+    except Exception as exc:
+        on_log(f"  ⚠ Không bật sẵn được worker nền (sẽ tự chạy --once khi có lệnh): {str(exc)[:160]}")
+        return False
+
+
 def _write_google_credentials(value: str, destination: Path) -> None:
     """Accept either a local credentials path or pasted JSON content."""
     raw = (value or "").strip()
@@ -584,21 +654,13 @@ def run_install(
 
             # Optional brand logo config
             if opts.install_video_core:
-                brand_dir = vf_dir / "assets" / "brand"
-                brand_dir.mkdir(parents=True, exist_ok=True)
-                logo_dst = brand_dir / "logo.png"
-                if opts.brand_logo_enabled and opts.brand_logo_path.strip() and Path(opts.brand_logo_path.strip()).is_file():
-                    shutil.copy2(Path(opts.brand_logo_path.strip()), logo_dst)
-                    (vf_dir / "config" / "brand.json").write_text(
-                        json.dumps({"enabled": True, "logo_path": str(logo_dst)}, ensure_ascii=False, indent=2) + "\n",
-                        encoding="utf-8",
-                    )
-                    on_log(f"  Đã gắn logo thương hiệu: {logo_dst}")
-                else:
-                    (vf_dir / "config" / "brand.json").write_text(
-                        json.dumps({"enabled": False, "logo_path": ""}, ensure_ascii=False, indent=2) + "\n",
-                        encoding="utf-8",
-                    )
+                _sync_brand_logo_config(
+                    vf_dir=vf_dir,
+                    brand_logo_enabled=opts.brand_logo_enabled,
+                    brand_logo_path=opts.brand_logo_path,
+                    preserve_existing=bool(opts.preserve_existing_brand or opts.update_only),
+                    on_log=on_log,
+                )
 
             # Merge .env without overwriting pre-existing or custom 3-slot API keys
             if opts.install_video_core:
@@ -745,6 +807,7 @@ def run_install(
                              timeout=30)
                 else:
                     _run([opts.env.openclaw_cmd, "gateway", "restart"], timeout=60)
+                _ensure_worker_started(vf_dir, sd, on_log)
 
             exec_with_heal(5, s6)
 

@@ -1,13 +1,18 @@
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 MODULE_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MODULE_DIR / "video_factory"))
+sys.path.insert(0, str(MODULE_DIR / "installer"))
 
+import install_engine  # noqa: E402
+import runtime as vf_runtime  # noqa: E402
 from job_queue import JobQueue  # noqa: E402
 from runtime import RuntimePaths  # noqa: E402
 
@@ -34,6 +39,54 @@ class RuntimeQueueTests(unittest.TestCase):
             data = json.loads(paths.config_file.read_text(encoding="utf-8"))
             self.assertEqual(data["schema_version"], 1)
             self.assertNotIn("token", paths.config_file.read_text(encoding="utf-8").lower())
+
+    def test_runtime_from_env_prefers_windows_home_openclaw_when_present(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            win_oc = home / "openclaw"
+            win_oc.mkdir(parents=True)
+            (win_oc / "openclaw.json").write_text("{}", encoding="utf-8")
+
+            fake_runtime_file = home / "elsewhere" / "runtime.py"
+            fake_runtime_file.parent.mkdir(parents=True)
+            fake_runtime_file.write_text("", encoding="utf-8")
+
+            with (
+                mock.patch.dict(os.environ, {"OPENCLAW_STATE_DIR": "", "OPENCLAW_ROOT": ""}, clear=False),
+                mock.patch.object(vf_runtime, "__file__", str(fake_runtime_file)),
+                mock.patch.object(vf_runtime.Path, "home", return_value=home),
+            ):
+                resolved = vf_runtime.runtime_from_env()
+                self.assertEqual(resolved.state_dir, win_oc.resolve())
+
+    def test_sync_brand_logo_preserves_existing_on_store_update(self):
+        with tempfile.TemporaryDirectory() as temp:
+            vf_dir = Path(temp) / "video-factory"
+            brand_cfg = vf_dir / "config" / "brand.json"
+            brand_cfg.parent.mkdir(parents=True)
+            existing = {"enabled": True, "logo_path": "C:/brand/logo.png"}
+            brand_cfg.write_text(json.dumps(existing), encoding="utf-8")
+
+            install_engine._sync_brand_logo_config(
+                vf_dir=vf_dir,
+                brand_logo_enabled=False,
+                brand_logo_path="",
+                preserve_existing=True,
+                on_log=lambda _msg: None,
+            )
+            saved = json.loads(brand_cfg.read_text(encoding="utf-8"))
+            self.assertEqual(saved, existing)
+
+    def test_pro_skill_and_agents_templates_enforce_state_dir_and_worker_once(self):
+        skill_text = (MODULE_DIR / "skills" / "tao-video-reel" / "SKILL.md").read_text(encoding="utf-8")
+        agents_text = (MODULE_DIR / "skills" / "tao-video-reel" / "AGENTS.md").read_text(encoding="utf-8")
+        for doc in (skill_text, agents_text):
+            self.assertIn('--state-dir "{{OPENCLAW_STATE_DIR}}"', doc)
+            self.assertIn("worker.py", doc)
+            self.assertIn("--once", doc)
+            self.assertIn('"pro"', doc)
+            self.assertIn("show_chapters", doc)
+            self.assertIn("lower_third", doc)
 
 
 if __name__ == "__main__":
