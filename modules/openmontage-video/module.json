@@ -1,0 +1,18 @@
+{
+  "id": "openmontage-video",
+  "version": "0.1.0",
+  "name": "OpenMontageInc Video",
+  "description": "OpenMontageInc Video: hệ thống sản xuất video đa pipeline (Remotion, HyperFrames, Backlot, 100+ công cụ) chạy cục bộ cùng Em Trợ Lý",
+  "tier": "optional",
+  "requires": [],
+  "conflicts": [],
+  "platforms": ["windows", "macos", "linux"],
+  "restart": ["openclaw-gateway"],
+  "healthcheck": "openmontage-video",
+  "requires_external_credentials": false,
+  "runtime": {
+    "state_subdir": "openmontage-video",
+    "source_project": "OpenMontageInc/OpenMontage",
+    "source_lock": "openmontage-video.lock.json"
+  }
+}

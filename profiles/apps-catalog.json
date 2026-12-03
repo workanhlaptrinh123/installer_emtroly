@@ -232,6 +232,40 @@
       "update_release_prefix": "v"
     },
     {
+      "id": "openmontage-video",
+      "name": "OpenMontageInc Video",
+      "category": "media",
+      "badge": "MỚI",
+      "description": "Studio sản xuất video AI đa pipeline (Remotion, HyperFrames, Backlot, 100+ công cụ)",
+      "version": "0.1.0",
+      "icon_bg": "#FEF2F2",
+      "icon_fg": "#D14A28",
+      "icon_path": "M 4,7 L 20,7 L 20,19 L 4,19 Z M 4,11 L 20,11 M 8,7 L 10,11 M 14,7 L 16,11",
+      "action_type": "script",
+      "install_script": "modules/openmontage-video/installer/install-openmontage-video.ps1",
+      "unix_script": "modules/openmontage-video/installer/install_openmontage_video.py",
+      "detect_path": "%LOCALAPPDATA%\\EmTroLy\\Apps\\openmontage-video\\render_demo.py",
+      "unix_detect_path": "~/.local/share/installer_emtroly/apps/openmontage-video/render_demo.py",
+      "note": "Tích hợp từ OpenMontageInc/OpenMontage: 12+ pipeline sản xuất video, thuyết minh Piper TTS miễn phí, Remotion, HyperFrames và bảng theo dõi trực quan Backlot tại http://127.0.0.1:4750.",
+      "api_keys": [
+        { "env_key": "OPENAI_API_KEY", "label": "API Key 1 (OpenAI / Codex / GPT Image)" },
+        { "env_key": "FAL_KEY", "label": "API Key 2 (fal.ai — Veo / Kling / FLUX)" },
+        { "env_key": "PEXELS_API_KEY", "label": "API Key 3 (Pexels Stock Video miễn phí)" },
+        { "env_key": "PIXABAY_API_KEY", "label": "API Key 4 (Pixabay Media miễn phí)" },
+        { "env_key": "ELEVENLABS_API_KEY", "label": "API Key 5 (ElevenLabs Voice / SFX tùy chọn)" },
+        { "env_key": "GOOGLE_API_KEY", "label": "API Key 6 (Google Gemini / Imagen / Chirp TTS)" }
+      ],
+      "base_urls": [
+        { "env_key": "OPENAI_BASE_URL", "label": "Base URL 1 (OpenAI / Codex Endpoint tùy chọn)" },
+        { "env_key": "KLING_API_BASE_URL", "label": "Base URL 2 (Kling Direct API Endpoint)" },
+        { "env_key": "COMFYUI_SERVER_URL", "label": "Base URL 3 (ComfyUI Server cục bộ / từ xa)" },
+        { "env_key": "MODAL_LTX2_ENDPOINT_URL", "label": "Base URL 4 (Modal LTX-2 Video Endpoint)" },
+        { "env_key": "OPENMONTAGE_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
+        { "env_key": "OPENMONTAGE_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
+      ],
+      "update_source_repo": "https://github.com/OpenMontageInc/OpenMontage"
+    },
+    {
       "id": "fanpage-auto-reply",
       "name": "Auto Fanpage & Báo cáo",
       "category": "automation",

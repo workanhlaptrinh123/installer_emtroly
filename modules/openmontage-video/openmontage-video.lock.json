@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "product": "openmontage-video",
+  "version": "0.1.0",
+  "source_repo": "https://github.com/OpenMontageInc/OpenMontage",
+  "source_branch": "main",
+  "source_ref": "ba0f204eabf9e9e7ecbc7ad2f14a0c4988e39745",
+  "archive_url": "https://github.com/OpenMontageInc/OpenMontage/archive/ba0f204eabf9e9e7ecbc7ad2f14a0c4988e39745.zip",
+  "archive_sha256": "05d2a901d26c651b7a0acc6cb2f52fad5b8bc35bc4db5a79754aa9ac81b13078",
+  "backlot_port": 4750
+}

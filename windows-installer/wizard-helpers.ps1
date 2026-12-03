@@ -1721,6 +1721,10 @@ function Resolve-EmTroLyAppEnvPaths {
     $p = Join-Path $localBase 'Apps\mc-video\raw-editor\.env'
     return [pscustomobject]@{ ReadPath = $p; WritePath = $p }
   }
+  if ($appId -eq 'openmontage-video') {
+    $p = Join-Path $localBase 'Apps\openmontage-video\.env'
+    return [pscustomobject]@{ ReadPath = $p; WritePath = $p }
+  }
 
   $safeId = ($appId -replace '[^A-Za-z0-9_-]+', '_').Trim('_')
   if ([string]::IsNullOrWhiteSpace($safeId)) { $safeId = 'custom-app' }
@@ -2235,6 +2239,7 @@ function Get-EmTroLyAppCatalog {
         LaunchUrl      = if ($ap.PSObject.Properties['launch_url']) { [string]$ap.launch_url } else { '' }
         LaunchShortcut = if ($ap.PSObject.Properties['launch_shortcut']) { [string]$ap.launch_shortcut } else { '' }
         OpenView       = if ($ap.PSObject.Properties['open_view']) { [string]$ap.open_view } else { '' }
+        UpdateSourceRepo = if ($ap.PSObject.Properties['update_source_repo']) { [string]$ap.update_source_repo } else { '' }
         Note           = if ($ap.PSObject.Properties['note']) { [string]$ap.note } else { '' }
         ApiKeys        = $apiSpecs
         BaseUrls       = $urlSpecs
