@@ -1,12 +1,16 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+
+const execFileAsync = promisify(execFile);
 
 const MIB = 1024 ** 2;
 const FILE_LIMIT = 49 * MIB;
 const DELIVERY_TTL = 2 * 60 * 60 * 1000;
+const APPROVAL_TTL = 2 * 60 * 60 * 1000;
 const PENDING_RE = /^([0-9a-f]{64})\.(om-[0-9a-f]{12})\.pending$/;
 const tgId = (v) => /^(?:telegram:)?(?:user:|direct:)?([1-9]\d*)$/.exec(String(v ?? "").trim())?.[1];
 
@@ -20,13 +24,17 @@ const plain = (s) =>
     .trim();
 
 const MENTIONS_OPENMONTAGE = /\bopen\s*montage(?:inc)?\b/i;
+const OTHER_VIDEO_APPS = /\b(?:xuong video(?: ai)?|video[\s-]*factory|mc[\s-]*video|video\s+mc|tao-video-reel)\b/;
 const STATUS_RE = /\b(?:xong chua|tien do|den dau|trang thai)\b/;
 const RESEND_RE = /\b(?:gui lai|xin lai)\b/;
+const APPROVE_RE = /^(?:(?:anh|toi|minh|uh|uk|u|da|vang)[,\s]+)*(?:duyet|ok|oke|okay|dong y|chot|lam di|dung di|lam luon|dung luon|bat dau(?: lam| dung)?|trien khai|tien hanh)(?:\s+(?:kich ban|video|open\s*montage(?:inc)?|ngay|luon|di|em|nhe|nha))*[!.?\s]*$/;
+const EDIT_DRAFT_RE = /\b(?:sua|doi|thay|rut gon|ngan hon|dai hon|them|bo|chinh|canh\s*[1-4]|buoc\s*[1-3]|cau\s*[1-4])\b/;
 
 const HELP_TEXT =
   "🎬 OpenMontageInc Video (Giọng Piper Quang Huy · Full HD)\n" +
   "• Nhắn: /openmontage 3 lợi ích khi dùng trợ lý AI mỗi ngày\n" +
-  "• Hoặc nhắn tự nhiên: Tạo video OpenMontage 10s về [chủ đề]\n" +
+  "• Hoặc nhắn tự nhiên: Tạo video OpenMontage 18s về [chủ đề]\n" +
+  "• Quy trình chuẩn: Em sẽ lên kịch bản 4 cảnh để anh duyệt 1 lần trước → anh nhắn “Duyệt” là em dựng MP4 ngay.\n" +
   "• Thêm “9:16” hoặc “dọc” nếu muốn khung dọc Reels/TikTok.\n" +
   "• Hỏi “Tiến độ OpenMontage” hoặc “Gửi lại video OpenMontage” bất kỳ lúc nào.";
 
@@ -48,10 +56,12 @@ export default {
     const omDir = api.pluginConfig?.openmontageDir ?? fileURLToPath(new URL("..", import.meta.url));
     const stateRoot = api.runtime.state.resolveStateDir();
     const deliveryDir = path.join(stateRoot, "openmontage-video");
+    const sharedApprovalFile = path.join(stateRoot, "pending-video-approval.json");
     const senderKey = (sender) => createHash("sha256").update(`${accountId}:${sender}`).digest("hex");
     const statusPath = (jobId) => path.join(deliveryDir, `${jobId}.status.json`);
     const latestPath = (sender) => path.join(deliveryDir, `${senderKey(sender)}.latest`);
     const pendingPath = (sender, jobId) => path.join(deliveryDir, `${senderKey(sender)}.${jobId}.pending`);
+    const awaitingPath = (sender) => path.join(deliveryDir, `${senderKey(sender)}.awaiting.json`);
 
     function activeConfig() {
       const cfg = api.runtime.config.current();
@@ -78,6 +88,26 @@ export default {
       } catch {
         return null;
       }
+    }
+
+    async function getActiveOmApproval(sender) {
+      const [shared, local] = await Promise.all([readJsonSafe(sharedApprovalFile), readJsonSafe(awaitingPath(sender))]);
+      if (!local || Date.now() - (local.createdAt ?? 0) > APPROVAL_TTL) return null;
+      if (shared && shared.app && shared.app !== "openmontage-video" && (shared.updatedAt ?? 0) > (local.createdAt ?? 0)) return null;
+      return local;
+    }
+
+    async function setOmApproval(sender, info) {
+      await mkdir(deliveryDir, { recursive: true });
+      const now = Date.now();
+      await writeFile(awaitingPath(sender), JSON.stringify({ ...info, createdAt: now }, null, 2), { mode: 0o600 });
+      await writeFile(sharedApprovalFile, JSON.stringify({ app: "openmontage-video", sender, updatedAt: now }, null, 2), { mode: 0o600 }).catch(() => {});
+    }
+
+    async function clearOmApproval(sender) {
+      await rm(awaitingPath(sender), { force: true }).catch(() => {});
+      const shared = await readJsonSafe(sharedApprovalFile);
+      if (shared?.app === "openmontage-video") await rm(sharedApprovalFile, { force: true }).catch(() => {});
     }
 
     async function deliverJob(sender, jobId, serviceSignal) {
@@ -204,13 +234,34 @@ export default {
         throw new Error("Chưa cài đặt đầy đủ OpenMontageInc Video trong Kho ứng dụng.");
       });
 
-      const jobId = `om-${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      const awaiting = await getActiveOmApproval(sender);
+      const isApprove = !!awaiting && APPROVE_RE.test(norm);
+
+      if (!isApprove) {
+        const effectivePrompt =
+          awaiting && EDIT_DRAFT_RE.test(norm) && !MENTIONS_OPENMONTAGE.test(trimmed)
+            ? `${awaiting.prompt}. Chỉnh sửa kịch bản theo yêu cầu của anh: ${trimmed}`
+            : trimmed;
+        const draftJobId = awaiting?.jobId ?? `om-${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+        const { stdout } = await execFileAsync(
+          pyBin,
+          ["-X", "utf8", runnerScript, "--om-root", omDir, "--job-id", draftJobId, "--prompt", effectivePrompt, "--plan-only"],
+          { cwd: omDir, timeout: 90_000, windowsHide: true, maxBuffer: 4 * MIB }
+        );
+        const parsed = JSON.parse(stdout);
+        await setOmApproval(sender, { jobId: draftJobId, prompt: effectivePrompt });
+        return { text: parsed.formatted_script || "📝 Đã soạn kịch bản OpenMontage. Anh nhắn “Duyệt” để em bắt đầu dựng video nhé!" };
+      }
+
+      const jobId = awaiting.jobId || `om-${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      const approvedPrompt = awaiting.prompt;
+      await clearOmApproval(sender);
       const stFile = statusPath(jobId);
       await writeFile(stFile, JSON.stringify({ job_id: jobId, state: "running", stage: "starting" }), { mode: 0o600 });
       await writeFile(latestPath(sender), jobId, { mode: 0o600 });
       await writeFile(pendingPath(sender, jobId), "", { mode: 0o600 });
 
-      const proc = spawn(pyBin, ["-X", "utf8", runnerScript, "--om-root", omDir, "--job-id", jobId, "--prompt", trimmed, "--status-file", stFile], {
+      const proc = spawn(pyBin, ["-X", "utf8", runnerScript, "--om-root", omDir, "--job-id", jobId, "--prompt", approvedPrompt, "--status-file", stFile, "--approved"], {
         cwd: omDir,
         stdio: "ignore",
         windowsHide: true,
@@ -219,7 +270,7 @@ export default {
       proc.unref();
 
       return {
-        text: "🎬 Em đang dựng video bằng OpenMontage Studio (4 cảnh Editorial · Ảnh AI · Giọng Piper Quang Huy Full HD). Hoàn tất sau ít giây em gửi MP4 thẳng vào đây nhé.",
+        text: "🎬 Đã nhận lệnh duyệt! Em bắt đầu dựng video bằng OpenMontage Studio (4 cảnh Editorial · Ảnh AI · Giọng Piper Quang Huy Full HD). Hoàn tất sau ít giây em gửi MP4 thẳng vào đây nhé.",
       };
     }
 
@@ -242,10 +293,13 @@ export default {
 
     api.on("before_dispatch", async (event, ctx) => {
       if (ctx.channelId !== "telegram" || ctx.accountId !== accountId || event.isGroup !== false || typeof event.content !== "string") return;
-      if (!MENTIONS_OPENMONTAGE.test(event.content)) return;
       const cfg = activeConfig();
       const sender = resolveOwner(ctx, cfg, accountId);
       if (!sender || !authorizedOwners(cfg).includes(sender)) return;
+      const norm = plain(event.content);
+      const awaiting = await getActiveOmApproval(sender);
+      const awaitingFollowUp = !!awaiting && !OTHER_VIDEO_APPS.test(norm) && (APPROVE_RE.test(norm) || EDIT_DRAFT_RE.test(norm));
+      if (!MENTIONS_OPENMONTAGE.test(event.content) && !awaitingFollowUp) return;
       const reply = await handleRequest(sender, event.content);
       return { handled: true, text: reply.text };
     });

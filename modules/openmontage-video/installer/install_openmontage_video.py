@@ -427,6 +427,21 @@ def sync_openclaw_skill() -> None:
         dest = resolved / "workspace" / "skills" / "openmontage-video" / "SKILL.md"
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(skill_src, dest)
+        agents_md = resolved / "workspace" / "AGENTS.md"
+        approval_block = (
+            "\n<!-- emtroly-video-script-approval:start -->\n"
+            "## Quy tắc bắt buộc khi tạo video (Duyệt kịch bản đúng 1 lần trước khi dựng)\n"
+            "- Với MỌI yêu cầu tạo video mới (Xưởng Video AI, MC Video, OpenMontageInc Video): "
+            "Lượt 1 chỉ lên kịch bản nháp (`--draft-only` / `--draft` / `--plan-only`) để gửi người dùng duyệt đúng 1 lần trước (chưa sinh ảnh/render). "
+            "Lượt 2 khi người dùng nhắn “Duyệt” / “OK” / “Làm đi”, truyền `--approved` và chạy trọn gói đến khi gửi xong MP4 mà không hỏi lần 2.\n"
+            "<!-- emtroly-video-script-approval:end -->\n"
+        )
+        try:
+            cur_ag = agents_md.read_text(encoding="utf-8") if agents_md.is_file() else ""
+            if "emtroly-video-script-approval:start" not in cur_ag:
+                agents_md.write_text(cur_ag.rstrip() + "\n" + approval_block, encoding="utf-8")
+        except OSError:
+            pass
         print(f"Đã đồng bộ skill openmontage-video vào {dest}", flush=True)
 
 

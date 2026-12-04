@@ -651,12 +651,12 @@ def build(destination, config, clip, progress, *, storyboard=None):
         shutil.move(str(project), str(destination))
 
 
-def run_precheck(brief: str, out_dir: Path) -> dict:
+def run_precheck(brief: str, out_dir: Path, storyboard_override: dict | None = None) -> dict:
     """Validate script, voice timing, and render cutaway card PNG previews BEFORE Ditto & full video render."""
     import shutil
     cfg = settings(brief)
     out_dir.mkdir(parents=True, exist_ok=True)
-    storyboard = repair_mojibake_tree(plan(cfg.key, cfg.brief, cfg.seconds, False))
+    storyboard = repair_mojibake_tree(storyboard_override) if storyboard_override else repair_mojibake_tree(plan(cfg.key, cfg.brief, cfg.seconds, False))
     sb_path = out_dir / "storyboard.json"
     edit.write_json(sb_path, storyboard)
 
@@ -725,28 +725,149 @@ def run_precheck(brief: str, out_dir: Path) -> dict:
     return report
 
 
+def _write_mc_approval_marker(sb_path: Path, title: str) -> None:
+    for base in (Path.home() / "openclaw", Path.home() / ".openclaw"):
+        try:
+            if base.is_dir():
+                (base / "pending-video-approval.json").write_text(
+                    json.dumps(
+                        {
+                            "app": "mc-video",
+                            "storyboard": str(sb_path),
+                            "title": title,
+                            "updatedAt": int(time.time() * 1000),
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+        except OSError:
+            pass
+
+
+def _clear_mc_approval_marker() -> None:
+    for base in (Path.home() / "openclaw", Path.home() / ".openclaw"):
+        try:
+            marker = base / "pending-video-approval.json"
+            if marker.is_file():
+                cur = json.loads(marker.read_text(encoding="utf-8-sig"))
+                if cur.get("app") == "mc-video":
+                    marker.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def format_storyboard_for_approval(storyboard: dict) -> str:
+    title = storyboard.get("title") or "MC Video"
+    lines = storyboard.get("lines") or []
+    secs = storyboard.get("seconds") or round(sum(len(ln.split()) for ln in lines) / 4.2, 1)
+    cutaways = (storyboard.get("visual") or {}).get("cutaways") or []
+    out = [
+        "📝 KỊCH BẢN MC VIDEO (Chờ anh duyệt 1 lần trước khi dựng):",
+        f"• Tiêu đề: {title} (~{secs}s · 1080×1920)",
+        "• Lời thoại người dẫn AI:",
+    ]
+    for idx, ln in enumerate(lines, 1):
+        out.append(f"  {idx}) {ln}")
+    if cutaways:
+        out.append("• Thẻ minh họa xen kẽ:")
+        for c in cutaways:
+            if isinstance(c, dict):
+                items_txt = " · ".join(c.get("items") or [])
+                out.append(f"  - [{c.get('tag', 'THẺ')}] {c.get('headline', '')}" + (f" ({items_txt})" if items_txt else ""))
+    out.append("")
+    out.append("👉 Anh nhắn “Duyệt” (hoặc “OK” / “Làm đi”) để em bắt đầu dựng khẩu hình MC & gửi MP4 ngay, hoặc nhắn điểm cần sửa nhé!")
+    return "\n".join(out)
+
+
+def run_draft_only(brief: str, out_dir: Path) -> dict:
+    cfg = settings(brief)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    storyboard = repair_mojibake_tree(plan(cfg.key, cfg.brief, cfg.seconds, False))
+    storyboard["approved"] = False
+    sb_path = out_dir / "storyboard.json"
+    edit.write_json(sb_path, storyboard)
+    _write_mc_approval_marker(sb_path, storyboard["title"])
+    return {
+        "ok": True,
+        "stage": "draft-ready",
+        "approved": False,
+        "title": storyboard["title"],
+        "target_seconds": cfg.seconds,
+        "lines": storyboard["lines"],
+        "storyboard_file": str(sb_path.resolve()),
+        "formatted_script": format_storyboard_for_approval(storyboard),
+    }
+
+
 def _cli_main() -> int:
     import argparse
     import shutil
     import uuid
-    parser = argparse.ArgumentParser(description="MC Video CLI (Pre-check & Headless Render)")
+    parser = argparse.ArgumentParser(description="MC Video CLI (Draft Approval, Pre-check & Headless Render)")
+    parser.add_argument("--draft", "--plan-only", dest="draft", action="store_true", help="Generate script storyboard only for 1-time user approval before rendering")
+    parser.add_argument("--approved", action="store_true", help="Confirm user approved the script (1-time approval)")
     parser.add_argument("--precheck", action="store_true", help="Run fast storyboard + voice + cutaway card snapshot check before render")
     parser.add_argument("--render", action="store_true", help="Render full 1080x1920 MC Video MP4")
     parser.add_argument("--brief", required=True, help="Vietnamese video brief")
-    parser.add_argument("--storyboard-file", default="", help="Optional verified storyboard.json from --precheck")
-    parser.add_argument("--out-dir", default="", help="Working/output directory for precheck")
+    parser.add_argument("--storyboard-file", default="", help="Optional verified storyboard.json from --draft/--precheck")
+    parser.add_argument("--out-dir", default="", help="Working/output directory for draft/precheck")
     parser.add_argument("--output-mp4", default="", help="Destination MP4 file for --render")
     args = parser.parse_args()
 
+    target_dir = Path(args.out_dir).resolve() if args.out_dir else (edit.HERE / "working" / f"precheck-{uuid.uuid4().hex[:8]}")
+    if args.draft:
+        rep = run_draft_only(args.brief, target_dir)
+        print(json.dumps(rep, ensure_ascii=False, indent=2), flush=True)
+        return 0
+
+    existing_sb = None
+    sb_file = Path(args.storyboard_file).resolve() if args.storyboard_file else (target_dir / "storyboard.json")
+    if sb_file.is_file():
+        existing_sb = repair_mojibake_tree(json.loads(sb_file.read_text(encoding="utf-8-sig")))
+
+    is_approved = bool(args.approved or (existing_sb and existing_sb.get("approved") is True) or os.environ.get("MC_VIDEO_AUTO_APPROVE") == "1")
+    if (args.precheck or args.render) and not is_approved:
+        draft_rep = run_draft_only(args.brief, target_dir) if not existing_sb else {
+            "storyboard_file": str(sb_file),
+            "formatted_script": format_storyboard_for_approval(existing_sb),
+        }
+        if existing_sb:
+            _write_mc_approval_marker(sb_file, existing_sb.get("title", "MC Video"))
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "stage": "awaiting-script-approval",
+                    "storyboard_file": draft_rep["storyboard_file"],
+                    "formatted_script": draft_rep["formatted_script"],
+                    "error": (
+                        "BẮT BUỘC DUYỆT KỊCH BẢN TRƯỚC KHI DỰNG VIDEO (duyệt 1 lần): "
+                        "Hãy gửi kịch bản trong `formatted_script` cho anh chủ xem và duyệt trước. "
+                        "Sau khi anh chủ nhắn đồng ý ('Duyệt' / 'OK' / 'Làm đi') ở lượt kế tiếp, truyền thêm `--approved` cùng `--storyboard-file` để chạy liền mạch --precheck -> --render và gửi MP4."
+                    ),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            flush=True,
+        )
+        return 2
+
+    if existing_sb and args.approved and existing_sb.get("approved") is not True:
+        existing_sb["approved"] = True
+        edit.write_json(sb_file, existing_sb)
+    _clear_mc_approval_marker()
+
     if args.precheck:
-        target_dir = Path(args.out_dir).resolve() if args.out_dir else (edit.HERE / "working" / f"precheck-{uuid.uuid4().hex[:8]}")
-        rep = run_precheck(args.brief, target_dir)
+        rep = run_precheck(args.brief, target_dir, storyboard_override=existing_sb)
         print(json.dumps(rep, ensure_ascii=False, indent=2), flush=True)
         return 0
 
     if args.render:
         cfg = settings(args.brief)
-        sb = repair_mojibake_tree(json.loads(Path(args.storyboard_file).read_text(encoding="utf-8-sig"))) if args.storyboard_file else None
+        sb = existing_sb
         jobs_dir = edit.HERE / "jobs"
         jobs_dir.mkdir(parents=True, exist_ok=True)
         job_id = uuid.uuid4().hex
@@ -768,7 +889,7 @@ def _cli_main() -> int:
         }, ensure_ascii=False, indent=2), flush=True)
         return 0
 
-    parser.error("Specify either --precheck or --render")
+    parser.error("Specify --draft, --precheck, or --render")
     return 1
 
 

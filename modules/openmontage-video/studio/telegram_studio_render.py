@@ -1134,6 +1134,66 @@ def run_studio_job(
     return summary
 
 
+def _write_om_approval_marker(job_id: str, topic: str) -> None:
+    for base in (Path.home() / "openclaw", Path.home() / ".openclaw"):
+        try:
+            if base.is_dir():
+                (base / "pending-video-approval.json").write_text(
+                    json.dumps(
+                        {
+                            "app": "openmontage-video",
+                            "jobId": job_id,
+                            "topic": topic,
+                            "updatedAt": int(time.time() * 1000),
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+        except OSError:
+            pass
+
+
+def _clear_om_approval_marker() -> None:
+    for base in (Path.home() / "openclaw", Path.home() / ".openclaw"):
+        try:
+            marker = base / "pending-video-approval.json"
+            if marker.is_file():
+                cur = json.loads(marker.read_text(encoding="utf-8-sig"))
+                if cur.get("app") == "openmontage-video":
+                    marker.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def format_studio_plan_for_approval(topic: str, duration: int, aspect: str, plan_data: dict) -> str:
+    res = "1080×1920" if aspect == "9:16" else "1920×1080"
+    steps = plan_data.get("steps") or []
+    narrs = plan_data.get("narrations") or []
+    out = [
+        "📝 KỊCH BẢN OPENMONTAGE STUDIO (Chờ anh duyệt 1 lần trước khi dựng):",
+        f"• Chủ đề: {topic}",
+        f"• Định dạng: {aspect} ({res}) · Thời lượng mục tiêu: ~{duration}s",
+        f"• Cảnh 01 (Hook): [{plan_data.get('tag', 'TIÊU ĐIỂM')}] {plan_data.get('hookTitle', '')} {plan_data.get('hookHighlight', '')}",
+        f"• Cảnh 02 ({plan_data.get('sectionHeadline', '3 bước cốt lõi')}):",
+    ]
+    for st in steps:
+        if isinstance(st, dict):
+            out.append(f"  - {st.get('num', '•')}: {st.get('title', '')} — {st.get('desc', '')}")
+    out.append(
+        f"• Cảnh 03 (Đối chiếu): {plan_data.get('statValue', '')} {plan_data.get('statLabel', '')} | "
+        f"Trước: {plan_data.get('beforeText', '')} → Sau: {plan_data.get('afterText', '')}"
+    )
+    out.append(f"• Cảnh 04 (Đúc kết): {plan_data.get('closingTitle', '')} {plan_data.get('closingHighlight', '')}")
+    out.append("• Lời thoại giọng đọc 4 cảnh:")
+    for idx, n_txt in enumerate(narrs, 1):
+        out.append(f"  {idx}) {n_txt}")
+    out.append("")
+    out.append("👉 Anh nhắn “Duyệt” (hoặc “OK” / “Làm đi”) để em bắt đầu tạo ảnh AI & dựng video ngay, hoặc nhắn điểm cần sửa nhé!")
+    return "\n".join(out)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--om-root", default=str(default_om_root()))
@@ -1141,16 +1201,68 @@ def main() -> int:
     parser.add_argument("--prompt", required=True)
     parser.add_argument("--status-file", default="")
     parser.add_argument("--outbound-mp4", default="")
+    parser.add_argument("--plan-only", "--draft", dest="plan_only", action="store_true", help="Generate 4-scene AI storyboard only for 1-time user approval")
+    parser.add_argument("--approved", action="store_true", help="Confirm user approved the script (1-time approval)")
     parser.add_argument("--precheck", "--review-only", dest="review_only", action="store_true", help="Run AI storyboard + audio + 4 Remotion still snapshots before full render")
     args = parser.parse_args()
 
     status_path = Path(args.status_file) if args.status_file else None
     outbound_path = Path(args.outbound_mp4) if args.outbound_mp4 else None
+    om_root_resolved = Path(args.om_root).resolve()
     try:
+        healed_prompt = repair_mojibake_tree(args.prompt)
+        clean_topic, requested_dur, aspect = parse_brief_options(healed_prompt)
+        if args.plan_only:
+            plan_data = repair_mojibake_tree(plan_studio_storyboard(om_root_resolved, clean_topic, requested_dur, aspect))
+            _write_om_approval_marker(args.job_id, clean_topic)
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "stage": "draft-ready",
+                        "approved": False,
+                        "job_id": args.job_id,
+                        "topic": clean_topic,
+                        "requested_duration_seconds": requested_dur,
+                        "aspect": aspect,
+                        "plan": plan_data,
+                        "formatted_script": format_studio_plan_for_approval(clean_topic, requested_dur, aspect, plan_data),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                flush=True,
+            )
+            return 0
+
+        if not args.approved and os.environ.get("OPENMONTAGE_AUTO_APPROVE") != "1":
+            plan_data = repair_mojibake_tree(plan_studio_storyboard(om_root_resolved, clean_topic, requested_dur, aspect))
+            _write_om_approval_marker(args.job_id, clean_topic)
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "stage": "awaiting-script-approval",
+                        "job_id": args.job_id,
+                        "formatted_script": format_studio_plan_for_approval(clean_topic, requested_dur, aspect, plan_data),
+                        "error": (
+                            "BẮT BUỘC DUYỆT KỊCH BẢN TRƯỚC KHI DỰNG VIDEO (duyệt 1 lần): "
+                            "Hãy gửi kịch bản 4 cảnh trong `formatted_script` cho anh chủ xem và duyệt trước. "
+                            "Sau khi anh chủ nhắn đồng ý ('Duyệt' / 'OK' / 'Làm đi') ở lượt kế tiếp, truyền thêm `--approved` để chạy liền mạch --precheck -> render và gửi MP4."
+                        ),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                flush=True,
+            )
+            return 2
+
+        _clear_om_approval_marker()
         res = run_studio_job(
-            om_root=Path(args.om_root).resolve(),
+            om_root=om_root_resolved,
             job_id=args.job_id,
-            prompt=args.prompt,
+            prompt=healed_prompt,
             status_file=status_path,
             outbound_mp4=outbound_path,
             review_only=args.review_only,

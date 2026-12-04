@@ -1815,13 +1815,133 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
     return result
 
 
+def _write_pending_video_approval(app_id: str, script_path: Path, title: str) -> None:
+    for base in (OPENCLAW_DIR, Path.home() / "openclaw"):
+        try:
+            if base.is_dir():
+                marker = base / "pending-video-approval.json"
+                marker.write_text(
+                    json.dumps(
+                        {
+                            "app": app_id,
+                            "script": str(script_path),
+                            "title": title,
+                            "updatedAt": int(time.time() * 1000),
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+        except OSError:
+            pass
+
+
+def _clear_pending_video_approval(app_id: str) -> None:
+    for base in (OPENCLAW_DIR, Path.home() / "openclaw"):
+        try:
+            marker = base / "pending-video-approval.json"
+            if marker.is_file():
+                cur = json.loads(marker.read_text(encoding="utf-8-sig"))
+                if cur.get("app") == app_id:
+                    marker.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def preview_script_draft(script_path: Path) -> dict:
+    raw_doc = json.loads(script_path.read_text(encoding="utf-8-sig"))
+    doc = _repair_mojibake_tree(raw_doc)
+    if doc != raw_doc:
+        script_path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    title = str(doc.get("title") or doc.get("job_id") or "Video mới").strip()
+    aspect = str(doc.get("aspect_ratio") or "9:16").strip()
+    target_dur = doc.get("target_duration")
+    scenes = doc.get("scenes") or []
+    if not isinstance(scenes, list) or not scenes:
+        raise ValueError("Script JSON requires non-empty scenes[]")
+    total_words = sum(len(str(sc.get("voice") or "").split()) for sc in scenes)
+    est_seconds = round(total_words / 4.7 + 0.5, 1)
+    lines_out = [
+        "📝 KỊCH BẢN XƯỞNG VIDEO AI (Chờ anh duyệt 1 lần trước khi dựng):",
+        f"• Tiêu đề: {title}",
+        f"• Khung hình: {aspect} · Thời lượng dự kiến: ~{est_seconds}s" + (f" (mục tiêu {target_dur}s)" if target_dur else ""),
+    ]
+    if doc.get("tag"):
+        lines_out.append(f"• Nhãn mở đầu: {doc['tag']}")
+    lines_out.append("• Chi tiết từng cảnh:")
+    for idx, sc in enumerate(scenes, 1):
+        v_txt = str(sc.get("voice") or "").strip()
+        extras = []
+        if sc.get("text"):
+            extras.append(f"Hook: \"{sc['text']}\"")
+        if isinstance(sc.get("stat"), dict):
+            extras.append(f"KPI: {sc['stat'].get('value', '')} — {sc['stat'].get('label', '')}")
+        if isinstance(sc.get("lower_third"), dict):
+            extras.append(f"Thẻ: {sc['lower_third'].get('title', '')}")
+        extra_str = f" [{'; '.join(extras)}]" if extras else ""
+        lines_out.append(f"  {idx}) {v_txt}{extra_str}")
+    lines_out.append("")
+    lines_out.append("👉 Anh nhắn “Duyệt” (hoặc “OK” / “Làm đi”) để em bắt đầu tạo ảnh AI & dựng video ngay, hoặc nhắn điểm cần sửa nhé!")
+    _write_pending_video_approval("video-factory", script_path, title)
+    return {
+        "ok": True,
+        "stage": "draft-ready",
+        "approved": bool(doc.get("approved") is True),
+        "script": str(script_path),
+        "title": title,
+        "aspect_ratio": aspect,
+        "scene_count": len(scenes),
+        "word_count": total_words,
+        "estimated_seconds": est_seconds,
+        "formatted_script": "\n".join(lines_out),
+    }
+
+
 def main():
     ap = argparse.ArgumentParser(description="Em Trợ Lý Video Factory reel creator")
     ap.add_argument("--script", required=True, type=Path, help="Path to JSON script")
+    ap.add_argument("--draft-only", "--preview-script", dest="draft_only", action="store_true", help="Validate & format script summary for 1-time user approval before generating assets")
+    ap.add_argument("--approved", action="store_true", help="Mark script as approved by user (1-time approval confirmed)")
     ap.add_argument("--review-only", action="store_true", help="Prepare scenes, audio and timing for review before final rendering")
     args = ap.parse_args()
     try:
-        res = build_reel(args.script.resolve(), review_only=args.review_only)
+        resolved_script = args.script.resolve()
+        if args.draft_only:
+            res = preview_script_draft(resolved_script)
+            print(json.dumps(res, ensure_ascii=False))
+            return 0
+        raw_doc = json.loads(resolved_script.read_text(encoding="utf-8-sig"))
+        doc = _repair_mojibake_tree(raw_doc)
+        if args.approved and doc.get("approved") is not True:
+            doc["approved"] = True
+            resolved_script.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        elif doc != raw_doc:
+            resolved_script.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        if doc.get("approved") is not True and os.environ.get("VIDEO_FACTORY_AUTO_APPROVE") != "1":
+            draft_info = preview_script_draft(resolved_script)
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "stage": "awaiting-script-approval",
+                        "error": (
+                            "BẮT BUỘC DUYỆT KỊCH BẢN TRƯỚC KHI DỰNG VIDEO (duyệt 1 lần): "
+                            "Hãy gửi nguyên văn kịch bản tóm tắt trong `formatted_script` cho anh chủ xem và duyệt trước. "
+                            "Tuyệt đối chưa sinh ảnh hay render video lúc này. "
+                            "Chỉ sau khi anh chủ nhắn đồng ý ('Duyệt' / 'OK' / 'Làm đi') ở lượt tin nhắn tiếp theo, "
+                            "hãy đặt \"approved\": true (hoặc truyền --approved) rồi chạy liền mạch --review-only -> job_queue -> worker và gửi MP4."
+                        ),
+                        "formatted_script": draft_info["formatted_script"],
+                        "estimated_seconds": draft_info["estimated_seconds"],
+                        "word_count": draft_info["word_count"],
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            return 2
+        _clear_pending_video_approval("video-factory")
+        res = build_reel(resolved_script, review_only=args.review_only)
         print(json.dumps(res, ensure_ascii=False))
         return 0
     except Exception as exc:

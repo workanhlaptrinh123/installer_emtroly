@@ -24,25 +24,32 @@ Skill này kết nối Em Trợ Lý với ứng dụng **OpenMontageInc Video** 
 - `/openmontage 18s 9:16 về 3 bí quyết quản lý thời gian hiệu quả`
 - Hoặc nhắn tự nhiên trong DM chủ bot: `Tạo video OpenMontage 18s về [chủ đề]` (thêm `dọc` hoặc `9:16` nếu muốn khung dọc Reels/TikTok).
 
-## 3. Quy trình chuẩn của Agent (Ưu tiên Tiền Kiểm Trước Khi Render)
+## 3. Quy trình chuẩn của Agent (Bắt buộc Duyệt Kịch Bản Đúng 1 Lần Trước Khi Làm Video)
 
-Khi OpenClaw Agent trực tiếp sản xuất video bằng OpenMontageInc Video, **bắt buộc chạy `--precheck` trước khi render MP4**:
+Mọi video tạo qua OpenMontageInc Video đều bắt buộc qua 2 lượt rõ ràng:
 
-1. **Bước 1 — Chạy tiền kiểm (`--precheck`)**:
-   Sinh kịch bản AI, ảnh Hero AI, giọng đọc từng cảnh và xuất 4 ảnh chụp khung hình thật (`review_frames/scene_1..4.png` qua `remotion still`):
+1. **Lượt 1 — Lên kịch bản 4 cảnh (`--plan-only`) & Xin duyệt đúng 1 lần**:
+   Chỉ sinh kịch bản AI 4 cảnh trong vài giây (chưa tạo ảnh Hero AI hay render video) để gửi người dùng duyệt:
    ```powershell
    $omDir = "$env:LOCALAPPDATA\EmTroLy\Apps\openmontage-video"
-   & "$omDir\.venv\Scripts\python.exe" -X utf8 "$omDir\studio\telegram_studio_render.py" --job-id "om-<slug>" --prompt "<yeu_cau_cua_khach>" --precheck
+   & "$omDir\.venv\Scripts\python.exe" -X utf8 "$omDir\studio\telegram_studio_render.py" --job-id "om-<slug>" --prompt "<yeu_cau_cua_khach>" --plan-only
    ```
-   - Kiểm tra `ok == true`, mảng `warnings` trống, `duration_seconds` khớp yêu cầu, và xem nhanh `review_frames` đảm bảo bố cục 4 cảnh cân đối, chữ tiếng Việt chuẩn nét, không tràn dòng.
+   - Gửi nội dung `formatted_script` cho người dùng xem và mời nhắn **“Duyệt”** (hoặc góp ý chỉnh sửa). Dừng lượt 1 tại đây để chờ phản hồi.
 
-2. **Bước 2 — Kết xuất MP4 Full HD (tận dụng 100% cache từ bước tiền kiểm)**:
-   ```powershell
-   $omDir = "$env:LOCALAPPDATA\EmTroLy\Apps\openmontage-video"
-   $outbound = "$env:USERPROFILE\openclaw\media\outbound\om-<slug>.mp4"
-   & "$omDir\.venv\Scripts\python.exe" -X utf8 "$omDir\studio\telegram_studio_render.py" --job-id "om-<slug>" --prompt "<yeu_cau_cua_khach>" --outbound-mp4 "$outbound"
-   ```
+2. **Lượt 2 — Sau khi người dùng nhắn “Duyệt” / “OK” / “Làm đi” (Chạy trọn gói Tiền kiểm → Render → Giao MP4, không hỏi lần 2)**:
+   - Bước 2a — Chạy tiền kiểm nội bộ với `--approved`:
+     ```powershell
+     $omDir = "$env:LOCALAPPDATA\EmTroLy\Apps\openmontage-video"
+     & "$omDir\.venv\Scripts\python.exe" -X utf8 "$omDir\studio\telegram_studio_render.py" --job-id "om-<slug>" --prompt "<yeu_cau_cua_khach>" --approved --precheck
+     ```
+     Kiểm tra `ok == true`, `warnings` trống và 4 khung hình `review_frames` cân đối, rõ nét.
+   - Bước 2b — Kết xuất MP4 Full HD (tận dụng 100% cache từ tiền kiểm):
+     ```powershell
+     $omDir = "$env:LOCALAPPDATA\EmTroLy\Apps\openmontage-video"
+     $outbound = "$env:USERPROFILE\openclaw\media\outbound\om-<slug>.mp4"
+     & "$omDir\.venv\Scripts\python.exe" -X utf8 "$omDir\studio\telegram_studio_render.py" --job-id "om-<slug>" --prompt "<yeu_cau_cua_khach>" --approved --outbound-mp4 "$outbound"
+     ```
 
-3. **Bước 3 — Gửi video qua Telegram**:
+3. **Giao video qua Telegram**:
    - Khi chạy `exec`, luôn đặt **`background: false, awaitResults: true, yieldMs: 120000, timeoutSeconds: 900`** để chờ lệnh hoàn tất đồng bộ trong cùng lượt chạy (tuyệt đối không đặt `background: true` và không gọi `sessions_yield`).
    - Xác nhận `review_status == "pass"` và file `$outbound` `< 49 MB`, sau đó gửi bằng công cụ `message` (truyền tường minh `channel: "telegram"` và `target` là ID số thực của người nhận, tuyệt đối không dùng `target: "current"`), nhận `messageId` rồi kết thúc bằng đúng `NO_REPLY` (không viết thêm text trùng lặp).
