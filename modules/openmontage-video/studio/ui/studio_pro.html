@@ -1,0 +1,875 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Video Đồ Họa Studio Pro — Bàn Đạo Diễn & Hậu Kỳ AI</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #060b16;
+      --bg-card: rgba(15, 24, 44, 0.86);
+      --bg-input: rgba(8, 14, 28, 0.92);
+      --border: rgba(56, 189, 248, 0.22);
+      --primary: #38bdf8;
+      --accent: #facc15;
+      --emerald: #10b981;
+      --rose: #fb7185;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Be Vietnam Pro", system-ui, sans-serif;
+      background: radial-gradient(circle at 15% 15%, rgba(56,189,248,0.12), transparent 42%),
+                  radial-gradient(circle at 85% 80%, rgba(250,204,21,0.09), transparent 42%),
+                  var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 16px 28px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(6, 11, 22, 0.88);
+      backdrop-filter: blur(14px);
+      position: sticky; top: 0; z-index: 50;
+    }
+    .brand-header { display: flex; align-items: center; gap: 14px; }
+    .brand-badge {
+      width: 42px; height: 42px; border-radius: 12px;
+      background: linear-gradient(135deg, #38bdf8, #facc15);
+      display: flex; align-items: center; justify-content: center;
+      color: #060b16; font-weight: 800; font-size: 20px;
+      box-shadow: 0 0 24px rgba(56,189,248,0.35);
+    }
+    .brand-title h1 { font-size: 19px; font-weight: 800; letter-spacing: -0.3px; }
+    .brand-title p { font-size: 12.5px; color: var(--muted); }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+    .tab-btn {
+      padding: 10px 18px; border-radius: 999px;
+      border: 1px solid rgba(148,163,184,0.22);
+      background: rgba(15,23,42,0.7); color: var(--muted);
+      font-family: inherit; font-size: 13.5px; font-weight: 700;
+      cursor: pointer; transition: all 0.18s;
+    }
+    .tab-btn:hover { color: var(--text); border-color: var(--primary); }
+    .tab-btn.active {
+      background: linear-gradient(95deg, var(--primary), #60a5fa);
+      color: #060b16; border-color: transparent;
+      box-shadow: 0 8px 24px rgba(56,189,248,0.32);
+    }
+    .layout-grid {
+      display: grid; grid-template-columns: 1.35fr 0.95fr;
+      gap: 22px; max-width: 1520px; margin: 22px auto; padding: 0 24px 48px;
+    }
+    @media (max-width: 1120px) { .layout-grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 22px 24px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.38);
+      backdrop-filter: blur(12px);
+      margin-bottom: 18px;
+    }
+    .card h2 { font-size: 17px; font-weight: 800; margin-bottom: 6px; display: flex; align-items: center; gap: 8px; }
+    .card p.sub { font-size: 13px; color: var(--muted); margin-bottom: 16px; }
+    label { display: block; font-size: 12.5px; font-weight: 700; color: #cbd5e1; margin-bottom: 6px; }
+    input[type="text"], input[type="number"], input[type="password"], textarea, select {
+      width: 100%; padding: 11px 14px; border-radius: 12px;
+      border: 1px solid rgba(148,163,184,0.25);
+      background: var(--bg-input); color: var(--text);
+      font-family: inherit; font-size: 14px; outline: none;
+    }
+    input:focus, textarea:focus, select:focus { border-color: var(--primary); }
+    textarea { resize: vertical; min-height: 76px; }
+    .form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 14px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 12px 20px; border-radius: 12px; border: none;
+      font-family: inherit; font-size: 14px; font-weight: 800;
+      cursor: pointer; transition: transform 0.14s, opacity 0.14s;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(95deg, var(--primary), #34d399);
+      color: #050b14; box-shadow: 0 10px 28px rgba(56,189,248,0.28);
+    }
+    .btn-accent {
+      background: linear-gradient(95deg, var(--accent), #fb923c);
+      color: #090d16; box-shadow: 0 10px 28px rgba(250,204,21,0.28);
+    }
+    .btn-ghost {
+      background: rgba(30,41,59,0.75); color: var(--text);
+      border: 1px solid rgba(148,163,184,0.28); font-weight: 600; padding: 9px 14px; font-size: 13px;
+    }
+    .scene-card, .seg-card {
+      background: rgba(8, 15, 30, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.2);
+      border-radius: 15px; padding: 15px 16px; margin-bottom: 12px;
+    }
+    .seg-card.disabled { opacity: 0.48; border-color: rgba(251, 113, 133, 0.25); }
+    .scene-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+      background: rgba(56,189,248,0.15); color: var(--primary);
+    }
+    .pill.ok { background: rgba(16,185,129,0.16); color: #34d399; }
+    .pill.warn { background: rgba(251,113,133,0.16); color: var(--rose); }
+    .dropzone {
+      border: 2px dashed rgba(56,189,248,0.42);
+      border-radius: 16px; padding: 26px 18px; text-align: center;
+      background: rgba(8,15,30,0.6); cursor: pointer; margin-bottom: 14px;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .dropzone:hover { border-color: var(--accent); background: rgba(15,25,48,0.75); }
+    .check-inline { display: flex; align-items: center; gap: 8px; font-size: 13.5px; cursor: pointer; }
+    .check-inline input { width: 17px; height: 17px; accent-color: var(--primary); }
+    .status-banner {
+      padding: 14px 16px; border-radius: 14px;
+      background: rgba(56,189,248,0.12); border: 1px solid rgba(56,189,248,0.35);
+      margin-bottom: 14px; font-size: 13.5px; display: none;
+    }
+    video.preview-player {
+      width: 100%; max-height: 440px; border-radius: 14px;
+      background: #020617; border: 1px solid rgba(148,163,184,0.2);
+    }
+    .proj-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 11px 13px; border-radius: 12px; background: rgba(8,14,28,0.78);
+      border: 1px solid rgba(148,163,184,0.15); margin-bottom: 8px;
+    }
+    .proj-item:hover { border-color: var(--primary); }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand-header">
+      <div class="brand-badge">▶</div>
+      <div class="brand-title">
+        <h1>Video Đồ Họa Studio Pro</h1>
+        <p>Đạo Diễn Motion Graphics Đa Cảnh · B-Roll Điện Ảnh · Hậu Kỳ Ghép Nối Video Quay Sẵn</p>
+      </div>
+    </div>
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchTab('ai')">🎬 Tạo Video Từ Ý Tưởng</button>
+      <button class="tab-btn" onclick="switchTab('footage')">✂️ Ghép & Dựng Video Quay Sẵn</button>
+      <button class="tab-btn" onclick="switchTab('brand')">🎨 Thương Hiệu & Cấu Hình API</button>
+    </div>
+  </header>
+
+  <main class="layout-grid">
+    <!-- CỘT TRÁI: BÀN ĐẠO DIỄN & DỰNG PHIM -->
+    <div>
+      <!-- TAB 1: AI MOTION STUDIO -->
+      <section id="tab-ai">
+        <div class="card">
+          <h2>✨ 1. Thiết Kế Kịch Bản & Phong Cách Studio</h2>
+          <p class="sub">AI Đạo Diễn tự chia 4–9 cảnh chuyển động (Hero, Biểu đồ nhảy số, Sơ đồ quy trình, Terminal, B-Roll điện ảnh) khớp từng từ giọng đọc.</p>
+
+          <div style="margin-bottom: 14px;">
+            <label>Chủ đề hoặc Nội dung Kịch bản bạn muốn làm video</label>
+            <textarea id="ai-topic" placeholder="Ví dụ: 5 bước tự động hóa báo cáo Excel mỗi sáng bằng Python & AI giúp dân văn phòng tiết kiệm 2 giờ mỗi ngày..."></textarea>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label>Phong cách Đạo diễn (Preset)</label>
+              <select id="ai-style"></select>
+            </div>
+            <div>
+              <label>Bảng màu Studio (Theme)</label>
+              <select id="ai-theme"></select>
+            </div>
+            <div>
+              <label>Khung hình & Thời lượng</label>
+              <div style="display:flex; gap:8px;">
+                <select id="ai-aspect" style="flex:1.2;">
+                  <option value="9:16">9:16 Dọc (Reels/TikTok)</option>
+                  <option value="16:9" selected>16:9 Ngang (YouTube)</option>
+                  <option value="1:1">1:1 Vuông (Feed)</option>
+                </select>
+                <input type="number" id="ai-duration" value="24" min="8" max="120" style="flex:0.8;" title="Thời lượng mục tiêu (giây)" />
+              </div>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label>Giọng thuyết minh Studio</label>
+              <select id="ai-voice"></select>
+            </div>
+            <div>
+              <label>Nhạc nền & Tự dìm nhạc (Ducking)</label>
+              <div style="display:flex; gap:6px;">
+                <select id="ai-bgm" style="flex:1;"></select>
+                <button type="button" class="btn btn-ghost" onclick="previewBgm('ai-bgm')" title="Nghe thử nhạc nền">🔊</button>
+              </div>
+            </div>
+            <div>
+              <label>Kiểu phụ đề chạy chữ</label>
+              <select id="ai-caption">
+                <option value="karaoke_glow">Karaoke Highlight Phát Sáng</option>
+                <option value="pop_hormozi">Pop Nổi Bật Kiểu Reels/Shorts</option>
+                <option value="editorial_clean">Phụ Đề Điện Ảnh Tinh Tế</option>
+                <option value="none">Ẩn Phụ Đề</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="display:flex; gap:12px; flex-wrap:wrap; margin-top:8px;">
+            <button id="btn-plan" class="btn btn-primary" onclick="generateStoryboard()">✨ 1. Lên Phân Cảnh Kịch Bản AI</button>
+            <button id="btn-direct-render" class="btn btn-accent" onclick="renderAiVideo()">🎬 Xuất Nhanh Video MP4 1080p</button>
+          </div>
+        </div>
+
+        <div id="storyboard-card" class="card hidden">
+          <div class="scene-head">
+            <h2>🎞️ 2. Bảng Phân Cảnh Trực Quan (Sửa Chữ / Đổi Kiểu Cảnh Tùy Ý)</h2>
+            <button class="btn btn-ghost" onclick="addBlankScene()">+ Thêm Cảnh</button>
+          </div>
+          <p class="sub">Bạn có thể chỉnh tiêu đề, câu thoại hoặc từ khóa tìm B-Roll tiếng Anh của từng cảnh trước khi bấm Xuất MP4.</p>
+          <div id="scenes-container"></div>
+          <div style="margin-top:16px;">
+            <button class="btn btn-accent" style="width:100%; padding:15px;" onclick="renderAiVideo()">🚀 Duyệt Phân Cảnh & Xuất Video Đồ Họa Studio MP4 (1080p)</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: SMART RAW VIDEO EDITOR -->
+      <section id="tab-footage" class="hidden">
+        <div class="card">
+          <h2>✂️ 1. Đưa Video Quay Sẵn Vào (Tự Cắt Khoảng Lặng, Bỏ Câu Nói Vấp & Ghép Mượt)</h2>
+          <p class="sub">Hỗ trợ nhiều clip quay điện thoại/máy ảnh rời rạc, hoặc <b>1 video quay mặt + 1 video quay màn hình demo phần mềm/code</b>.</p>
+
+          <div class="dropzone" onclick="document.getElementById('raw-files').click()">
+            <input type="file" id="raw-files" multiple accept="video/*,.mp4,.mov,.mkv,.webm" class="hidden" onchange="updateSelectedFilesLabel()" />
+            <div style="font-size:28px; margin-bottom:6px;">📂</div>
+            <div id="raw-files-label" style="font-weight:700; font-size:14.5px;">Bấm để chọn hoặc kéo thả 1 hay nhiều video quay sẵn (.mp4, .mov, .mkv)</div>
+            <div style="font-size:12px; color:var(--muted); margin-top:4px;">Mẹo: Đặt tên file có chữ <code>screen</code> hoặc <code>demo</code> nếu đó là video quay màn hình để tự ghép chia đôi / PiP!</div>
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <label>Hoặc dán đường dẫn file video có sẵn trên máy (mỗi dòng 1 đường dẫn — cực nhanh cho file nặng GB)</label>
+            <textarea id="raw-local-paths" style="min-height:58px; font-family:'JetBrains Mono',monospace; font-size:12.5px;" placeholder="D:\QuayVideo\phan_1.mp4&#10;D:\QuayVideo\man_hinh_demo.mp4"></textarea>
+          </div>
+
+          <div style="display:flex; gap:22px; flex-wrap:wrap; margin-bottom:16px;">
+            <label class="check-inline"><input type="checkbox" id="chk-trim-silence" checked /> Tự cắt khoảng nghỉ im lặng (&gt; 0.4s)</label>
+            <label class="check-inline"><input type="checkbox" id="chk-remove-retakes" checked /> Tự phát hiện & bỏ câu nói nháp lặp lại</label>
+          </div>
+
+          <button id="btn-analyze-clips" class="btn btn-primary" onclick="analyzeUploadedClips()">🔍 1. Phân Tích Giọng Nói & Dựng Bản Cắt Thô</button>
+        </div>
+
+        <div id="footage-editor-card" class="card hidden">
+          <h2>🎞️ 2. Cắt Ghép Bằng Văn Bản & Đắp Đồ Họa Hậu Kỳ</h2>
+          <p id="footage-stats" class="sub"></p>
+
+          <div class="form-row">
+            <div>
+              <label>Bố cục ghép hình (Layout)</label>
+              <select id="ft-layout"></select>
+            </div>
+            <div>
+              <label>Khung hình xuất</label>
+              <select id="ft-aspect">
+                <option value="9:16" selected>9:16 Dọc (Reels / TikTok / Shorts)</option>
+                <option value="16:9">16:9 Ngang (YouTube / Khóa Học)</option>
+                <option value="1:1">1:1 Vuông</option>
+              </select>
+            </div>
+            <div>
+              <label>Nhạc nền dìm tự động dưới giọng nói</label>
+              <div style="display:flex; gap:6px;">
+                <select id="ft-bgm" style="flex:1;"></select>
+                <button type="button" class="btn btn-ghost" onclick="previewBgm('ft-bgm')">🔊</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label>Tên diễn giả (Thẻ Lower-third đầu video)</label>
+              <input type="text" id="ft-speaker-title" placeholder="VD: Anh Lập Trình" />
+            </div>
+            <div>
+              <label>Chức danh / Kênh phụ</label>
+              <input type="text" id="ft-speaker-sub" placeholder="VD: Tự Động Hóa & AI Thực Chiến" />
+            </div>
+          </div>
+
+          <div style="display:flex; gap:20px; flex-wrap:wrap; margin-bottom:14px;">
+            <label class="check-inline"><input type="checkbox" id="chk-ft-broll" checked /> Tự chèn cảnh B-Roll minh họa xen kẽ (J/L-Cut)</label>
+            <label class="check-inline"><input type="checkbox" id="chk-ft-callouts" checked /> Tự bật thẻ đồ họa ý chính + SFX Pop/Whoosh</label>
+          </div>
+
+          <label style="margin-bottom:8px;">Danh sách câu nói đã bóc băng (Bỏ tích để cắt bỏ đoạn thừa · Bấm ▲/▼ để đổi thứ tự ghép):</label>
+          <div id="segments-container"></div>
+
+          <button class="btn btn-accent" style="width:100%; padding:15px; margin-top:12px;" onclick="renderFootageMontage()">🎬 2. Ghép Nối Mượt & Xuất Video Studio MP4 (1080p)</button>
+        </div>
+      </section>
+
+      <!-- TAB 3: BRAND KIT & API KEYS -->
+      <section id="tab-brand" class="hidden">
+        <div class="card">
+          <h2>🎨 Bộ Nhận Diện Thương Hiệu Cá Nhân (Brand Kit)</h2>
+          <p class="sub">Cài đặt 1 lần — tự động áp dụng Logo bo góc chuẩn tỷ lệ, bảng màu và lời kêu gọi riêng cho cả Web Studio lẫn lệnh Telegram <code>/videodohoa</code>.</p>
+
+          <div class="form-row">
+            <div>
+              <label>Tên thương hiệu / Tên kênh</label>
+              <input type="text" id="bk-name" placeholder="VD: Anh Lập Trình" />
+            </div>
+            <div>
+              <label>Website / Handle hiển thị cuối video</label>
+              <input type="text" id="bk-handle" placeholder="VD: anhlaptrinh.vn" />
+            </div>
+          </div>
+
+          <div style="margin-bottom:14px;">
+            <label>Câu kêu gọi hành động (CTA) mặc định ở cảnh kết</label>
+            <input type="text" id="bk-cta" placeholder="VD: Theo dõi kênh ngay để nhận giải pháp AI thực chiến mỗi ngày" />
+          </div>
+
+          <div class="form-row" style="align-items:end;">
+            <div>
+              <label>Tải lên Logo thương hiệu (PNG/JPG/SVG — Tự giữ nguyên tỷ lệ ngang/dọc, không méo)</label>
+              <input type="file" id="bk-logo-file" accept="image/*" onchange="uploadBrandAsset('logo')" />
+            </div>
+            <div>
+              <label>Vị trí gắn Logo</label>
+              <select id="bk-logo-pos">
+                <option value="top_left">Góc trên bên trái + Cảnh kết</option>
+                <option value="top_right">Góc trên bên phải + Cảnh kết</option>
+                <option value="outro_only">Chỉ hiện ở Cảnh kết (Outro)</option>
+                <option value="hidden">Tạm ẩn Logo</option>
+              </select>
+            </div>
+            <div>
+              <label>Chiều cao Logo (px) & Bo góc (px)</label>
+              <div style="display:flex; gap:8px;">
+                <input type="number" id="bk-logo-h" value="46" min="28" max="84" />
+                <input type="number" id="bk-logo-r" value="10" min="0" max="28" />
+              </div>
+            </div>
+          </div>
+
+          <div id="logo-preview-wrap" style="margin-bottom:14px; display:none; align-items:center; gap:12px;">
+            <span class="pill ok">✓ Đã lưu Logo thương hiệu:</span>
+            <img id="logo-preview-img" src="" alt="Brand Logo" style="height:46px; width:auto; object-fit:contain; border-radius:10px; background:rgba(255,255,255,0.08); padding:4px;" />
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label>Tải lên Nhạc nền riêng (.mp3 / .wav tùy chọn)</label>
+              <input type="file" id="bk-bgm-file" accept="audio/*" onchange="uploadBrandAsset('bgm')" />
+            </div>
+            <div>
+              <label>Âm lượng nhạc nền (0.05 – 0.35, tự động dìm khi có tiếng đọc)</label>
+              <input type="number" id="bk-bgm-vol" step="0.02" min="0" max="0.4" value="0.16" />
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>🔑 Kết Nối Kho Media & Giọng Đọc Cao Cấp (Lưu An Toàn Vào .env)</h2>
+          <p class="sub">Bỏ trống nếu muốn giữ nguyên Key cũ đã lưu. Điền thêm Pexels (miễn phí) và ElevenLabs sẽ mở khóa B-Roll Full HD & giọng đọc cảm xúc cao nhất.</p>
+          <div id="key-badges" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;"></div>
+
+          <div class="form-row">
+            <div>
+              <label>PEXELS_API_KEY (Tải Video B-Roll Full HD miễn phí)</label>
+              <input type="password" id="env-pexels" placeholder="Để trống nếu giữ nguyên..." />
+            </div>
+            <div>
+              <label>ELEVENLABS_API_KEY (Giọng eleven_v3 khớp từng từ)</label>
+              <input type="password" id="env-eleven" placeholder="Để trống nếu giữ nguyên..." />
+            </div>
+          </div>
+          <div class="form-row">
+            <div>
+              <label>OPENAI_API_KEY / Codex Router Key</label>
+              <input type="password" id="env-openai" placeholder="Để trống nếu giữ nguyên..." />
+            </div>
+            <div>
+              <label>OPENAI_BASE_URL (Tùy chọn 9Router / Codex URL)</label>
+              <input type="text" id="env-openai-url" placeholder="https://api.openai.com/v1" />
+            </div>
+          </div>
+          <div class="form-row">
+            <div>
+              <label>PIXABAY_API_KEY (Kho Video dự phòng)</label>
+              <input type="password" id="env-pixabay" placeholder="Để trống nếu giữ nguyên..." />
+            </div>
+            <div>
+              <label>ElevenLabs Voice ID ưu tiên</label>
+              <input type="text" id="bk-el-voice" placeholder="I17U3AyPj7ZvX0kSQB9n" />
+            </div>
+          </div>
+
+          <button class="btn btn-primary" onclick="saveBrandAndKeys()">💾 Lưu Trọn Bộ Brand Kit & Cấu Hình</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- CỘT PHẢI: MÀN HÌNH XEM TRƯỚC, TIẾN ĐỘ & THƯ VIỆN MP4 -->
+    <div>
+      <div class="card">
+        <h2>📽️ Màn Hình Thành Phẩm & Tiến Độ Kết Xuất</h2>
+        <p class="sub">Xem trực tiếp bản dựng Full HD kèm âm thanh đã hòa âm ngay khi hoàn tất.</p>
+
+        <div id="job-banner" class="status-banner"></div>
+        <audio id="bgm-audio-tester" controls class="hidden" style="width:100%; margin-bottom:12px;"></audio>
+
+        <div id="player-box">
+          <video id="main-player" class="preview-player" controls playsinline></video>
+          <div id="player-actions" style="display:flex; justify-content:space-between; align-items:center; margin-top:10px;">
+            <span id="player-caption" style="font-size:13px; color:var(--muted);">Chọn một dự án bên dưới hoặc xuất video mới để xem ngay.</span>
+            <a id="btn-download-mp4" href="#" class="btn btn-ghost hidden" download>⬇ Tải MP4</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="scene-head">
+          <h2>🗂️ Kho Video Đã Xuất Gần Đây</h2>
+          <button class="btn btn-ghost" onclick="loadProjects()">↻ Làm mới</button>
+        </div>
+        <div id="projects-list"></div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const SCENE_KINDS = [
+      { id: "hero_cinematic", label: "Mở Đầu Điện Ảnh (Hero Hook)" },
+      { id: "split_showcase", label: "Khung Trình Chiếu Đôi + Ý Chính" },
+      { id: "workflow_steps", label: "Sơ Đồ Quy Trình 3 Bước Động" },
+      { id: "metric_chart", label: "Số Liệu Nhảy Counter & Biểu Đồ" },
+      { id: "terminal_ui", label: "Cửa Sổ Lệnh / Tự Động Hóa" },
+      { id: "before_after", label: "Đối Chiếu Trước & Sau" },
+      { id: "broll_quote_focus", label: "B-Roll Toàn Cảnh & Câu Nhấn" },
+      { id: "cta_outro", label: "Cảnh Kết Thương Hiệu & CTA" },
+    ];
+
+    const STAGE_LABELS = {
+      "starting": "🚀 Đang khởi tạo dự án Studio...",
+      "planning": "🧠 AI Đạo Diễn đang thiết kế phân cảnh...",
+      "voice-and-visuals": "🎙️ Đang thu giọng đọc khớp chữ & tải B-Roll / Ảnh AI đa cảnh...",
+      "analyzing-footage": "🔍 Đang bóc băng giọng nói & lọc khoảng nghỉ trên video quay sẵn...",
+      "stitching-footage": "✂️ Đang cắt ghép mượt Punch-In Zoom & chuẩn hóa âm lượng...",
+      "enhancing-overlays": "✨ Đang chèn B-Roll xen kẽ & thẻ đồ họa điểm nhấn...",
+      "sound-design": "🎵 Đang hòa âm nhạc nền đa nhạc cụ, SFX & Auto-Ducking (-14 LUFS)...",
+      "render": "🎬 Đang kết xuất đồ họa Remotion Full HD 1080p...",
+    };
+
+    let currentScenes = [];
+    let currentFootageAnalysis = null;
+    let activePollTimer = null;
+
+    function switchTab(tab) {
+      ["ai", "footage", "brand"].forEach((t, idx) => {
+        document.getElementById("tab-" + t).classList.toggle("hidden", t !== tab);
+        document.querySelectorAll(".tab-btn")[idx].classList.toggle("active", t === tab);
+      });
+    }
+
+    function showBanner(msg, isError = false) {
+      const el = document.getElementById("job-banner");
+      el.style.display = "block";
+      el.style.borderColor = isError ? "rgba(251,113,133,0.55)" : "rgba(56,189,248,0.4)";
+      el.style.background = isError ? "rgba(251,113,133,0.14)" : "rgba(56,189,248,0.12)";
+      el.innerHTML = msg;
+    }
+
+    async function initStudio() {
+      const res = await fetch("/api/studio/meta");
+      const data = await res.json();
+      const fillSelect = (id, list, valKey = "id", lblKey = "label", selected = "") => {
+        const sel = document.getElementById(id);
+        sel.innerHTML = list.map(x => `<option value="${x[valKey]}" ${x[valKey] === selected ? "selected" : ""}>${x[lblKey]}</option>`).join("");
+      };
+      const bk = data.brandKit || {};
+      fillSelect("ai-style", data.styles || [], "id", "label", bk.stylePreset || "auto");
+      fillSelect("ai-theme", data.themes || [], "id", "label", bk.themeId || "cyber_tech");
+      fillSelect("ai-voice", data.voices || [], "id", "label", bk.voiceProvider || "piper_quang_huy");
+      fillSelect("ai-bgm", data.bgmMoods || [], "id", "label", bk.bgmMood || "auto");
+      fillSelect("ft-bgm", (data.bgmMoods || []).filter(m => m.id !== "auto"), "id", "label", "tech_pulse");
+      fillSelect("ft-layout", data.footageLayouts || [], "id", "label", "cutaway");
+      document.getElementById("ai-caption").value = bk.captionStyle || "karaoke_glow";
+
+      document.getElementById("bk-name").value = bk.brandName || "";
+      document.getElementById("bk-handle").value = bk.channelHandle || "";
+      document.getElementById("bk-cta").value = bk.defaultCta || "";
+      document.getElementById("bk-logo-pos").value = bk.logoPosition || "top_left";
+      document.getElementById("bk-logo-h").value = bk.logoHeight || 46;
+      document.getElementById("bk-logo-r").value = bk.logoCornerRadius ?? 10;
+      document.getElementById("bk-bgm-vol").value = bk.bgmVolume ?? 0.16;
+      document.getElementById("bk-el-voice").value = bk.elevenlabsVoiceId || "I17U3AyPj7ZvX0kSQB9n";
+      document.getElementById("env-openai-url").value = (data.baseUrls && data.baseUrls.OPENAI_BASE_URL) || "";
+
+      if (bk.logoFile) {
+        document.getElementById("logo-preview-wrap").style.display = "flex";
+        document.getElementById("logo-preview-img").src = "/api/studio/brand-logo?t=" + Date.now();
+      }
+      renderKeyBadges(data.configuredKeys || {});
+      await loadProjects(true);
+    }
+
+    function renderKeyBadges(keys) {
+      const wrap = document.getElementById("key-badges");
+      wrap.innerHTML = Object.entries(keys).map(([k, ok]) =>
+        `<span class="pill ${ok ? 'ok' : ''}">${ok ? '✓' : '○'} ${k}</span>`
+      ).join("");
+    }
+
+    function previewBgm(selectId) {
+      let mood = document.getElementById(selectId).value;
+      if (mood === "auto") mood = "tech_pulse";
+      if (mood === "none") return;
+      const audio = document.getElementById("bgm-audio-tester");
+      audio.classList.remove("hidden");
+      audio.src = "/api/studio/bgm-preview/" + encodeURIComponent(mood) + "?t=" + Date.now();
+      audio.play().catch(() => {});
+    }
+
+    async function generateStoryboard() {
+      const topic = document.getElementById("ai-topic").value.trim();
+      if (!topic) return showBanner("⚠️ Vui lòng nhập chủ đề hoặc kịch bản trước khi lên phân cảnh.", true);
+      const btn = document.getElementById("btn-plan");
+      btn.disabled = true;
+      showBanner("🧠 AI Đạo Diễn đang thiết kế phân cảnh chi tiết cho chủ đề của anh...");
+      try {
+        const res = await fetch("/api/studio/plan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            topic,
+            duration: Number(document.getElementById("ai-duration").value || 24),
+            aspectRatio: document.getElementById("ai-aspect").value,
+            stylePreset: document.getElementById("ai-style").value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Lỗi tạo phân cảnh");
+        currentScenes = (data.plan && data.plan.scenes) || [];
+        renderScenesEditor();
+        document.getElementById("storyboard-card").classList.remove("hidden");
+        showBanner(`✅ Đã tạo ${currentScenes.length} phân cảnh Studio! Anh có thể xem/chỉnh bên trái rồi bấm Xuất Video MP4.`);
+      } catch (e) {
+        showBanner("❌ " + e.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function renderScenesEditor() {
+      const box = document.getElementById("scenes-container");
+      box.innerHTML = currentScenes.map((sc, i) => `
+        <div class="scene-card">
+          <div class="scene-head">
+            <span class="pill">Cảnh 0${i + 1}</span>
+            <select style="width:auto; padding:6px 10px; font-size:12.5px;" onchange="currentScenes[${i}].kind=this.value">
+              ${SCENE_KINDS.map(k => `<option value="${k.id}" ${k.id === sc.kind ? "selected" : ""}>${k.label}</option>`).join("")}
+            </select>
+            ${currentScenes.length > 2 ? `<button class="btn btn-ghost" onclick="removeScene(${i})">✕</button>` : ""}
+          </div>
+          <div class="form-row" style="margin-bottom:8px;">
+            <div>
+              <label>Tiêu đề chính trên màn hình</label>
+              <input type="text" value="${escapeAttr(sc.headline || '')}" oninput="currentScenes[${i}].headline=this.value" />
+            </div>
+            <div>
+              <label>Cụm từ nhấn màu nổi bật</label>
+              <input type="text" value="${escapeAttr(sc.highlight || '')}" oninput="currentScenes[${i}].highlight=this.value" />
+            </div>
+          </div>
+          <div style="margin-bottom:8px;">
+            <label>Lời thoại giọng đọc của cảnh này</label>
+            <textarea style="min-height:54px;" oninput="currentScenes[${i}].narration=this.value">${escapeHtml(sc.narration || '')}</textarea>
+          </div>
+          <div>
+            <label>Từ khóa tìm Video B-Roll tiếng Anh (Pexels / Pixabay)</label>
+            <input type="text" value="${escapeAttr(sc.brollQuery || '')}" oninput="currentScenes[${i}].brollQuery=this.value" />
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function addBlankScene() {
+      currentScenes.splice(Math.max(1, currentScenes.length - 1), 0, {
+        id: "sc_" + Date.now(),
+        kind: "split_showcase",
+        eyebrow: "ĐIỂM NHẤN MỚI",
+        headline: "Tiêu đề phân cảnh bổ sung",
+        highlight: "Hiệu quả cao",
+        narration: "Nội dung thuyết minh cho phân cảnh mới này.",
+        brollQuery: "modern digital technology workflow",
+      });
+      renderScenesEditor();
+    }
+
+    function removeScene(idx) {
+      currentScenes.splice(idx, 1);
+      renderScenesEditor();
+    }
+
+    async function renderAiVideo() {
+      const topic = document.getElementById("ai-topic").value.trim() || "Video Đồ Họa Studio Pro";
+      const payload = {
+        mode: "ai_studio_pro",
+        topic,
+        requestedDuration: Number(document.getElementById("ai-duration").value || 24),
+        aspectRatio: document.getElementById("ai-aspect").value,
+        stylePreset: document.getElementById("ai-style").value,
+        themeId: document.getElementById("ai-theme").value,
+        voiceProvider: document.getElementById("ai-voice").value,
+        bgmMood: document.getElementById("ai-bgm").value,
+        captionStyle: document.getElementById("ai-caption").value,
+        scenes: currentScenes.length >= 2 ? currentScenes : undefined,
+      };
+      await triggerRenderJob(payload);
+    }
+
+    function updateSelectedFilesLabel() {
+      const files = document.getElementById("raw-files").files;
+      const lbl = document.getElementById("raw-files-label");
+      if (files && files.length > 0) {
+        lbl.textContent = `Đã chọn ${files.length} video: ` + Array.from(files).map(f => f.name).join(", ");
+      }
+    }
+
+    async function analyzeUploadedClips() {
+      const files = document.getElementById("raw-files").files;
+      const localPaths = document.getElementById("raw-local-paths").value.trim();
+      if ((!files || files.length === 0) && !localPaths) {
+        return showBanner("⚠️ Vui lòng chọn ít nhất 1 file video quay sẵn hoặc dán đường dẫn file trên máy.", true);
+      }
+      const fd = new FormData();
+      if (files) {
+        for (const f of files) fd.append("files", f);
+      }
+      fd.append("localPaths", localPaths);
+      fd.append("trimSilence", document.getElementById("chk-trim-silence").checked ? "true" : "false");
+      fd.append("removeRetakes", document.getElementById("chk-remove-retakes").checked ? "true" : "false");
+
+      const btn = document.getElementById("btn-analyze-clips");
+      btn.disabled = true;
+      showBanner("🔍 Đang bóc băng tiếng Việt, cắt khoảng lặng & phát hiện câu nói lặp trên các video quay sẵn...");
+      try {
+        const res = await fetch("/api/studio/upload-clips", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Lỗi phân tích video");
+        currentFootageAnalysis = data.analysis;
+        document.getElementById("ft-layout").value = currentFootageAnalysis.suggestedLayout || "cutaway";
+        document.getElementById("footage-stats").innerHTML =
+          `Đã nhận <b>${currentFootageAnalysis.clips.length} file</b> · Gốc <b>${currentFootageAnalysis.rawDurationSec}s</b> ➔ Sau cắt gọt thông minh còn <b>${currentFootageAnalysis.editedDurationSec}s</b> (đã lược bỏ <b>${currentFootageAnalysis.savedSeconds}s</b> khoảng chết & câu vấp).`;
+        renderSegmentsEditor();
+        document.getElementById("footage-editor-card").classList.remove("hidden");
+        showBanner("✅ Đã bóc băng & cắt thô xong! Anh kiểm tra danh sách câu nói bên trái rồi bấm Xuất MP4.");
+      } catch (e) {
+        showBanner("❌ " + e.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function renderSegmentsEditor() {
+      if (!currentFootageAnalysis) return;
+      const segs = currentFootageAnalysis.segments || [];
+      const box = document.getElementById("segments-container");
+      box.innerHTML = segs.map((s, idx) => `
+        <div class="seg-card ${s.enabled ? '' : 'disabled'}">
+          <div class="scene-head">
+            <label class="check-inline" style="margin:0;">
+              <input type="checkbox" ${s.enabled ? "checked" : ""} onchange="toggleSegment(${idx}, this.checked)" />
+              <span class="pill">${escapeHtml(s.clipName)} · ${s.startSec.toFixed(1)}s–${s.endSec.toFixed(1)}s</span>
+              ${s.dropReason ? `<span class="pill warn">${escapeHtml(s.dropReason)}</span>` : ""}
+            </label>
+            <div style="display:flex; gap:5px;">
+              <button class="btn btn-ghost" style="padding:4px 9px;" onclick="moveSegment(${idx}, -1)">▲</button>
+              <button class="btn btn-ghost" style="padding:4px 9px;" onclick="moveSegment(${idx}, 1)">▼</button>
+            </div>
+          </div>
+          <input type="text" value="${escapeAttr(s.text || '')}" placeholder="(Đoạn hình ảnh / chỉnh phụ đề tại đây)" oninput="currentFootageAnalysis.segments[${idx}].text=this.value" />
+        </div>
+      `).join("");
+    }
+
+    function toggleSegment(idx, checked) {
+      currentFootageAnalysis.segments[idx].enabled = checked;
+      renderSegmentsEditor();
+    }
+
+    function moveSegment(idx, dir) {
+      const segs = currentFootageAnalysis.segments;
+      const target = idx + dir;
+      if (target < 0 || target >= segs.length) return;
+      const tmp = segs[idx];
+      segs[idx] = segs[target];
+      segs[target] = tmp;
+      renderSegmentsEditor();
+    }
+
+    async function renderFootageMontage() {
+      if (!currentFootageAnalysis) return;
+      const clipPaths = (currentFootageAnalysis.clips || []).map(c => c.path);
+      const payload = {
+        mode: "footage_montage",
+        topic: "Hậu kỳ Video Quay Sẵn (" + clipPaths.length + " clip)",
+        aspectRatio: document.getElementById("ft-aspect").value,
+        layout: document.getElementById("ft-layout").value,
+        bgmMood: document.getElementById("ft-bgm").value,
+        speakerTitle: document.getElementById("ft-speaker-title").value.trim(),
+        speakerSubtitle: document.getElementById("ft-speaker-sub").value.trim(),
+        enableBroll: document.getElementById("chk-ft-broll").checked,
+        enableCallouts: document.getElementById("chk-ft-callouts").checked,
+        clips: clipPaths,
+        segments: currentFootageAnalysis.segments,
+      };
+      await triggerRenderJob(payload);
+    }
+
+    async function triggerRenderJob(payload) {
+      if (activePollTimer) clearInterval(activePollTimer);
+      showBanner("🚀 Đang gửi lệnh xuất Video Đồ Họa Studio 1080p...");
+      try {
+        const res = await fetch("/api/studio/render", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Không khởi chạy được tiến trình dựng");
+        const jobId = data.jobId;
+        activePollTimer = setInterval(async () => {
+          try {
+            const stRes = await fetch("/api/studio/job/" + encodeURIComponent(jobId));
+            const st = await stRes.json();
+            if (st.state === "running") {
+              showBanner(STAGE_LABELS[st.stage] || ("⏳ Đang xử lý: " + st.stage));
+            } else if (st.state === "done") {
+              clearInterval(activePollTimer);
+              showBanner(`🎉 Hoàn tất xuất MP4 (${st.resolution} · ${st.duration_seconds}s · ${st.voice || 'Studio'})!`);
+              playVideoInViewer(st.videoUrl, `${st.topic} (${st.duration_seconds}s)`);
+              loadProjects();
+            } else if (st.state === "failed") {
+              clearInterval(activePollTimer);
+              showBanner("❌ Lỗi kết xuất: " + (st.error || "Không xác định"), true);
+            }
+          } catch (_) {}
+        }, 1800);
+      } catch (e) {
+        showBanner("❌ " + e.message, true);
+      }
+    }
+
+    function playVideoInViewer(url, label) {
+      const player = document.getElementById("main-player");
+      player.src = url + "?t=" + Date.now();
+      player.play().catch(() => {});
+      document.getElementById("player-caption").textContent = label;
+      const dl = document.getElementById("btn-download-mp4");
+      dl.href = url + "?download=1";
+      dl.classList.remove("hidden");
+    }
+
+    async function loadProjects(loadFirst = false) {
+      const res = await fetch("/api/studio/projects");
+      const data = await res.json();
+      const list = data.projects || [];
+      const box = document.getElementById("projects-list");
+      if (list.length === 0) {
+        box.innerHTML = `<p style="font-size:13px; color:var(--muted);">Chưa có video nào được xuất.</p>`;
+        return;
+      }
+      box.innerHTML = list.map(p => `
+        <div class="proj-item">
+          <div style="min-width:0;">
+            <div style="font-weight:700; font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.title)}</div>
+            <div style="font-size:11.5px; color:var(--muted);">${p.durationSec}s · ${p.sizeMb} MB · <code>${p.jobId}</code></div>
+          </div>
+          <div style="display:flex; gap:6px; flex-shrink:0;">
+            <button class="btn btn-ghost" onclick="playVideoInViewer('${p.videoUrl}', '${escapeAttr(p.title)}')">▶ Xem</button>
+            <a class="btn btn-ghost" href="${p.videoUrl}?download=1" style="text-decoration:none;">⬇</a>
+          </div>
+        </div>
+      `).join("");
+      if (loadFirst && list[0] && !document.getElementById("main-player").getAttribute("src")) {
+        playVideoInViewer(list[0].videoUrl, list[0].title);
+      }
+    }
+
+    async function uploadBrandAsset(kind) {
+      const inp = document.getElementById(kind === "logo" ? "bk-logo-file" : "bk-bgm-file");
+      if (!inp.files || !inp.files[0]) return;
+      const fd = new FormData();
+      fd.append("kind", kind);
+      fd.append("file", inp.files[0]);
+      const res = await fetch("/api/studio/brand-upload", { method: "POST", body: fd });
+      const data = await res.json();
+      if (res.ok) {
+        if (kind === "logo") {
+          document.getElementById("logo-preview-wrap").style.display = "flex";
+          document.getElementById("logo-preview-img").src = "/api/studio/brand-logo?t=" + Date.now();
+        }
+        showBanner("✅ Đã tải lên và lưu " + (kind === "logo" ? "Logo thương hiệu" : "Nhạc nền riêng") + " thành công!");
+      }
+    }
+
+    async function saveBrandAndKeys() {
+      const payload = {
+        brandName: document.getElementById("bk-name").value.trim(),
+        channelHandle: document.getElementById("bk-handle").value.trim(),
+        defaultCta: document.getElementById("bk-cta").value.trim(),
+        logoPosition: document.getElementById("bk-logo-pos").value,
+        logoHeight: Number(document.getElementById("bk-logo-h").value || 46),
+        logoCornerRadius: Number(document.getElementById("bk-logo-r").value || 10),
+        bgmVolume: Number(document.getElementById("bk-bgm-vol").value || 0.16),
+        elevenlabsVoiceId: document.getElementById("bk-el-voice").value.trim(),
+        themeId: document.getElementById("ai-theme").value,
+        stylePreset: document.getElementById("ai-style").value,
+        voiceProvider: document.getElementById("ai-voice").value,
+        bgmMood: document.getElementById("ai-bgm").value,
+        captionStyle: document.getElementById("ai-caption").value,
+        apiKeys: {
+          PEXELS_API_KEY: document.getElementById("env-pexels").value.trim(),
+          ELEVENLABS_API_KEY: document.getElementById("env-eleven").value.trim(),
+          OPENAI_API_KEY: document.getElementById("env-openai").value.trim(),
+          OPENAI_BASE_URL: document.getElementById("env-openai-url").value.trim(),
+          PIXABAY_API_KEY: document.getElementById("env-pixabay").value.trim(),
+        },
+      };
+      const res = await fetch("/api/studio/brand-kit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        renderKeyBadges(data.configuredKeys || {});
+        ["env-pexels", "env-eleven", "env-openai", "env-pixabay"].forEach(id => document.getElementById(id).value = "");
+        showBanner("💾 Đã lưu toàn bộ Brand Kit & cấu hình API thành công!");
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+    function escapeAttr(s) {
+      return escapeHtml(s).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+
+    initStudio();
+  </script>
+</body>
+</html>

@@ -1,0 +1,317 @@
+"""Studio Media Harvester: Parallel HD Stock B-Roll (Pexels / Pixabay) & Multi-Scene AI Visual Generator."""
+
+from __future__ import annotations
+
+import base64
+import concurrent.futures
+import hashlib
+import json
+import shutil
+import subprocess
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+
+def _normalize_broll_clip(raw_mp4: Path, out_mp4: Path, aspect: str, duration_sec: float) -> bool:
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    w, h = (720, 1280) if aspect == "9:16" else ((1080, 1080) if aspect == "1:1" else (1280, 720))
+    clip_len = max(2.5, min(14.0, float(duration_sec) + 1.2))
+    vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30"
+    res = subprocess.run(
+        [
+            "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+            "-i", str(raw_mp4),
+            "-t", f"{clip_len:.2f}",
+            "-vf", vf,
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+            "-pix_fmt", "yuv420p", "-r", "30", "-g", "30", "-keyint_min", "30",
+            "-movflags", "+faststart", "-an",
+            str(out_mp4),
+        ],
+        capture_output=True,
+        timeout=90,
+        stdin=subprocess.DEVNULL,
+    )
+    return res.returncode == 0 and out_mp4.is_file() and out_mp4.stat().st_size > 12_000
+
+
+def _search_pexels_video(query: str, api_key: str, aspect: str, used_ids: set[str]) -> str:
+    if not api_key or not query.strip():
+        return ""
+    orientation = "portrait" if aspect == "9:16" else ("square" if aspect == "1:1" else "landscape")
+    qs = urllib.parse.urlencode({"query": query.strip(), "per_page": 8, "orientation": orientation, "size": "medium"})
+    req = urllib.request.Request(
+        f"https://api.pexels.com/videos/search?{qs}",
+        headers={"Authorization": api_key.strip(), "User-Agent": "EmTroLy-StudioPro/2.0"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        for vid in data.get("videos") or []:
+            vid_id = f"pexels:{vid.get('id')}"
+            if vid_id in used_ids:
+                continue
+            files = [
+                f for f in (vid.get("video_files") or [])
+                if str(f.get("file_type") or "").startswith("video/mp4") and f.get("link")
+            ]
+            if not files:
+                continue
+            # Prefer ~720p-1080p MP4 for crisp quality without slow 4K downloads
+            files.sort(key=lambda f: abs(max(int(f.get("width") or 0), int(f.get("height") or 0)) - 1280))
+            used_ids.add(vid_id)
+            return str(files[0]["link"])
+    except Exception:
+        pass
+    return ""
+
+
+def _search_pixabay_video(query: str, api_key: str, used_ids: set[str]) -> str:
+    if not api_key or not query.strip():
+        return ""
+    qs = urllib.parse.urlencode({"key": api_key.strip(), "q": query.strip()[:90], "per_page": 8, "safesearch": "true"})
+    req = urllib.request.Request(
+        f"https://pixabay.com/api/videos/?{qs}",
+        headers={"User-Agent": "EmTroLy-StudioPro/2.0"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        for hit in data.get("hits") or []:
+            hid = f"pixabay:{hit.get('id')}"
+            if hid in used_ids:
+                continue
+            vids = hit.get("videos") or {}
+            chosen = (vids.get("medium") or vids.get("large") or vids.get("small") or {}).get("url")
+            if chosen:
+                used_ids.add(hid)
+                return str(chosen)
+    except Exception:
+        pass
+    return ""
+
+
+def _search_pexels_photo(query: str, api_key: str, aspect: str, used_ids: set[str]) -> str:
+    if not api_key or not query.strip():
+        return ""
+    orientation = "portrait" if aspect == "9:16" else ("square" if aspect == "1:1" else "landscape")
+    qs = urllib.parse.urlencode({"query": query.strip(), "per_page": 6, "orientation": orientation})
+    req = urllib.request.Request(
+        f"https://api.pexels.com/v1/search?{qs}",
+        headers={"Authorization": api_key.strip(), "User-Agent": "EmTroLy-StudioPro/2.0"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=18) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        for ph in data.get("photos") or []:
+            pid = f"pexels-img:{ph.get('id')}"
+            if pid in used_ids:
+                continue
+            src = ph.get("src") or {}
+            url = src.get("large2x") or src.get("large") or src.get("original")
+            if url:
+                used_ids.add(pid)
+                return str(url)
+    except Exception:
+        pass
+    return ""
+
+
+def fetch_broll_clip(
+    query: str,
+    aspect: str,
+    duration_sec: float,
+    out_mp4: Path,
+    env_vars: dict[str, str],
+    used_ids: set[str],
+) -> bool:
+    pexels_key = (env_vars.get("PEXELS_API_KEY") or "").strip()
+    pixabay_key = (env_vars.get("PIXABAY_API_KEY") or "").strip()
+    url = _search_pexels_video(query, pexels_key, aspect, used_ids)
+    if not url and pixabay_key:
+        url = _search_pixabay_video(query, pixabay_key, used_ids)
+    if not url:
+        return False
+
+    raw_tmp = out_mp4.with_suffix(".raw.mp4")
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "EmTroLy-StudioPro/2.0"})
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            raw_tmp.parent.mkdir(parents=True, exist_ok=True)
+            raw_tmp.write_bytes(resp.read())
+        ok = _normalize_broll_clip(raw_tmp, out_mp4, aspect, duration_sec)
+        raw_tmp.unlink(missing_ok=True)
+        return ok
+    except Exception:
+        raw_tmp.unlink(missing_ok=True)
+        return False
+
+
+def generate_scene_image(
+    prompt_en: str,
+    fallback_query: str,
+    aspect: str,
+    out_jpg: Path,
+    ai_cfg: dict[str, str] | None,
+    env_vars: dict[str, str],
+    used_ids: set[str],
+) -> bool:
+    """Generate crisp scene illustration via AI Image API, falling back to Pexels HD photo if needed."""
+    out_jpg.parent.mkdir(parents=True, exist_ok=True)
+
+    # 1. Try AI Image API (Codex / 9Router / OpenAI) with SHA-256 disk cache
+    if ai_cfg and ai_cfg.get("api_key") and prompt_en.strip():
+        size = "1024x1024" if aspect in ("9:16", "1:1") else "1536x1024"
+        base_url = ai_cfg["base_url"].rstrip("/")
+        full_prompt = (
+            f"{prompt_en.strip()}. Studio editorial lighting, rich contrast, clean composition, "
+            "strictly no text, no words, no letters, no watermark."
+        )
+        cache_dir = out_jpg.parent.parent.parent.parent / ".cache" / "images"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        ck = hashlib.sha256(json.dumps(["studio-pro-v2", size, full_prompt]).encode("utf-8")).hexdigest()[:24]
+        cached_jpg = cache_dir / f"{ck}.jpg"
+        if cached_jpg.is_file() and cached_jpg.stat().st_size > 2500:
+            shutil.copy2(cached_jpg, out_jpg)
+            return True
+
+        for model in (ai_cfg.get("image_model") or "cx/gpt-image-2", "gpt-image-1"):
+            payload = {"model": model, "prompt": full_prompt, "n": 1, "size": size}
+            req = urllib.request.Request(
+                f"{base_url}/images/generations",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {ai_cfg['api_key']}",
+                    "Content-Type": "application/json",
+                    "User-Agent": "EmTroLy-OpenMontageStudio/2.0",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=180) as resp:
+                    body = json.loads(resp.read().decode("utf-8", errors="replace"))
+                item = ((body.get("data") or [{}])[0]) or {}
+                raw: bytes | None = None
+                if item.get("b64_json"):
+                    raw = base64.b64decode(item["b64_json"])
+                elif item.get("url"):
+                    img_req = urllib.request.Request(str(item["url"]), headers={"User-Agent": "EmTroLy-OpenMontageStudio/2.0"})
+                    with urllib.request.urlopen(img_req, timeout=60) as img_resp:
+                        raw = img_resp.read()
+                if raw and len(raw) > 2000:
+                    tmp_img = out_jpg.with_suffix(".rawimg")
+                    tmp_img.write_bytes(raw)
+                    scale_expr = "scale=960:-2" if aspect in ("9:16", "1:1") else "scale=1280:-2"
+                    subprocess.run(
+                        ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(tmp_img), "-vf", scale_expr, "-q:v", "3", str(out_jpg)],
+                        check=False,
+                        timeout=30,
+                        stdin=subprocess.DEVNULL,
+                    )
+                    tmp_img.unlink(missing_ok=True)
+                    if out_jpg.is_file() and out_jpg.stat().st_size > 2000:
+                        shutil.copy2(out_jpg, cached_jpg)
+                        return True
+            except Exception:
+                continue
+
+    # 2. Fallback to Pexels high-res photography if configured
+    pexels_key = (env_vars.get("PEXELS_API_KEY") or "").strip()
+    if pexels_key and fallback_query.strip():
+        photo_url = _search_pexels_photo(fallback_query, pexels_key, aspect, used_ids)
+        if photo_url:
+            try:
+                req = urllib.request.Request(photo_url, headers={"User-Agent": "EmTroLy-StudioPro/2.0"})
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    tmp_img = out_jpg.with_suffix(".pximg")
+                    tmp_img.write_bytes(resp.read())
+                scale_expr = "scale=900:-2" if aspect == "9:16" else "scale=1280:-2"
+                subprocess.run(
+                    ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(tmp_img), "-vf", scale_expr, "-q:v", "3", str(out_jpg)],
+                    check=False,
+                    timeout=30,
+                    stdin=subprocess.DEVNULL,
+                )
+                tmp_img.unlink(missing_ok=True)
+                return out_jpg.is_file() and out_jpg.stat().st_size > 2000
+            except Exception:
+                pass
+    return False
+
+
+def harvest_scene_visuals(
+    scenes: list[dict[str, Any]],
+    scene_durations: list[float],
+    aspect: str,
+    public_dir: Path,
+    ai_cfg: dict[str, str] | None,
+    env_vars: dict[str, str],
+) -> list[dict[str, Any]]:
+    """Harvest B-Roll MP4s and/or AI Scene Images across scenes in parallel so 100% of visual scenes pop."""
+    public_dir.mkdir(parents=True, exist_ok=True)
+    used_ids: set[str] = set()
+    has_stock_keys = bool((env_vars.get("PEXELS_API_KEY") or "").strip() or (env_vars.get("PIXABAY_API_KEY") or "").strip())
+
+    # Pre-assign media tasks so stock B-roll IDs don't collide across threads
+    tasks: list[tuple[int, str, str, str, float]] = []
+    ai_img_budget = 4  # Up to 4 bespoke AI scene visuals in parallel for fast turnaround
+    ai_used = 0
+
+    for idx, sc in enumerate(scenes):
+        dur = scene_durations[idx] if idx < len(scene_durations) else 4.0
+        archetype = str(sc.get("kind") or "split_showcase")
+        query_en = str(sc.get("brollQuery") or sc.get("visualQuery") or "modern technology workspace").strip()
+        img_prompt = str(sc.get("imagePrompt") or "").strip()
+
+        # Decide optimal visual layer per scene
+        prefer_broll = has_stock_keys and (
+            sc.get("preferBroll") is True
+            or archetype in ("hero_cinematic", "broll_quote_focus", "before_after")
+            or (idx % 2 == 1)
+        )
+        if prefer_broll:
+            tasks.append((idx, "broll_then_img", query_en, img_prompt, dur))
+        elif ai_used < ai_img_budget and img_prompt:
+            ai_used += 1
+            tasks.append((idx, "img_then_broll", query_en, img_prompt, dur))
+        elif has_stock_keys:
+            tasks.append((idx, "broll_only", query_en, img_prompt, dur))
+        elif ai_used < ai_img_budget + 2 and img_prompt:
+            ai_used += 1
+            tasks.append((idx, "img_only", query_en, img_prompt, dur))
+
+    def _worker(item: tuple[int, str, str, str, float]) -> tuple[int, str, str]:
+        idx, mode, q_en, p_en, dur = item
+        vid_name = f"broll_{idx + 1}.mp4"
+        img_name = f"visual_{idx + 1}.jpg"
+        vid_path = public_dir / vid_name
+        img_path = public_dir / img_name
+
+        if mode in ("broll_then_img", "broll_only"):
+            if fetch_broll_clip(q_en, aspect, dur, vid_path, env_vars, used_ids):
+                return idx, "video", vid_name
+            if mode == "broll_then_img" and p_en:
+                if generate_scene_image(p_en, q_en, aspect, img_path, ai_cfg, env_vars, used_ids):
+                    return idx, "image", img_name
+        elif mode in ("img_then_broll", "img_only"):
+            if generate_scene_image(p_en, q_en, aspect, img_path, ai_cfg, env_vars, used_ids):
+                return idx, "image", img_name
+            if mode == "img_then_broll" and has_stock_keys:
+                if fetch_broll_clip(q_en, aspect, dur, vid_path, env_vars, used_ids):
+                    return idx, "video", vid_name
+        return idx, "none", ""
+
+    enriched = [dict(s) for s in scenes]
+    if tasks:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            for idx, media_kind, fname in pool.map(_worker, tasks):
+                if media_kind == "video":
+                    enriched[idx]["videoFile"] = fname
+                elif media_kind == "image":
+                    enriched[idx]["imageFile"] = fname
+                    img_file = public_dir / fname
+                    if img_file.is_file() and img_file.stat().st_size < 450_000:
+                        enriched[idx]["imageDataUrl"] = "data:image/jpeg;base64," + base64.b64encode(img_file.read_bytes()).decode("ascii")
+    return enriched

@@ -1,7 +1,7 @@
 {
   "id": "openmontage-video",
   "name": "Video Đồ Họa Studio",
-  "description": "Tạo video đồ họa chuyển động 4 cảnh chuẩn Studio Full HD (giọng Piper Quang Huy) ngay trong Telegram.",
+  "description": "Tạo video đồ họa chuyển động đa cảnh Studio Pro & biên tập ghép nối video quay sẵn Full HD (mặc định giọng Piper Quang Huy) ngay trong Telegram.",
   "commandAliases": [
     {"name": "openmontage", "kind": "runtime-slash"},
     {"name": "videodohoa", "kind": "runtime-slash"}
