@@ -19,25 +19,25 @@ const execFileAsync = promisify(execFile);
 
 const MIB = 1024 ** 2;
 const FILE_LIMIT = 49 * MIB;
-const ATTACH_TTL = 30 * 60 * 1000;
+const ATTACH_TTL = 45 * 60 * 1000;
 const DELIVERY_TTL = 2 * 60 * 60 * 1000;
 const APPROVAL_TTL = 2 * 60 * 60 * 1000;
 const ID = /^[0-9a-f]{32}$/;
 const PENDING = /^([0-9a-f]{64})\.([0-9a-f]{32})(\.storyboard)?\.pending$/;
 const tgId = (v) => /^(?:telegram:)?(?:user:|direct:)?([1-9]\d*)$/.exec(String(v ?? "").trim())?.[1];
 const KEEP_ORIGINAL = /\b(?:giu (?:nguyen )?(?:giong|tieng)(?: noi)? goc|giu (?:nguyen )?nguoi (?:that|dan) trong clip)\b/;
+const FORCE_AI_PRESENTER = /\b(?:thay\s+bang\s+(?:mc|nguoi\s+dan)\s+(?:ao|ai)|dung\s+(?:mc|nguoi\s+dan)\s+(?:ao|ai)\s+thay|tao\s+(?:mot\s+)?(?:nguoi\s+dan|mc)\s+(?:ao|ai)\s+moi|khong\s+giu\s+(?:nguoi\s+that|giong\s+goc))\b/;
 
 const help =
-  "🎙️ Video Người Dẫn AI (AI Hiểu Ngữ Cảnh Tự Nhiên · 1080×1920 Full HD · Giọng Quang Huy)\n" +
-  "• Nhắn nhanh: /mcvideo 20s chia sẻ 3 mẹo làm việc hiệu quả với AI\n" +
-  "• Hoặc nhắn tự nhiên: Dùng Video Người Dẫn AI tạo video 20 giây chia sẻ 3 mẹo tự học\n" +
-  "• Duyệt linh hoạt bằng ngôn ngữ tự nhiên: “A duyệt nhé”, “Rút gọn câu 2 rồi làm luôn”, “Xong chưa em?”, hoặc “Chuyển sang Video Đồ Họa”\n" +
-  "• Có thể gửi ảnh người dẫn hoặc clip thô kèm yêu cầu tự nhiên.";
+  "🎙️ Video Người Dẫn AI (Ưu tiên #1 Video tự quay Studio Pro · AI Ngữ Cảnh · 1080×1920 Full HD · Giọng Quang Huy)\n" +
+  "• Ưu tiên #1 Video tự quay: Anh gửi 1 hoặc nhiều video tự quay vào Telegram rồi nhắn /mcvideo (hoặc “Dùng Video Người Dẫn AI dựng clip này”) → em tự lọc ồn Studio -16 LUFS, cắt khoảng lặng, chèn thẻ đồ họa kính mờ, nhạc nền Auto-Ducking & phụ đề Karaoke chuyên nghiệp!\n" +
+  "• Tạo MC khẩu hình AI: /mcvideo 20s chia sẻ 3 mẹo làm việc hiệu quả với AI\n" +
+  "• Duyệt linh hoạt bằng ngôn ngữ tự nhiên: “A duyệt nhé”, “Rút gọn câu 2 rồi làm luôn”, “Xong chưa em?”, hoặc “Chuyển sang Video Đồ Họa”.";
 
 function owner(ctx, config, accountId) {
   if ((ctx.channelId ?? ctx.channel) !== "telegram" || (ctx.accountId && ctx.accountId !== accountId)) return;
   const sender = tgId(ctx.senderId ?? ctx.from);
-  if (!sender || !(config.commands?.ownerAllowFrom ?? []).some((entry) => tgId(entry) === sender)) return;
+  if (!sender || !(config?.commands?.ownerAllowFrom ?? []).some((entry) => tgId(entry) === sender)) return;
   const { from, to, conversationId, sessionKey } = ctx;
   const routes = [from, to, conversationId].filter(Boolean).map(String);
   if (routes.some((route) => /^(?:-)|:group:|:channel:|:-[0-9]/i.test(route)) || /:telegram:(?:group|channel):/.test(sessionKey ?? "")) return;
@@ -46,7 +46,7 @@ function owner(ctx, config, accountId) {
 }
 
 function editorRequest(port, route, init = {}) {
-  const { timeout = 8000, ...options } = init;
+  const { timeout = 10000, ...options } = init;
   return fetch(`http://127.0.0.1:${port}${route}`, { redirect: "error", ...options, signal: AbortSignal.timeout(timeout) });
 }
 
@@ -67,7 +67,7 @@ function post(port, route, body, format = "application/json") {
     method: "POST",
     headers: { "Content-Type": format, "X-PBAI-Editor": "1" },
     body: format === "application/json" ? JSON.stringify(body) : body,
-    timeout: format === "application/json" ? 12000 : 120000,
+    timeout: format === "application/json" ? 18000 : 180000,
   });
 }
 
@@ -127,7 +127,7 @@ async function readAttachment(root, file, limit) {
   const handle = await open(target, "r");
   try {
     const meta = await handle.stat();
-    if (!meta.isFile() || !meta.size || meta.size > limit) throw new Error(`Tệp phải nhỏ hơn ${limit / MIB} MB.`);
+    if (!meta.isFile() || !meta.size || meta.size > limit) throw new Error(`Tệp phải nhỏ hơn ${Math.floor(limit / MIB)} MB.`);
     const buffer = Buffer.alloc(meta.size);
     const read = await handle.read(buffer, 0, buffer.length, 0);
     if (read.bytesRead !== buffer.length) throw new Error("Tệp đã thay đổi. Anh gửi lại tệp qua Telegram nhé.");
@@ -162,7 +162,7 @@ async function remember(location, job) {
 }
 
 async function exportBuffer(port, job) {
-  const r = await editorRequest(port, `/api/projects/${job}/media/export.mp4`, { timeout: 30000 });
+  const r = await editorRequest(port, `/api/projects/${job}/media/export.mp4`, { timeout: 45000 });
   if (!r.ok || !r.headers.get("content-type")?.startsWith("video/mp4")) {
     throw new Error("Chưa đọc được MP4. Anh nhắn “Gửi lại MC Video” để thử lại.");
   }
@@ -184,12 +184,12 @@ async function exportBuffer(port, job) {
 }
 
 const progress = {
-  script: "đang viết lời thoại & thẻ minh họa",
+  script: "đang thiết kế kịch bản & thẻ đồ họa minh họa",
   image: "đang chuẩn bị hình người dẫn",
   voice: "đang tổng hợp giọng đọc Quang Huy",
   animate: "đang dựng khẩu hình MC ảo",
-  transcribe: "đang nhận lời trong clip gốc",
-  render: "đang xuất MP4 Full HD",
+  transcribe: "đang nhận diện lời nói & cắt khoảng lặng từ video tự quay",
+  render: "đang kết xuất MP4 Studio Pro Full HD",
 };
 
 export default {
@@ -286,6 +286,31 @@ export default {
       return "Không tạo được Video Người Dẫn AI. " + String(current.error ?? "").split("\n", 1)[0].slice(0, 200);
     }
 
+    async function uploadStagedVideos(videoPaths, guard) {
+      const projectIds = [];
+      for (const vp of videoPaths) {
+        const vidBuf = await readAttachment(inbound, vp, FILE_LIMIT).catch(() => null);
+        if (!vidBuf) continue;
+        const suffix = path.extname(vp).toLowerCase();
+        const name = "Video-tu-quay-Telegram" + ([".mp4", ".mov", ".mkv", ".webm", ".m4v"].includes(suffix) ? suffix : ".mp4");
+        guard();
+        const raw = await submit("/api/projects?name=" + encodeURIComponent(name), vidBuf, "application/octet-stream");
+        if (ID.test(raw.id)) projectIds.push(raw.id);
+      }
+      return projectIds;
+    }
+
+    function collectPrioritizedClips(staged, unified, briefNorm) {
+      if (FORCE_AI_PRESENTER.test(briefNorm)) return [];
+      const now = Date.now();
+      const rawPaths = [
+        ...(Array.isArray(staged.videos) ? staged.videos.filter((x) => x.expires > now).map((x) => x.path) : []),
+        ...(staged.video?.expires > now ? [staged.video.path] : []),
+        ...((unified?.clips ?? []).map((c) => c.path)),
+      ].filter(Boolean);
+      return [...new Set(rawPaths)].slice(0, 6);
+    }
+
     async function sendViaCliFallback(sender, text, mediaBuffer = null, fileTag = "mc") {
       const outDir = path.join(state, "media", "outbound");
       await mkdir(outDir, { recursive: true });
@@ -351,10 +376,14 @@ export default {
       } else if (current.state !== "done") {
         return false;
       } else if (storyboard) {
-        text =
-          "📝 KỊCH BẢN VIDEO NGƯỜI DẪN AI (Chờ anh duyệt 1 lần trước khi dựng):\n\n" +
-          current.text +
-          "\n\n👉 Anh có thể nhắn duyệt tự nhiên (VD: “A duyệt nhé”, “OK làm đi”, hoặc “Sửa câu 2 ngắn lại rồi xuất luôn”) nhé!";
+        const isSelfRec = current.mode === "self_recorded_speaker" || current.mode === "self_recorded_broll";
+        const header = isSelfRec
+          ? "📝 KẾ HOẠCH HẬU KỲ VIDEO TỰ QUAY PRO — VIDEO NGƯỜI DẪN AI (Chờ anh duyệt 1 lần):"
+          : "📝 KỊCH BẢN VIDEO NGƯỜI DẪN AI (Chờ anh duyệt 1 lần trước khi dựng):";
+        const cta = isSelfRec
+          ? "👉 Anh có thể nhắn duyệt tự nhiên (VD: “A duyệt nhé”, “OK làm đi”, hoặc “Sửa tiêu đề ngắn lại rồi xuất luôn”) để em hậu kỳ chuẩn Studio Pro & gửi MP4 ngay nhé!"
+          : "👉 Anh có thể nhắn duyệt tự nhiên (VD: “A duyệt nhé”, “OK làm đi”, hoặc “Sửa câu 2 ngắn lại rồi xuất luôn”) nhé!";
+        text = `${header}\n\n${current.text}\n\n${cta}`;
         await updateUnifiedSession(state, accountId, sender, {
           activeApp: "mc-video",
           stage: "awaiting_approval",
@@ -362,7 +391,12 @@ export default {
           draftSummary: String(current.text || "").slice(0, 1400),
         }).catch(() => {});
       } else {
-        text = "✅ Video Người Dẫn AI (1080×1920 Full HD · Giọng Piper Quang Huy) của anh đã xong.";
+        text =
+          current.mode === "self_recorded_speaker"
+            ? "✅ Video tự quay của anh đã hậu kỳ chuẩn Studio Pro (1080×1920 Full HD · Giọng thật lọc ồn -16 LUFS · Thẻ đồ họa kính mờ · Nhạc nền Auto-Ducking & Phụ đề Karaoke)!"
+            : current.mode === "self_recorded_broll"
+            ? "✅ Video Người Dẫn AI kết hợp cảnh tự quay của anh (1080×1920 Full HD · Giọng Piper Quang Huy) đã hoàn tất!"
+            : "✅ Video Người Dẫn AI (1080×1920 Full HD · Giọng Piper Quang Huy) của anh đã xong.";
         try {
           rawVideoBuf = await exportBuffer(port, job);
           guard();
@@ -458,18 +492,28 @@ export default {
 
     api.on("message_received", (event, ctx) => {
       if (event.mediaStagingPending) return;
+      const cfg = currentConfig() ?? api.config;
       const sender = owner(
         { ...ctx, senderId: event.senderId ?? ctx.senderId, from: event.from, sessionKey: event.sessionKey ?? ctx.sessionKey },
-        api.config,
+        cfg,
         accountId
       );
       if (!sender) return;
 
+      const now = Date.now();
       const videos = (event.media ?? [])
-        .filter((m) => typeof m?.path === "string" && (m.kind === "video" || m.contentType?.startsWith("video/")))
+        .filter(
+          (m) =>
+            typeof m?.path === "string" &&
+            (m.kind === "video" || m.contentType?.startsWith("video/") || /\.(?:mp4|mov|mkv|webm|m4v|avi)$/i.test(m.path))
+        )
         .map((m) => m.path);
       const images = (event.media ?? [])
-        .filter((m) => typeof m?.path === "string" && (m.kind === "image" || m.contentType?.startsWith("image/")))
+        .filter(
+          (m) =>
+            typeof m?.path === "string" &&
+            (m.kind === "image" || m.contentType?.startsWith("image/") || /\.(?:jpe?g|png|webp)$/i.test(m.path))
+        )
         .map((m) => m.path);
 
       recordInboundTurn(state, accountId, sender, {
@@ -478,32 +522,69 @@ export default {
         clips: videos,
       }).catch(() => {});
 
-      const tag = plain((event.content ?? "").replace(/<media:[^>]+>/gi, "").replace(/[\[\]]/g, ""));
-      const kind = tag === "anh nguoi dan" ? "image" : tag === "video tho" ? "video" : null;
-      if (kind) {
-        const media = event.media?.find((m) => typeof m.path === "string" && (m.kind === kind || m.contentType?.startsWith(kind + "/")));
-        if (media) {
-          const k = key(sender);
-          const files = attached.get(k) ?? {};
-          attached.set(k, { ...files, [kind]: { path: media.path, expires: Date.now() + ATTACH_TTL } });
-        }
+      const k = key(sender);
+      const prev = attached.get(k) ?? {};
+      const next = { ...prev };
+      if (videos.length) {
+        const prevVids = Array.isArray(prev.videos) ? prev.videos.filter((x) => x.expires > now) : [];
+        const mergedVids = [...prevVids, ...videos.map((p) => ({ path: p, expires: now + ATTACH_TTL }))].slice(-6);
+        next.videos = mergedVids;
+        next.video = mergedVids[mergedVids.length - 1];
+      }
+      if (images.length) {
+        next.image = { path: images[images.length - 1], expires: now + ATTACH_TTL };
+      }
+      if (videos.length || images.length) {
+        attached.set(k, next);
       }
     });
 
-    async function createStoryboardDraft(sender, briefText, guard) {
+    async function createStoryboardDraft(sender, briefText, guard, existingApproval = null) {
       const k = key(sender);
       const draftLocation = path.join(deliveryDir, `${k}.storyboard`);
-      const trimmedBrief = String(briefText ?? "").trim().slice(0, MAX_BRIEF);
-      if (!trimmedBrief) return { text: help };
+      const staged = attached.get(k) ?? {};
+      const unified = await readUnifiedSession(state, accountId, sender);
+      const rawBrief = String(briefText ?? "").trim().slice(0, MAX_BRIEF);
+      const clipPaths = collectPrioritizedClips(staged, unified, plain(rawBrief));
+      let sourceProject = existingApproval?.sourceProject ?? null;
+      let extraProjects = Array.isArray(existingApproval?.extraProjects) ? existingApproval.extraProjects : [];
+
+      if (!rawBrief && !clipPaths.length && !sourceProject) {
+        return { text: help };
+      }
+
       await ensureEditor();
+      if (!sourceProject && clipPaths.length > 0 && !FORCE_AI_PRESENTER.test(plain(rawBrief))) {
+        const uploaded = await uploadStagedVideos(clipPaths, guard);
+        sourceProject = uploaded[0] ?? null;
+        extraProjects = uploaded.slice(1);
+      }
+
+      const trimmedBrief = rawBrief || "Hậu kỳ chuyên nghiệp video tự quay";
+      const sbPayload = { brief: trimmedBrief };
+      if (sourceProject && !FORCE_AI_PRESENTER.test(plain(trimmedBrief))) {
+        sbPayload.sourceProject = sourceProject;
+        if (extraProjects.length) sbPayload.extraProjects = extraProjects;
+      }
+
       guard();
-      const draft = await submit("/api/storyboards", { brief: trimmedBrief });
+      const draft = await submit("/api/storyboards", sbPayload);
       if (!ID.test(draft.storyboardId)) throw new Error("Không nhận được mã kịch bản.");
       await remember(draftLocation, draft.storyboardId);
-      await setMcApproval(sender, { storyboardId: draft.storyboardId, brief: trimmedBrief, script: "" });
+      await setMcApproval(sender, {
+        storyboardId: draft.storyboardId,
+        brief: trimmedBrief,
+        script: "",
+        sourceProject: sbPayload.sourceProject ?? null,
+        extraProjects: sbPayload.extraProjects ?? [],
+      });
       guard();
       await queueDelivery(sender, draft.storyboardId, true);
-      return { text: "📝 Em đang soạn kịch bản Video Người Dẫn AI và chọn thẻ minh họa để anh duyệt 1 lần trước khi dựng..." };
+      return {
+        text: sbPayload.sourceProject
+          ? `📹 Đã nhận video tự quay của anh (Ưu tiên #1)! Em đang nhận diện lời nói & lên kế hoạch hậu kỳ Studio Pro (lọc ồn EQ -16 LUFS, cắt khoảng lặng, thẻ đồ họa kính mờ & phụ đề Karaoke) để anh duyệt 1 lần trước khi xuất MP4...`
+          : "📝 Em đang soạn kịch bản Video Người Dẫn AI và chọn thẻ minh họa để anh duyệt 1 lần trước khi dựng...",
+      };
     }
 
     async function launchGeneration(sender, { briefText, scriptText = "", storyboardId = null, editNote = "" }, guard) {
@@ -520,12 +601,16 @@ export default {
       await ensureEditor();
       guard();
       if (storyboardId && !editNote) {
-        const draft = await get(`/api/storyboards/${storyboardId}`).catch((e) => {
+        let draft = await get(`/api/storyboards/${storyboardId}`).catch((e) => {
           if (e.status === 404) return null;
           throw e;
         });
+        for (let w = 0; w < 15 && draft?.state === "running"; w++) {
+          await wait(1000);
+          draft = await get(`/api/storyboards/${storyboardId}`).catch(() => null);
+        }
         if (draft && draft.state === "failed") {
-          return { text: "Kịch bản chưa tạo được. Anh gửi lại chủ đề để em viết lại nhé." };
+          return { text: "Kịch bản chưa tạo được. Anh gửi lại yêu cầu để em xử lý lại nhé." };
         }
         if (draft && draft.state !== "done") {
           return { text: "⏳ Em vẫn đang hoàn tất bản nháp kịch bản. Ngay khi kịch bản hiện ra trên chat, anh chốt duyệt nhé!" };
@@ -536,29 +621,35 @@ export default {
         ? `${briefText}\nChỉnh sửa bắt buộc theo yêu cầu của anh trước khi dựng: ${editNote}`.slice(0, MAX_BRIEF)
         : String(briefText ?? "").slice(0, MAX_BRIEF);
 
-      const payload = { brief: finalBrief, script: String(scriptText ?? "").slice(0, MAX_SCRIPT) };
+      const payload = { brief: finalBrief || "Hậu kỳ chuyên nghiệp video tự quay", script: String(scriptText ?? "").slice(0, MAX_SCRIPT) };
       if (storyboardId && !editNote) {
         payload.storyboardId = storyboardId;
       }
 
+      const localAwaiting = await getLocalMcApproval(sender);
       const staged = attached.get(k) ?? {};
       const unified = await readUnifiedSession(state, accountId, sender);
       const useTagged = (kind) => (staged[kind]?.expires > Date.now() ? staged[kind].path : undefined);
-      const photoPath = useTagged("image") || unified.images[0]?.path;
-      const videoPath = useTagged("video") || (KEEP_ORIGINAL.test(plain(finalBrief)) ? unified.clips[0]?.path : undefined);
 
-      if (photoPath) {
-        const imgBuf = await readAttachment(inbound, photoPath, 8 * MIB).catch(() => null);
-        if (imgBuf) payload.image = imgBuf.toString("base64");
+      let sourceProject = localAwaiting?.sourceProject ?? null;
+      let extraProjects = Array.isArray(localAwaiting?.extraProjects) ? localAwaiting.extraProjects : [];
+      if (!sourceProject && !FORCE_AI_PRESENTER.test(plain(finalBrief))) {
+        const clipPaths = collectPrioritizedClips(staged, unified, plain(finalBrief));
+        if (clipPaths.length > 0) {
+          const uploaded = await uploadStagedVideos(clipPaths, guard);
+          sourceProject = uploaded[0] ?? null;
+          extraProjects = uploaded.slice(1);
+        }
       }
-      if (videoPath) {
-        const vidBuf = await readAttachment(inbound, videoPath, 20 * MIB).catch(() => null);
-        if (vidBuf) {
-          const suffix = path.extname(videoPath).toLowerCase();
-          const name = "Video-tho-Telegram" + ([".mp4", ".mov", ".mkv", ".webm", ".m4v"].includes(suffix) ? suffix : ".mp4");
-          guard();
-          const raw = await submit("/api/projects?name=" + encodeURIComponent(name), vidBuf, "application/octet-stream");
-          if (ID.test(raw.id)) payload.sourceProject = raw.id;
+
+      if (sourceProject && !FORCE_AI_PRESENTER.test(plain(finalBrief))) {
+        payload.sourceProject = sourceProject;
+        if (extraProjects.length) payload.extraProjects = extraProjects;
+      } else {
+        const photoPath = useTagged("image") || unified.images[0]?.path;
+        if (photoPath) {
+          const imgBuf = await readAttachment(inbound, photoPath, 8 * MIB).catch(() => null);
+          if (imgBuf) payload.image = imgBuf.toString("base64");
         }
       }
 
@@ -572,7 +663,7 @@ export default {
         activeApp: "mc-video",
         stage: "rendering",
         jobId: result.generationId,
-        topic: finalBrief,
+        topic: payload.brief,
         images: [],
         clips: [],
         recentMessages: [],
@@ -581,13 +672,18 @@ export default {
       guard();
       await queueDelivery(sender, result.generationId);
 
+      const usingSelfRec = Boolean(payload.sourceProject);
       if (editNote) {
         return {
-          text: "🎙️ Đã ghi nhận chỉnh sửa và chốt duyệt luôn! Em bắt đầu cập nhật lời thoại & dựng ngay Video Người Dẫn AI (Giọng Quang Huy · 1080×1920), xong em gửi MP4 thẳng vào đây nhé.",
+          text: usingSelfRec
+            ? "🎬 Đã ghi nhận chỉnh sửa và chốt duyệt luôn! Em bắt đầu hậu kỳ Video Tự Quay chuẩn Studio Pro (1080×1920 Full HD · Lọc ồn EQ -16 LUFS · Thẻ đồ họa kính mờ & Phụ đề Karaoke), xong em gửi MP4 thẳng vào đây nhé."
+            : "🎙️ Đã ghi nhận chỉnh sửa và chốt duyệt luôn! Em bắt đầu cập nhật lời thoại & dựng ngay Video Người Dẫn AI (Giọng Quang Huy · 1080×1920), xong em gửi MP4 thẳng vào đây nhé.",
         };
       }
       return {
-        text: KEEP_ORIGINAL.test(plain(finalBrief))
+        text: usingSelfRec
+          ? "🎬 Đã nhận lệnh duyệt! Em bắt đầu hậu kỳ Video Tự Quay chuẩn Studio Pro (1080×1920 Full HD · Giọng thật lọc ồn -16 LUFS · Thẻ đồ họa kính mờ · Nhạc nền Auto-Ducking & Phụ đề Karaoke), xong em gửi MP4 thẳng vào đây nhé."
+          : KEEP_ORIGINAL.test(plain(finalBrief))
           ? "🎙️ Em đang dựng clip với người nói và giọng gốc qua Video Người Dẫn AI, xong em gửi MP4 ngay nhé."
           : "🎙️ Đã nhận lệnh duyệt! Em bắt đầu dựng Video Người Dẫn AI (MC Video · Giọng Quang Huy · 1080×1920), xong em gửi MP4 thẳng vào đây nhé.",
       };
@@ -597,7 +693,7 @@ export default {
       const k = key(sender);
       const location = path.join(deliveryDir, `${k}.job`);
       const job = await latest(location);
-      if (!job) return { text: "Chưa có bản dựng Video Người Dẫn AI nào. Anh nhắn: /mcvideo [chủ đề] nhé!" };
+      if (!job) return { text: "Chưa có bản dựng Video Người Dẫn AI nào. Anh gửi video tự quay hoặc nhắn: /mcvideo [chủ đề] nhé!" };
       await ensureEditor();
       const current = await get(`/api/generations/${job}`);
       if (current.state === "failed") return { text: failure(current) };
@@ -628,22 +724,23 @@ export default {
       if (active.has(k)) return { text: "Đang xử lý yêu cầu trước của anh, anh đợi vài giây nhé." };
       active.add(k);
       try {
+        const staged = attached.get(k) ?? {};
         const unified = await readUnifiedSession(state, accountId, sender);
         let cleaned = stripReplyAndMediaTags(rawInput);
         if (!cleaned) {
           const combinedRecent = unified.recentMessages.map((m) => m.text).join(". ").trim();
           cleaned = combinedRecent || unified.topic || "";
         }
-        if (!cleaned) {
+        const hasClips = collectPrioritizedClips(staged, unified, plain(cleaned)).length > 0;
+        if (!cleaned && !hasClips) {
           return { text: help };
         }
         await rm(path.join(omDeliveryDir, `${k}.awaiting.json`), { force: true }).catch(() => {});
-        const { brief, script } = splitGenerationRequest(cleaned);
+        const { brief, script } = splitGenerationRequest(cleaned || "Hậu kỳ chuyên nghiệp video tự quay");
         if (script) {
-          // Even when full script is provided, create 1-time approval draft first per mandatory policy
           return await createStoryboardDraft(sender, `${brief}\nLời thoại: ${script}`.trim(), guard);
         }
-        return await createStoryboardDraft(sender, brief || cleaned, guard);
+        return await createStoryboardDraft(sender, brief || cleaned || "Hậu kỳ chuyên nghiệp video tự quay", guard);
       } catch (error) {
         const message = error instanceof Error ? error.message.split("\n", 1)[0].slice(0, 260) : "";
         return { text: message || "Không xử lý được yêu cầu Video Người Dẫn AI." };
@@ -655,7 +752,7 @@ export default {
     for (const cmdName of ["mcvideo", "taovideo"]) {
       api.registerCommand({
         name: cmdName,
-        description: "Tạo video người dẫn AI khẩu hình từ mô tả hoặc kịch bản (Video Người Dẫn AI)",
+        description: "Ưu tiên hậu kỳ video tự quay Studio Pro hoặc tạo người dẫn AI khẩu hình (1080×1920)",
         channels: ["telegram"],
         requireAuth: true,
         requiredScopes: ["operator.admin"],
@@ -741,12 +838,12 @@ export default {
             case "clear_attachments": {
               attached.delete(k);
               await updateUnifiedSession(state, accountId, sender, { images: [], clips: [], recentMessages: [] });
-              return { handled: true, text: "🗑️ Đã bỏ ảnh và video đính kèm." };
+              return { handled: true, text: "🗑️ Đã bỏ ảnh và video tự quay đính kèm." };
             }
             case "hold_for_media": {
               return {
                 handled: true,
-                text: decision.reply_text || "Dạ vâng anh, anh cứ gửi thêm ảnh người dẫn hoặc clip vào đây nhé, em vẫn giữ sẵn kịch bản chờ anh ạ!",
+                text: decision.reply_text || "Dạ vâng anh, anh cứ gửi thêm ảnh hoặc video tự quay vào đây nhé, em vẫn giữ sẵn kịch bản chờ anh ạ!",
               };
             }
             case "cancel": {
@@ -773,12 +870,12 @@ export default {
             case "approve": {
               const sbId = localAwaiting?.storyboardId ?? (await latest(draftLocation));
               const briefText = localAwaiting?.brief || unified.topic || stripReplyAndMediaTags(event.content);
-              if (!sbId && !briefText) {
-                return { handled: true, text: "Chưa có kịch bản Video Người Dẫn AI chờ duyệt. Anh gửi chủ đề trước để em lên kịch bản nhé!" };
+              if (!sbId && !briefText && !unified.clips.length) {
+                return { handled: true, text: "Chưa có kịch bản Video Người Dẫn AI chờ duyệt. Anh gửi video tự quay hoặc chủ đề trước để em lên kịch bản nhé!" };
               }
               const reply = await launchGeneration(
                 sender,
-                { briefText, scriptText: localAwaiting?.script ?? "", storyboardId: sbId },
+                { briefText: briefText || "Hậu kỳ chuyên nghiệp video tự quay", scriptText: localAwaiting?.script ?? "", storyboardId: sbId },
                 guard
               );
               return { handled: true, text: reply.text };
@@ -786,13 +883,13 @@ export default {
             case "edit_and_approve": {
               const editNote = decision.edit_instructions || stripReplyAndMediaTags(event.content);
               const baseBrief = localAwaiting?.brief || unified.topic || "";
-              if (!baseBrief) {
+              if (!baseBrief && !localAwaiting?.sourceProject && !unified.clips.length) {
                 const reply = await createStoryboardDraft(sender, editNote, guard);
                 return { handled: true, text: reply.text };
               }
               const reply = await launchGeneration(
                 sender,
-                { briefText: baseBrief, scriptText: "", storyboardId: null, editNote },
+                { briefText: baseBrief || "Hậu kỳ chuyên nghiệp video tự quay", scriptText: "", storyboardId: localAwaiting?.storyboardId ?? null, editNote },
                 guard
               );
               return { handled: true, text: reply.text };
@@ -801,9 +898,9 @@ export default {
               const editNote = decision.edit_instructions || stripReplyAndMediaTags(event.content);
               const baseBrief = localAwaiting?.brief || unified.topic || "";
               const updatedBrief = baseBrief
-                ? `${baseBrief}\nChỉnh sửa kịch bản theo yêu cầu của anh: ${editNote}`
+                ? `${baseBrief}\nChỉnh sửa theo yêu cầu của anh: ${editNote}`
                 : editNote;
-              const reply = await createStoryboardDraft(sender, updatedBrief, guard);
+              const reply = await createStoryboardDraft(sender, updatedBrief, guard, localAwaiting);
               return { handled: true, text: reply.text };
             }
             case "create_new": {
