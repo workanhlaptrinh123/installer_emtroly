@@ -211,7 +211,12 @@ def find_codex_binary(home: Path | None = None, *, isolated_only: bool = False) 
     if isolated_only:
         return None
 
-    for base in (resolved_home / ".antigravity/extensions", resolved_home / ".vscode/extensions"):
+    for base in (
+        resolved_home / ".antigravity-ide/extensions",
+        resolved_home / ".antigravity/extensions",
+        em_root / "antigravity/Extensions",
+        resolved_home / ".vscode/extensions",
+    ):
         if not base.is_dir():
             continue
         for cand in sorted(base.glob("openai.chatgpt-*/bin/*/codex"), reverse=True):
@@ -338,16 +343,77 @@ def fetch_latest_npm_codex_version(timeout: float = 5.0) -> str:
     return ""
 
 
+TARGET_ANTIGRAVITY_IDE_VERSION = "2.9.0"
+TARGET_CODEX_EXTENSION_VERSION = "26.51111.21308"
+
+_DISPOSABLE_POLYFILL_BANNER = "/*__emtroly_disposable_polyfill__*/"
+_DISPOSABLE_POLYFILL_JS = (
+    _DISPOSABLE_POLYFILL_BANNER
+    + ';(function(g){if(!Symbol.dispose)Symbol.dispose=Symbol.for("nodejs.dispose");if(!Symbol.asyncDispose)Symbol.asyncDispose=Symbol.for("nodejs.asyncDispose");if(typeof g.SuppressedError==="undefined"){g.SuppressedError=class SuppressedError extends Error{constructor(e,s,m){super(m);this.name="SuppressedError";this.error=e;this.suppressed=s}}}if(typeof g.DisposableStack==="undefined"){g.DisposableStack=class DisposableStack{constructor(){this._s=[];this._d=false}get disposed(){return this._d}use(v){if(this._d)throw new ReferenceError("DisposableStack is disposed");if(v!=null){const f=v[Symbol.dispose];if(typeof f!=="function")throw new TypeError("Object is not disposable");this._s.push(()=>f.call(v))}return v}adopt(v,f){if(this._d)throw new ReferenceError("DisposableStack is disposed");if(typeof f!=="function")throw new TypeError("onDispose is not a function");this._s.push(()=>f(v));return v}defer(f){if(this._d)throw new ReferenceError("DisposableStack is disposed");if(typeof f!=="function")throw new TypeError("onDispose is not a function");this._s.push(()=>f())}move(){if(this._d)throw new ReferenceError("DisposableStack is disposed");const n=new g.DisposableStack();n._s=this._s;this._s=[];this._d=true;return n}dispose(){if(this._d)return;this._d=true;let e,h=false;while(this._s.length){const fn=this._s.pop();try{fn()}catch(err){e=h?new g.SuppressedError(err,e,"An error was suppressed during disposal"):err;h=true}}if(h)throw e}[Symbol.dispose](){this.dispose()}}}if(typeof g.AsyncDisposableStack==="undefined"){g.AsyncDisposableStack=class AsyncDisposableStack{constructor(){this._s=[];this._d=false}get disposed(){return this._d}use(v){if(this._d)throw new ReferenceError("AsyncDisposableStack is disposed");if(v!=null){const a=v[Symbol.asyncDispose],s=v[Symbol.dispose];if(typeof a==="function")this._s.push(()=>a.call(v));else if(typeof s==="function")this._s.push(()=>s.call(v));else throw new TypeError("Object is not async disposable")}return v}adopt(v,f){if(this._d)throw new ReferenceError("AsyncDisposableStack is disposed");if(typeof f!=="function")throw new TypeError("onDispose is not a function");this._s.push(()=>f(v));return v}defer(f){if(this._d)throw new ReferenceError("AsyncDisposableStack is disposed");if(typeof f!=="function")throw new TypeError("onDispose is not a function");this._s.push(()=>f())}move(){if(this._d)throw new ReferenceError("AsyncDisposableStack is disposed");const n=new g.AsyncDisposableStack();n._s=this._s;this._s=[];this._d=true;return n}async disposeAsync(){if(this._d)return;this._d=true;let e,h=false;while(this._s.length){const fn=this._s.pop();try{await fn()}catch(err){e=h?new g.SuppressedError(err,e,"An error was suppressed during disposal"):err;h=true}}if(h)throw e}[Symbol.asyncDispose](){return this.disposeAsync()}}}})(globalThis);'
+)
+
+
+def normalize_codex_extension_version(raw: str) -> str:
+    clean = str(raw or "").strip().lstrip("vV")
+    parts = clean.split(".")
+    if len(parts) >= 2 and parts[1].isdigit():
+        minor_int = int(parts[1])
+        if 50101 <= minor_int <= 51231:
+            parts[1] = str(minor_int - 50000)
+            return ".".join(parts)
+    return clean
+
+
+def compare_codex_extension_versions(current: str, target: str) -> int:
+    return compare_versions(
+        normalize_codex_extension_version(current),
+        normalize_codex_extension_version(target),
+    )
+
+
+def patch_codex_extension_compatibility(home: Path | None = None) -> None:
+    resolved_home = Path(home) if home is not None else Path.home()
+    roots = (
+        resolved_home / ".antigravity-ide/extensions",
+        resolved_home / ".antigravity/extensions",
+        resolved_home / ".antigravity-ide-server/extensions",
+    )
+    for ext_root in roots:
+        if not ext_root.is_dir():
+            continue
+        for ext_dir in ext_root.glob("openai.chatgpt-*"):
+            ext_js = ext_dir / "out/extension.js"
+            if not ext_js.is_file():
+                continue
+            try:
+                raw = ext_js.read_text(encoding="utf-8")
+                patched = raw
+                if "if(i&&l===o){using p=n(u)}}" in patched:
+                    patched = patched.replace(
+                        "if(i&&l===o){using p=n(u)}}",
+                        "if(i&&l===o){let p=n(u);p?.[Symbol.dispose]?.()}}",
+                    )
+                if not patched.startswith(_DISPOSABLE_POLYFILL_BANNER) and (
+                    "DisposableStack" in patched or "Symbol.dispose" in patched
+                ):
+                    patched = _DISPOSABLE_POLYFILL_JS + patched
+                if patched != raw:
+                    ext_js.write_text(patched, encoding="utf-8")
+            except OSError:
+                pass
+
+
 def fetch_latest_codex_extension_version(timeout: float = 5.0) -> str:
     if os.environ.get("EMTROLY_SKIP_REMOTE_VERSION_CHECK") == "1":
-        return ""
+        return TARGET_CODEX_EXTENSION_VERSION
     custom = os.environ.get("EMTROLY_CODEX_OPENVSX_URL", "").strip()
-    url = custom or "https://open-vsx.org/api/openai/chatgpt/latest"
-    allow_loopback = bool(custom and custom.startswith("http://127.0.0.1:"))
-    if not _is_trusted_metadata_url(url, ("open-vsx.org",), allow_loopback=allow_loopback):
-        return ""
+    if not custom:
+        return TARGET_CODEX_EXTENSION_VERSION
+    allow_loopback = custom.startswith("http://127.0.0.1:")
+    if not _is_trusted_metadata_url(custom, ("open-vsx.org",), allow_loopback=allow_loopback):
+        return TARGET_CODEX_EXTENSION_VERSION
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "AnhLapTrinh-EmTroLy-Installer/1.0", "Accept": "application/json"})
+        req = urllib.request.Request(custom, headers={"User-Agent": "AnhLapTrinh-EmTroLy-Installer/1.0", "Accept": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             payload = json.loads(resp.read(262144).decode("utf-8", errors="ignore"))
         ver = str((payload or {}).get("version") or "").strip()
@@ -355,7 +421,7 @@ def fetch_latest_codex_extension_version(timeout: float = 5.0) -> str:
             return ver
     except (OSError, ValueError, urllib.error.URLError, TimeoutError):
         pass
-    return ""
+    return TARGET_CODEX_EXTENSION_VERSION
 
 
 def _probe_binary_version(binary: Path, c_home: Path | None = None) -> str:
@@ -412,38 +478,68 @@ def get_installed_codex_cli_info(home: Path | None = None) -> dict:
     return {"installed": False, "source": "none", "version": "", "path": ""}
 
 
+def antigravity_extensions_dir(home: Path | None = None) -> Path:
+    resolved_home = Path(home) if home is not None else Path.home()
+    app_target, ide_cli = find_antigravity_cli(resolved_home)
+    search_roots = []
+    if app_target:
+        search_roots.extend([app_target / "Contents/Resources/app/product.json", app_target / "resources/app/product.json"])
+    if ide_cli:
+        search_roots.extend([
+            ide_cli.resolve().parent.parent / "resources/app/product.json",
+            ide_cli.resolve().parent.parent / "Resources/app/product.json",
+        ])
+    for prod in search_roots:
+        if prod.is_file():
+            try:
+                data = json.loads(prod.read_text(encoding="utf-8"))
+                df = str(data.get("dataFolderName") or "").strip()
+                if df:
+                    return resolved_home / df / "extensions"
+            except Exception:
+                pass
+    return resolved_home / ".antigravity-ide/extensions"
+
+
 def get_installed_codex_extension_info(home: Path | None = None) -> dict:
     resolved_home = Path(home) if home is not None else Path.home()
-    ext_root = data_root(resolved_home) / "antigravity/Extensions"
-    if not ext_root.is_dir():
-        return {"installed": False, "version": "", "path": "", "binary": "", "dirs": []}
+    search_roots = [
+        antigravity_extensions_dir(resolved_home),
+        resolved_home / ".antigravity-ide/extensions",
+        resolved_home / ".antigravity/extensions",
+    ]
+    seen_dirs: set[str] = set()
     candidates = []
-    for ext_dir in sorted(ext_root.glob("openai.chatgpt-*")):
-        if not ext_dir.is_dir():
+    for ext_root in search_roots:
+        if not ext_root.is_dir():
             continue
-        ver = ""
-        pkg_path = ext_dir / "package.json"
-        if pkg_path.is_file():
-            try:
-                pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
-                if pkg.get("publisher") == "openai" and pkg.get("name") == "chatgpt":
-                    ver = str(pkg.get("version") or "").strip()
-            except Exception:
-                ver = ""
-        if not ver:
-            m = re.match(r"openai\.chatgpt-([0-9]+\.[0-9]+\.[0-9]+)", ext_dir.name)
-            if m:
-                ver = m.group(1)
-        bins = sorted(ext_dir.glob("bin/*/codex"))
-        bin_path = str(bins[0]) if bins and bins[0].is_file() else ""
-        candidates.append((ext_dir, ver, bin_path))
+        for ext_dir in sorted(ext_root.glob("openai.chatgpt-*")):
+            if not ext_dir.is_dir() or str(ext_dir) in seen_dirs:
+                continue
+            seen_dirs.add(str(ext_dir))
+            ver = ""
+            pkg_path = ext_dir / "package.json"
+            if pkg_path.is_file():
+                try:
+                    pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
+                    if pkg.get("publisher") == "openai" and pkg.get("name") == "chatgpt":
+                        ver = str(pkg.get("version") or "").strip()
+                except Exception:
+                    ver = ""
+            if not ver:
+                m = re.match(r"openai\.chatgpt-([0-9]+\.[0-9]+\.[0-9]+)", ext_dir.name)
+                if m:
+                    ver = m.group(1)
+            bins = sorted(ext_dir.glob("bin/*/codex"))
+            bin_path = str(bins[0]) if bins and bins[0].is_file() else ""
+            candidates.append((ext_dir, ver, bin_path))
 
     if not candidates:
         return {"installed": False, "version": "", "path": "", "binary": "", "dirs": []}
 
     best = candidates[0]
     for item in candidates[1:]:
-        if item[1] and (not best[1] or compare_versions(item[1], best[1]) > 0):
+        if item[1] and (not best[1] or compare_codex_extension_versions(item[1], best[1]) > 0):
             best = item
     return {
         "installed": True,
@@ -595,7 +691,7 @@ def find_antigravity_cli(home: Path | None = None) -> tuple[Path | None, Path | 
 
 
 def install_antigravity_and_extension(values: dict, home: Path, progress=lambda _m: None, check_latest: bool = True) -> dict:
-    """Configure isolated Antigravity profile & install Codex Extension (`openai.chatgpt`) before OpenClaw."""
+    """Configure standard OS Antigravity IDE & install/upgrade Codex Extension (`openai.chatgpt`) natively."""
     if values.get("skip_editor"):
         return {"configured": False, "skipped": True, "reason": "skip-editor"}
 
@@ -603,21 +699,12 @@ def install_antigravity_and_extension(values: dict, home: Path, progress=lambda 
     if not ide_cli:
         return {"configured": False, "skipped": True, "reason": "antigravity-not-installed"}
 
-    progress("Bước 2 · Đang cấu hình Antigravity IDE và kiểm tra Codex Extension...")
-    ag_root = data_root(home) / "antigravity"
-    user_data = ag_root / "UserData"
-    ext_dir = ag_root / "Extensions"
-    settings_dir = user_data / "User"
-    for folder in (ag_root, user_data, ext_dir, settings_dir):
-        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    progress("Bước 2 · Đang kiểm tra Antigravity IDE chuẩn và Codex Extension trên máy...")
+    if app_target:
+        net_utils.clear_macos_quarantine(app_target)
 
-    editor_settings = {
-        "extensions.autoUpdate": False,
-        "extensions.autoCheckUpdates": False,
-        "extensions.ignoreRecommendations": True,
-        "update.mode": "none",
-    }
-    _write_private_file(settings_dir / "settings.json", json.dumps(editor_settings, indent=2) + "\n", 0o600)
+    ext_dir = antigravity_extensions_dir(home)
+    ext_dir.mkdir(parents=True, exist_ok=True, mode=0o755)
 
     c_home = codex_home_dir(home)
     if (values.get("ai_api_key") or "").strip():
@@ -627,30 +714,42 @@ def install_antigravity_and_extension(values: dict, home: Path, progress=lambda 
             values.get("model", "gpt-6.2-sol"),
             values.get("base_url", "https://codex.anhlaptrinh.vn/v1"),
         )
+
+    # Remove any legacy isolated EmTroLy launchers from previous versions
+    for legacy_launcher in (
+        home / "Applications/EmTroLy - Antigravity.command",
+        home / ".local/share/applications/emtroly-antigravity.desktop",
+        data_root(home) / "launch-antigravity.sh",
+    ):
+        if legacy_launcher.is_file() and not legacy_launcher.is_symlink():
+            try:
+                legacy_launcher.unlink()
+            except OSError:
+                pass
+
     ext_info = get_installed_codex_extension_info(home)
     skipped_download = False
     resolved_ver = ext_info.get("version", "")
-    latest_ver = ""
-    if check_latest and ext_info["installed"] and ext_info["version"]:
-        progress("Đang kiểm tra phiên bản mới nhất của Codex Extension...")
-        latest_ver = fetch_latest_codex_extension_version()
-        if not latest_ver or compare_versions(ext_info["version"], latest_ver) >= 0:
+    latest_ver = fetch_latest_codex_extension_version() if check_latest else TARGET_CODEX_EXTENSION_VERSION
+    if ext_info["installed"] and ext_info["version"]:
+        cmp_ext = compare_codex_extension_versions(ext_info["version"], latest_ver or TARGET_CODEX_EXTENSION_VERSION)
+        if cmp_ext >= 0:
             skipped_download = True
-            progress(f"✓ Codex Extension đã ở phiên bản mới nhất (v{ext_info['version']}) — không cần tải lại.")
+            patch_codex_extension_compatibility(home)
+            if cmp_ext > 0:
+                progress(f"✓ Codex Extension trên máy (v{ext_info['version']}) cao hơn bản trong Em Trợ Lý — giữ nguyên không cần nâng cấp.")
+            else:
+                progress(f"✓ Codex Extension đã cài sẵn (v{ext_info['version']}) — giữ nguyên không cài lại.")
 
     if not skipped_download:
-        env = dict(os.environ, CODEX_HOME=str(c_home), NO_COLOR="1")
+        env = dict(os.environ, HOME=str(home), CODEX_HOME=str(home / ".codex"), NO_COLOR="1")
         for k in ("OPENAI_API_KEY", "VSCODE_IPC_HOOK_CLI", "ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "VSCODE_DEV"):
             env.pop(k, None)
 
-        progress("Đang cài đặt Codex Extension vào thư mục riêng...")
+        progress("Đang cài đặt/nâng cấp Codex Extension vào Antigravity IDE chuẩn trên máy...")
         res = subprocess.run(
             [
                 str(ide_cli),
-                "--user-data-dir",
-                str(user_data),
-                "--extensions-dir",
-                str(ext_dir),
                 "--install-extension",
                 "openai.chatgpt",
                 "--force",
@@ -672,44 +771,9 @@ def install_antigravity_and_extension(values: dict, home: Path, progress=lambda 
             for old_dir in after_info["dirs"]:
                 if old_dir != keep_path:
                     shutil.rmtree(old_dir, ignore_errors=True)
-
-    # Create isolated desktop / Applications launcher
-    if platform.system() == "Darwin":
-        apps_dir = home / "Applications"
-        apps_dir.mkdir(parents=True, exist_ok=True)
-        launcher = apps_dir / "EmTroLy - Antigravity.command"
-        launcher_body = (
-            "#!/usr/bin/env bash\n"
-            "unset OPENAI_API_KEY ELECTRON_RUN_AS_NODE VSCODE_IPC_HOOK_CLI NODE_OPTIONS VSCODE_DEV\n"
-            f"export CODEX_HOME={shlex.quote(str(c_home))}\n"
-            f"exec {shlex.quote(str(ide_cli))} --user-data-dir {shlex.quote(str(user_data))} "
-            f"--extensions-dir {shlex.quote(str(ext_dir))} --new-window\n"
-        )
-        _write_private_file(launcher, launcher_body, 0o755)
-        net_utils.clear_macos_quarantine(launcher)
-        net_utils.clear_macos_quarantine(ext_dir)
-    elif platform.system() == "Linux":
-        apps_dir = home / ".local/share/applications"
-        apps_dir.mkdir(parents=True, exist_ok=True)
-        wrapper = data_root(home) / "launch-antigravity.sh"
-        wrapper_body = (
-            "#!/usr/bin/env bash\n"
-            "unset OPENAI_API_KEY ELECTRON_RUN_AS_NODE VSCODE_IPC_HOOK_CLI NODE_OPTIONS VSCODE_DEV\n"
-            f"export CODEX_HOME={shlex.quote(str(c_home))}\n"
-            f"exec {shlex.quote(str(ide_cli))} --user-data-dir {shlex.quote(str(user_data))} "
-            f"--extensions-dir {shlex.quote(str(ext_dir))} --new-window \"$@\"\n"
-        )
-        _write_private_file(wrapper, wrapper_body, 0o755)
-        desktop_entry = (
-            "[Desktop Entry]\n"
-            "Type=Application\n"
-            "Name=Em Trợ Lý - Antigravity IDE\n"
-            "Comment=Antigravity IDE và Codex riêng của Em Trợ Lý\n"
-            f"Exec={shlex.quote(str(wrapper))}\n"
-            "Terminal=false\n"
-            "Categories=Development;Utility;\n"
-        )
-        _write_private_file(apps_dir / "emtroly-antigravity.desktop", desktop_entry, 0o755)
+        patch_codex_extension_compatibility(home)
+        if platform.system() == "Darwin":
+            net_utils.clear_macos_quarantine(ext_dir)
 
     return {
         "configured": True,
@@ -722,86 +786,48 @@ def install_antigravity_and_extension(values: dict, home: Path, progress=lambda 
     }
 
 
-def _create_isolated_antigravity_launcher(home: Path, ide_cli: Path, user_data: Path, ext_dir: Path, c_home: Path) -> str:
-    if platform.system() == "Darwin":
-        apps_dir = home / "Applications"
-        apps_dir.mkdir(parents=True, exist_ok=True)
-        launcher = apps_dir / "EmTroLy - Antigravity.command"
-        launcher_body = (
-            "#!/usr/bin/env bash\n"
-            "unset OPENAI_API_KEY ELECTRON_RUN_AS_NODE VSCODE_IPC_HOOK_CLI NODE_OPTIONS VSCODE_DEV\n"
-            f"export CODEX_HOME={shlex.quote(str(c_home))}\n"
-            f"exec {shlex.quote(str(ide_cli))} --user-data-dir {shlex.quote(str(user_data))} "
-            f"--extensions-dir {shlex.quote(str(ext_dir))} --new-window\n"
-        )
-        _write_private_file(launcher, launcher_body, 0o755)
-        net_utils.clear_macos_quarantine(launcher)
-        return str(launcher)
-    if platform.system() == "Linux":
-        apps_dir = home / ".local/share/applications"
-        apps_dir.mkdir(parents=True, exist_ok=True)
-        wrapper = data_root(home) / "launch-antigravity.sh"
-        wrapper_body = (
-            "#!/usr/bin/env bash\n"
-            "unset OPENAI_API_KEY ELECTRON_RUN_AS_NODE VSCODE_IPC_HOOK_CLI NODE_OPTIONS VSCODE_DEV\n"
-            f"export CODEX_HOME={shlex.quote(str(c_home))}\n"
-            f"exec {shlex.quote(str(ide_cli))} --user-data-dir {shlex.quote(str(user_data))} "
-            f"--extensions-dir {shlex.quote(str(ext_dir))} --new-window \"$@\"\n"
-        )
-        _write_private_file(wrapper, wrapper_body, 0o755)
-        desktop_entry = (
-            "[Desktop Entry]\n"
-            "Type=Application\n"
-            "Name=Em Trợ Lý - Antigravity IDE\n"
-            "Comment=Antigravity IDE và Codex riêng của Em Trợ Lý\n"
-            f"Exec={shlex.quote(str(wrapper))}\n"
-            "Terminal=false\n"
-            "Categories=Development;Utility;\n"
-        )
-        dst_desktop = apps_dir / "emtroly-antigravity.desktop"
-        _write_private_file(dst_desktop, desktop_entry, 0o755)
-        return str(dst_desktop)
-    return ""
-
-
 def install_antigravity_ide_only(values: dict, home: Path, progress=lambda _m: None) -> dict:
-    """Modular Step 2: Verify/prepare Antigravity IDE & isolated profile without installing VSIX yet."""
-    progress("Đang kiểm tra và chuẩn bị Antigravity IDE riêng...")
+    """Modular Step 2: Verify standard OS Antigravity IDE without creating isolated profiles."""
+    progress("Đang kiểm tra Antigravity IDE chuẩn trên máy...")
     app_target, ide_cli = find_antigravity_cli(home)
     if not ide_cli:
         raise RuntimeError(
             "antigravity-ide-missing: Chưa tìm thấy Antigravity IDE trên máy "
-            "(macOS: /Applications/Antigravity.app, Linux: /usr/bin/antigravity). "
-            "Hãy cài đặt Antigravity IDE trước rồi chạy lại phần này."
+            "(macOS: /Applications/Antigravity IDE.app, Linux: /usr/bin/antigravity-ide). "
+            "Hãy cài đặt Antigravity IDE chuẩn lên máy trước rồi chạy lại phần này."
         )
     if app_target:
         net_utils.clear_macos_quarantine(app_target)
-    ag_root = data_root(home) / "antigravity"
-    user_data = ag_root / "UserData"
-    ext_dir = ag_root / "Extensions"
-    settings_dir = user_data / "User"
-    already_configured = (settings_dir / "settings.json").is_file()
-    for folder in (ag_root, user_data, ext_dir, settings_dir):
-        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    editor_settings = {
-        "extensions.autoUpdate": False,
-        "extensions.autoCheckUpdates": False,
-        "extensions.ignoreRecommendations": True,
-        "update.mode": "none",
-    }
-    _write_private_file(settings_dir / "settings.json", json.dumps(editor_settings, indent=2) + "\n", 0o600)
-    c_home = write_codex_home(
+    write_codex_home(
         home,
         values.get("ai_api_key", ""),
         values.get("model", "gpt-6.2-sol"),
         values.get("base_url", "https://codex.anhlaptrinh.vn/v1"),
     )
-    launcher = _create_isolated_antigravity_launcher(home, ide_cli, user_data, ext_dir, c_home)
+    for legacy_launcher in (
+        home / "Applications/EmTroLy - Antigravity.command",
+        home / ".local/share/applications/emtroly-antigravity.desktop",
+        data_root(home) / "launch-antigravity.sh",
+    ):
+        if legacy_launcher.is_file() and not legacy_launcher.is_symlink():
+            try:
+                legacy_launcher.unlink()
+            except OSError:
+                pass
     ide_ver = get_installed_antigravity_version(home)
-    if already_configured:
+    if ide_ver and compare_versions(ide_ver, TARGET_ANTIGRAVITY_IDE_VERSION) > 0:
+        progress(f"✓ Antigravity IDE trên máy (v{ide_ver}) cao hơn bản trong Em Trợ Lý (v{TARGET_ANTIGRAVITY_IDE_VERSION}) — giữ nguyên không cần nâng cấp.")
+    else:
         ver_note = f" (v{ide_ver})" if ide_ver else ""
-        progress(f"✓ Antigravity IDE đã sẵn sàng{ver_note} — không cần tải lại.")
-    return {"installed": True, "skipped": bool(already_configured), "up_to_date": True, "version": ide_ver, "cli": str(ide_cli), "launcher": launcher}
+        progress(f"✓ Antigravity IDE chuẩn đã sẵn sàng{ver_note} — giữ nguyên không cài lại.")
+    return {
+        "installed": True,
+        "skipped": True,
+        "up_to_date": True,
+        "version": ide_ver,
+        "cli": str(ide_cli),
+        "launcher": str(app_target or ide_cli),
+    }
 
 
 def install_codex_extension_only(values: dict, home: Path, progress=lambda _m: None) -> dict:
@@ -837,11 +863,20 @@ def get_modular_status(home: Path | None = None, preferred_member: str = "emtrol
     ext_info = get_installed_codex_extension_info(resolved_home)
     ext_ready = bool(ext_info["installed"])
     ext_ver = ext_info.get("version", "")
+    ext_needs_upg = bool(
+        ext_ready and ext_ver and compare_codex_extension_versions(ext_ver, TARGET_CODEX_EXTENSION_VERSION) < 0
+    )
+    ext_is_higher = bool(
+        ext_ready and ext_ver and compare_codex_extension_versions(ext_ver, TARGET_CODEX_EXTENSION_VERSION) > 0
+    )
 
     oc_root = resolved_home / f".openclaw-member-{preferred_member}"
     if not (oc_root / "openclaw.json").is_file():
         found_oc = [p for p in sorted(resolved_home.glob(".openclaw-member-*")) if (p / "openclaw.json").is_file()]
-        oc_root = found_oc[0] if found_oc else oc_root
+        if found_oc:
+            oc_root = found_oc[0]
+        elif (resolved_home / ".openclaw/openclaw.json").is_file():
+            oc_root = resolved_home / ".openclaw"
     oc_ready = (oc_root / "openclaw.json").is_file()
 
     return {
@@ -854,14 +889,18 @@ def get_modular_status(home: Path | None = None, preferred_member: str = "emtrol
         "antigravity_ide": {
             "installed": ide_ready,
             "version": ide_ver,
+            "needs_upgrade": bool(ide_ready and ide_ver and compare_versions(ide_ver, TARGET_ANTIGRAVITY_IDE_VERSION) < 0),
+            "is_higher": bool(ide_ready and ide_ver and compare_versions(ide_ver, TARGET_ANTIGRAVITY_IDE_VERSION) > 0),
             "path": str(app_target or ide_cli or ""),
-            "detail": f"Đã sẵn sàng ({'v' + ide_ver + ' · ' if ide_ver else ''}{(app_target or ide_cli).name})" if ide_ready else "Chưa tìm thấy trên máy",
+            "detail": f"Đã sẵn sàng chuẩn ({'v' + ide_ver + ' · ' if ide_ver else ''}{(app_target or ide_cli).name})" if ide_ready else "Chưa tìm thấy trên máy",
         },
         "codex_extension": {
             "installed": ext_ready,
             "version": ext_ver,
+            "needs_upgrade": ext_needs_upg,
+            "is_higher": ext_is_higher,
             "path": ext_info.get("path", ""),
-            "detail": f"Đã cài ({'v' + ext_ver if ext_ver else Path(ext_info.get('path', '')).name})" if ext_ready else "Chưa cài vào Antigravity",
+            "detail": f"Đã cài chuẩn ({'v' + ext_ver if ext_ver else Path(ext_info.get('path', '')).name})" if ext_ready else "Chưa cài vào Antigravity IDE",
         },
         "openclaw": {
             "installed": oc_ready,

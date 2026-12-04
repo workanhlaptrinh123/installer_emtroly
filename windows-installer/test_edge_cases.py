@@ -820,13 +820,13 @@ Write-Output 'ERROR_CARD_UI_OK'
 
             local = temp / "local"
             desktop = temp / "desktop"
+            home = temp / "home"
             base = local / "EmTroLy"
-            app = local / "Programs/EmTroLy-Antigravity-IDE-0123456789abcdef0123456789abcdef"
+            app = local / "Programs/Antigravity IDE"
             for d in (
                 desktop,
+                home / ".antigravity-ide/extensions/openai.chatgpt-26.51111.21308/bin/windows-x86_64",
                 base / "Codex",
-                base / "Antigravity/UserData/User",
-                base / "Antigravity/Extensions/openai.chatgpt-26.51111.21308/bin/windows-x86_64",
                 app / "bin",
                 app / "resources/app",
             ):
@@ -834,21 +834,19 @@ Write-Output 'ERROR_CARD_UI_OK'
             (base / "installer-job.txt").write_text("0123456789abcdef0123456789abcdef", encoding="utf-8")
             (base / "Codex/config.toml").write_text('base_url = "https://codex.anhlaptrinh.vn/v1"\nrequires_openai_auth = true\n', encoding="utf-8")
             (base / "Codex/auth.json").write_text('{"OPENAI_API_KEY":"sk-fixture"}', encoding="utf-8")
-            (base / "Antigravity/UserData/User/settings.json").write_text("{}", encoding="utf-8")
-            (base / "Antigravity/Extensions/openai.chatgpt-26.51111.21308/package.json").write_text(
+            (home / ".antigravity-ide/extensions/openai.chatgpt-26.51111.21308/package.json").write_text(
                 '{"publisher":"openai","name":"chatgpt","version":"26.51111.21308"}', encoding="utf-8"
             )
-            (base / "Antigravity/Extensions/openai.chatgpt-26.51111.21308/bin/windows-x86_64/codex.exe").write_text("bin", encoding="utf-8")
+            (home / ".antigravity-ide/extensions/openai.chatgpt-26.51111.21308/bin/windows-x86_64/codex.exe").write_text("bin", encoding="utf-8")
             (app / "Antigravity IDE.exe").write_text("ide", encoding="utf-8")
             (app / "bin/antigravity-ide.cmd").write_text("@echo off", encoding="utf-8")
             # Auto-updated Antigravity version (1.112.4 instead of pinned 1.107.0)
             (app / "resources/app/product.json").write_text('{"applicationName":"antigravity-ide","version":"1.112.4"}', encoding="utf-8")
 
-            env = {**os.environ, "LOCALAPPDATA": str(local), "USERPROFILE": str(temp / "home"), "TEST_DESKTOP": str(desktop)}
-            (temp / "home").mkdir()
+            env = {**os.environ, "LOCALAPPDATA": str(local), "USERPROFILE": str(home), "TEST_DESKTOP": str(desktop)}
             res = run_ps(f'& "{staged_repair}"\nexit $LASTEXITCODE\n', env=env)
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-            self.assertTrue((desktop / "EmTroLy - Antigravity.lnk").is_file())
+            self.assertTrue((desktop / "Antigravity IDE.lnk").is_file())
 
     def test_wizard_single_instance_mutex_blocks_duplicate_and_startup_unlocks_offline(self):
         wizard_ps1 = ROOT / "windows-installer/wizard.ps1"
@@ -1853,11 +1851,11 @@ Write-Output 'WPF_UPDATE_BANNER_AND_DOWNLOAD_OK'
 
             # Pre-seed installed Codex CLI, Antigravity IDE, and Codex Extension so modular run exercises rapid skip status writes
             codex_dir = local / "EmTroLy/Codex"
-            ext_dir = local / "EmTroLy/Antigravity/Extensions/openai.chatgpt-26.51111.21308/bin/windows-x86_64"
-            ide_dir = local / "Programs/EmTroLy-Antigravity-IDE-0123456789abcdef0123456789abcdef/resources/app"
+            ext_dir = home / ".antigravity-ide/extensions/openai.chatgpt-26.51111.21308/bin/windows-x86_64"
+            ide_dir = local / "Programs/Antigravity IDE/resources/app"
             bin_dir = local / "OpenClaw/bin"
             desk_dir = root / "desktop"
-            for d in (codex_dir, ext_dir, ide_dir, bin_dir, desk_dir):
+            for d in (codex_dir, ext_dir, ide_dir, ide_dir.parents[1] / "bin", bin_dir, desk_dir):
                 d.mkdir(parents=True, exist_ok=True)
             (codex_dir / "config.toml").write_text('model = "gpt-6.2-sol"\n', encoding="utf-8")
             (codex_dir / "auth.json").write_text('{"OPENAI_API_KEY":"sk-lock-test"}', encoding="utf-8")
@@ -1868,8 +1866,9 @@ Write-Output 'WPF_UPDATE_BANNER_AND_DOWNLOAD_OK'
                 encoding="utf-8",
             )
             (ide_dir.parents[1] / "Antigravity IDE.exe").write_text("exe", encoding="utf-8")
+            (ide_dir.parents[1] / "bin/antigravity-ide.cmd").write_text("@echo off", encoding="utf-8")
             (ide_dir / "product.json").write_text(
-                json.dumps({"applicationName": "antigravity-ide", "version": "2.7.0"}),
+                json.dumps({"applicationName": "antigravity-ide", "version": "1.107.0", "ideVersion": "2.9.0"}),
                 encoding="utf-8",
             )
 
@@ -2570,17 +2569,17 @@ class Step3CleanPcAndFailureUiTests(unittest.TestCase):
                 staged_ed.write_text(ed_src, encoding="utf-8-sig")
                 shutil.copytree(ROOT / "windows-installer/activation-probe", root / "activation-probe")
 
-                ide_dir = local / "Programs/EmTroLy-Antigravity-IDE-0123456789abcdef0123456789abcdef"
+                ide_dir = local / "Programs/Antigravity IDE"
                 for d in (ide_dir / "bin", ide_dir / "resources/app"):
                     d.mkdir(parents=True, exist_ok=True)
                 (ide_dir / "Antigravity IDE.exe").write_text("ide-bin", encoding="utf-8")
                 (ide_dir / "bin/antigravity-ide.cmd").write_text("@echo off", encoding="utf-8")
-                (ide_dir / "resources/app/product.json").write_text('{"applicationName":"antigravity-ide","version":"1.107.0","ideVersion":"2.7.0"}', encoding="utf-8")
+                (ide_dir / "resources/app/product.json").write_text('{"applicationName":"antigravity-ide","version":"1.107.0","ideVersion":"2.9.0"}', encoding="utf-8")
 
                 em_base = local / "EmTroLy"
                 (em_base / "installer-job.txt").write_text("0123456789abcdef0123456789abcdef", encoding="utf-8")
                 (em_base / "editor-app-path.txt").write_text(str(ide_dir), encoding="utf-8")
-                ext_latest = em_base / "Antigravity/Extensions/openai.chatgpt-26.51120.50957/bin/windows-x86_64"
+                ext_latest = home / ".antigravity-ide/extensions/openai.chatgpt-26.51120.50957-win32-x64/bin/windows-x86_64"
                 ext_latest.mkdir(parents=True, exist_ok=True)
                 (ext_latest.parent.parent / "package.json").write_text('{"publisher":"openai","name":"chatgpt","version":"26.51120.50957"}', encoding="utf-8")
                 (ext_latest / "codex.exe").write_text("codex-bin", encoding="utf-8")
@@ -2603,7 +2602,7 @@ class Step3CleanPcAndFailureUiTests(unittest.TestCase):
                 self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
                 self.assertIn("EXT_SKIP_LATEST_OK", res2.stdout)
                 self.assertEqual(counts["vsix"], 1, f"Extension already latest must NOT re-download VSIX: {counts}")
-                self.assertTrue((desktop / "EmTroLy - Antigravity.lnk").is_file())
+                self.assertTrue((desktop / "Antigravity IDE.lnk").is_file())
 
                 # 3. Modular Update in run-native-install.ps1 skips all downloads when everything is already latest
                 staged_runner = root / "run-native-install.ps1"
@@ -2651,8 +2650,8 @@ class Step3CleanPcAndFailureUiTests(unittest.TestCase):
                 self.assertTrue((home / ".antigravity-ide/extensions/extensions.json").is_file())
 
                 # 4. Downgrading installed extension to older 26.51111.21308 triggers VSIX download & cleanup of old dir
-                shutil.rmtree(em_base / "Antigravity/Extensions/openai.chatgpt-26.51120.50957")
-                ext_old = em_base / "Antigravity/Extensions/openai.chatgpt-26.51111.21308/bin/windows-x86_64"
+                shutil.rmtree(home / ".antigravity-ide/extensions/openai.chatgpt-26.51120.50957-win32-x64")
+                ext_old = home / ".antigravity-ide/extensions/openai.chatgpt-26.51111.21308/bin/windows-x86_64"
                 ext_old.mkdir(parents=True, exist_ok=True)
                 (ext_old.parent.parent / "package.json").write_text('{"publisher":"openai","name":"chatgpt","version":"26.51111.21308"}', encoding="utf-8")
                 (ext_old / "codex.exe").write_text("old-codex", encoding="utf-8")
@@ -2663,7 +2662,7 @@ class Step3CleanPcAndFailureUiTests(unittest.TestCase):
                     "  param($FilePath, $ArgumentList, $WindowStyle, [switch]$PassThru)\n"
                     "  if ($FilePath -match 'antigravity-ide-setup\\.exe$') { throw 'should-not-download-ide' }\n"
                     "  if ($FilePath -match 'cmd\\.exe$' -and $ArgumentList -match '--install-extension') {\n"
-                    f"    $newExt = Join-Path $env:LOCALAPPDATA 'EmTroLy\\Antigravity\\Extensions\\openai.chatgpt-26.51120.50957'\n"
+                    "    $newExt = Join-Path $env:USERPROFILE '.antigravity-ide\\extensions\\openai.chatgpt-26.51120.50957-win32-x64'\n"
                     "    [void](New-Item -ItemType Directory -Force -Path (Join-Path $newExt 'bin\\windows-x86_64'))\n"
                     "    [IO.File]::WriteAllText((Join-Path $newExt 'package.json'), '{\"publisher\":\"openai\",\"name\":\"chatgpt\",\"version\":\"26.51120.50957\"}')\n"
                     "    [IO.File]::WriteAllText((Join-Path $newExt 'bin\\windows-x86_64\\codex.exe'), 'upgraded-codex')\n"
@@ -2679,8 +2678,8 @@ class Step3CleanPcAndFailureUiTests(unittest.TestCase):
                 self.assertEqual(res4.returncode, 0, res4.stdout + res4.stderr)
                 self.assertIn("EXT_UPGRADE_OK", res4.stdout)
                 self.assertEqual(counts["vsix"], 2)
-                self.assertFalse((em_base / "Antigravity/Extensions/openai.chatgpt-26.51111.21308").exists())
-                self.assertTrue((em_base / "Antigravity/Extensions/openai.chatgpt-26.51120.50957/package.json").is_file())
+                self.assertFalse((home / ".antigravity-ide/extensions/openai.chatgpt-26.51111.21308").exists())
+                self.assertTrue((home / ".antigravity-ide/extensions/openai.chatgpt-26.51120.50957-win32-x64/package.json").is_file())
         finally:
             server.shutdown()
             server.server_close()

@@ -2,44 +2,19 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+$userProfileRoot = if ($env:EMTROLY_TEST_USERPROFILE) { $env:EMTROLY_TEST_USERPROFILE } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { [Environment]::GetFolderPath('UserProfile') }
 $base = Join-Path $env:LOCALAPPDATA 'EmTroLy'
 $programsRoot = Join-Path $env:LOCALAPPDATA 'Programs'
-$extensionVersion = '26.51111.21308'
-$pending = Join-Path $env:USERPROFILE 'openclaw\installer-codex-pending.json'
+$pending = Join-Path $userProfileRoot 'openclaw\installer-codex-pending.json'
 $desktopFolder = if ($env:EMTROLY_TEST_DESKTOP_DIR) { $env:EMTROLY_TEST_DESKTOP_DIR } else { ([Environment]::GetFolderPath('Desktop')) }
-$shortcutPath = Join-Path $desktopFolder 'EmTroLy - Antigravity.lnk'
-$legacyShortcutPath = Join-Path $desktopFolder 'Em Trợ Lý - Antigravity.lnk'
+$shortcutPath = Join-Path $desktopFolder 'Antigravity IDE.lnk'
+$legacyIsolatedShortcut = Join-Path $desktopFolder 'EmTroLy - Antigravity.lnk'
+$legacyVnShortcut = Join-Path $desktopFolder 'Em Trợ Lý - Antigravity.lnk'
 $programsFolder = if ($env:EMTROLY_TEST_PROGRAMS_DIR) { $env:EMTROLY_TEST_PROGRAMS_DIR } else { [Environment]::GetFolderPath('Programs') }
-$startMenuShortcutPath = if ($programsFolder) { Join-Path $programsFolder 'EmTroLy - Antigravity.lnk' } else { '' }
-$receipt = Join-Path $base 'installer-job.txt'
+$startMenuShortcutPath = if ($programsFolder) { Join-Path $programsFolder 'Antigravity IDE.lnk' } else { '' }
+$legacyStartMenuShortcut = if ($programsFolder) { Join-Path $programsFolder 'EmTroLy - Antigravity.lnk' } else { '' }
 
-function Compare-EmTroLyVersion {
-  param([string]$Current = '', [string]$Target = '')
-  $splitVer = {
-    param([string]$Raw)
-    $clean = ([string]$Raw).Trim().TrimStart('v', 'V')
-    $main = ($clean -split '[-+]')[0]
-    $nums = @()
-    foreach ($seg in @($main -split '\.')) {
-      $v = 0
-      if ([int]::TryParse($seg, [ref]$v)) { $nums += $v } else { $nums += 0 }
-    }
-    while ($nums.Count -lt 3) { $nums += 0 }
-    return ,$nums
-  }
-  $a = & $splitVer $Current
-  $b = & $splitVer $Target
-  $maxLen = [Math]::Max($a.Count, $b.Count)
-  for ($i = 0; $i -lt $maxLen; $i++) {
-    $av = if ($i -lt $a.Count) { [int]$a[$i] } else { 0 }
-    $bv = if ($i -lt $b.Count) { [int]$b[$i] } else { 0 }
-    if ($av -lt $bv) { return -1 }
-    if ($av -gt $bv) { return 1 }
-  }
-  return 0
-}
-
-function Resolve-EditorBundle([string]$Root, [bool]$RequirePinnedVersion = $false) {
+function Resolve-EditorBundle([string]$Root) {
   if ([string]::IsNullOrWhiteSpace($Root) -or -not (Test-Path -LiteralPath $Root -PathType Container)) { return $null }
   $productPath = Join-Path $Root 'resources\app\product.json'
   if (-not (Test-Path -LiteralPath $productPath -PathType Leaf)) { return $null }
@@ -54,8 +29,12 @@ function Resolve-EditorBundle([string]$Root, [bool]$RequirePinnedVersion = $fals
         $product = Get-Content -LiteralPath $productPath -Raw | ConvertFrom-Json
         if ($product.applicationName -notin @('antigravity-ide', 'antigravity')) { return $null }
         if ([string]::IsNullOrWhiteSpace([string]$product.version)) { return $null }
-        if ($RequirePinnedVersion -and (Compare-EmTroLyVersion -Current ([string]$product.version) -Target '1.107.0') -lt 0) { return $null }
-        return [pscustomobject]@{ AppDir = $Root; Editor = $editor }
+        $dataFolder = if ($product.PSObject.Properties['dataFolderName'] -and -not [string]::IsNullOrWhiteSpace([string]$product.dataFolderName)) {
+          ([string]$product.dataFolderName).Trim()
+        } else {
+          '.antigravity-ide'
+        }
+        return [pscustomobject]@{ AppDir = $Root; Editor = $editor; DataFolderName = $dataFolder }
       } catch {
         return $null
       }
@@ -64,44 +43,7 @@ function Resolve-EditorBundle([string]$Root, [bool]$RequirePinnedVersion = $fals
   return $null
 }
 
-function Test-EditorApplication([string]$Root) {
-  return ($null -ne (Resolve-EditorBundle -Root $Root -RequirePinnedVersion $false))
-}
-
-function Test-EmTroLyDataComplete([string]$Root) {
-  if (Test-Path -LiteralPath $pending -PathType Leaf) { return $false }
-  foreach ($relative in @('installer-job.txt', 'Codex\config.toml', 'Codex\auth.json',
-                           'Antigravity\UserData\User\settings.json')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $Root $relative) -PathType Leaf)) { return $false }
-  }
-  try {
-    $savedJob = [IO.File]::ReadAllText((Join-Path $Root 'installer-job.txt')).Trim()
-    if ($savedJob -notmatch '^[a-f0-9]{32}$') { return $false }
-    $config = [IO.File]::ReadAllText((Join-Path $Root 'Codex\config.toml'))
-    if ($config -notmatch 'base_url = "https://codex\.anhlaptrinh\.vn/v1"' -or
-        $config -notmatch 'requires_openai_auth = true') { return $false }
-    $auth = [IO.File]::ReadAllText((Join-Path $Root 'Codex\auth.json')) | ConvertFrom-Json
-    if ([string]::IsNullOrWhiteSpace([string]$auth.OPENAI_API_KEY)) { return $false }
-    [void]([IO.File]::ReadAllText((Join-Path $Root 'Antigravity\UserData\User\settings.json')) | ConvertFrom-Json)
-  } catch {
-    return $false
-  }
-  $extensionsRoot = Join-Path $Root 'Antigravity\Extensions'
-  $installed = @(Get-ChildItem -LiteralPath $extensionsRoot -Directory -Filter 'openai.chatgpt-*' -ErrorAction SilentlyContinue | Where-Object {
-    $manifest = Join-Path $_.FullName 'package.json'
-    if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { return $false }
-    try {
-      $package = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
-      return $package.publisher -eq 'openai' -and $package.name -eq 'chatgpt' -and
-        (Compare-EmTroLyVersion -Current ([string]$package.version) -Target $extensionVersion) -ge 0 -and
-        (Test-Path -LiteralPath (Join-Path $_.FullName 'bin\windows-x86_64\codex.exe') -PathType Leaf)
-    } catch {
-      return $false
-    }
-  })
-  return $installed.Count -ge 1
-}
-
+if (Test-Path -LiteralPath $pending -PathType Leaf) { exit 2 }
 if (-not (Test-Path -LiteralPath (Split-Path -Parent $shortcutPath) -PathType Container)) {
   if ($startMenuShortcutPath -and (Test-Path -LiteralPath (Split-Path -Parent $startMenuShortcutPath) -PathType Container)) {
     $shortcutPath = $startMenuShortcutPath
@@ -109,76 +51,59 @@ if (-not (Test-Path -LiteralPath (Split-Path -Parent $shortcutPath) -PathType Co
     exit 2
   }
 }
-if (-not (Test-Path -LiteralPath $base -PathType Container) -or
-    -not (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\wscript.exe') -PathType Leaf) -or
-    -not (Test-EmTroLyDataComplete $base)) { exit 2 }
 
 $bundle = $null
-$recordedPathFile = Join-Path $base 'editor-app-path.txt'
-if (Test-Path -LiteralPath $recordedPathFile -PathType Leaf) {
-  $recordedDir = ([IO.File]::ReadAllText($recordedPathFile)).Trim()
-  $bundle = Resolve-EditorBundle -Root $recordedDir
-}
-$savedJob = if (Test-Path -LiteralPath $receipt -PathType Leaf) { [IO.File]::ReadAllText($receipt).Trim() } else { '' }
-if (-not $bundle -and $savedJob -match '^[a-f0-9]{32}$') {
-  $candidate = Join-Path $programsRoot ('EmTroLy-Antigravity-IDE-' + $savedJob)
-  if (Test-EditorApplication $candidate) { $bundle = Resolve-EditorBundle -Root $candidate -RequirePinnedVersion $false }
-}
-if (-not $bundle -and (Test-Path -LiteralPath $programsRoot -PathType Container)) {
-  $foundPrivate = @(Get-ChildItem -LiteralPath $programsRoot -Directory -Filter 'EmTroLy-Antigravity-IDE-*' -ErrorAction SilentlyContinue | Where-Object {
-    Test-EditorApplication $_.FullName
-  } | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
-  if ($foundPrivate.Count -gt 0) { $bundle = Resolve-EditorBundle -Root $foundPrivate[0].FullName -RequirePinnedVersion $false }
-}
-if (-not $bundle) {
-  foreach ($progDir in @($programsRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)})) {
-    if (-not $progDir) { continue }
-    foreach ($subName in @('Antigravity IDE', 'Antigravity')) {
-      $b = Resolve-EditorBundle -Root (Join-Path $progDir $subName)
-      if ($b) { $bundle = $b; break }
-    }
-    if ($bundle) { break }
+foreach ($progDir in @($programsRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+  if (-not $progDir) { continue }
+  foreach ($subName in @('Antigravity IDE', 'Antigravity')) {
+    $b = Resolve-EditorBundle -Root (Join-Path $progDir $subName)
+    if ($b) { $bundle = $b; break }
   }
+  if ($bundle) { break }
+}
+if (-not $bundle -and (Test-Path -LiteralPath (Join-Path $base 'editor-app-path.txt') -PathType Leaf)) {
+  $recordedDir = ([IO.File]::ReadAllText((Join-Path $base 'editor-app-path.txt'))).Trim()
+  $bundle = Resolve-EditorBundle -Root $recordedDir
 }
 if (-not $bundle) { exit 2 }
 
+$extRoot = Join-Path $userProfileRoot ($bundle.DataFolderName + '\extensions')
+$polyfillBanner = '/*__emtroly_disposable_polyfill__*/'
+$polyfillCode = $polyfillBanner + ';(function(g){if(!Symbol.dispose)Symbol.dispose=Symbol.for("nodejs.dispose");if(!Symbol.asyncDispose)Symbol.asyncDispose=Symbol.for("nodejs.asyncDispose");if(typeof g.SuppressedError==="undefined"){g.SuppressedError=class SuppressedError extends Error{constructor(e,s,m){super(m);this.name="SuppressedError";this.error=e;this.suppressed=s}}}if(typeof g.DisposableStack==="undefined"){g.DisposableStack=class DisposableStack{constructor(){this._s=[];this._d=false}get disposed(){return this._d}use(v){if(this._d)throw new ReferenceError("DisposableStack is disposed");if(v!=null){const f=v[Symbol.dispose];if(typeof f!=="function")throw new TypeError("Object is not disposable");this._s.push(()=>f.call(v))}return v}adopt(v,f){if(this._d)throw new ReferenceError("DisposableStack is disposed");if(typeof f!=="function")throw new TypeError("onDispose is not a function");this._s.push(()=>f(v));return v}defer(f){if(this._d)throw new ReferenceError("DisposableStack is disposed");if(typeof f!=="function")throw new TypeError("onDispose is not a function");this._s.push(()=>f())}move(){if(this._d)throw new ReferenceError("DisposableStack is disposed");const n=new g.DisposableStack();n._s=this._s;this._s=[];this._d=true;return n}dispose(){if(this._d)return;this._d=true;let e,h=false;while(this._s.length){const fn=this._s.pop();try{fn()}catch(err){e=h?new g.SuppressedError(err,e,"An error was suppressed during disposal"):err;h=true}}if(h)throw e}[Symbol.dispose](){this.dispose()}}}if(typeof g.AsyncDisposableStack==="undefined"){g.AsyncDisposableStack=class AsyncDisposableStack{constructor(){this._s=[];this._d=false}get disposed(){return this._d}use(v){if(this._d)throw new ReferenceError("AsyncDisposableStack is disposed");if(v!=null){const a=v[Symbol.asyncDispose],s=v[Symbol.dispose];if(typeof a==="function")this._s.push(()=>a.call(v));else if(typeof s==="function")this._s.push(()=>s.call(v));else throw new TypeError("Object is not async disposable")}return v}adopt(v,f){if(this._d)throw new ReferenceError("AsyncDisposableStack is disposed");if(typeof f!=="function")throw new TypeError("onDispose is not a function");this._s.push(()=>f(v));return v}defer(f){if(this._d)throw new ReferenceError("AsyncDisposableStack is disposed");if(typeof f!=="function")throw new TypeError("onDispose is not a function");this._s.push(()=>f())}move(){if(this._d)throw new ReferenceError("AsyncDisposableStack is disposed");const n=new g.AsyncDisposableStack();n._s=this._s;this._s=[];this._d=true;return n}async disposeAsync(){if(this._d)return;this._d=true;let e,h=false;while(this._s.length){const fn=this._s.pop();try{await fn()}catch(err){e=h?new g.SuppressedError(err,e,"An error was suppressed during disposal"):err;h=true}}if(h)throw e}[Symbol.asyncDispose](){return this.disposeAsync()}}}})(globalThis);'
+if (Test-Path -LiteralPath $extRoot -PathType Container) {
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  foreach ($ed in @(Get-ChildItem -LiteralPath $extRoot -Directory -Filter 'openai.chatgpt-*' -ErrorAction SilentlyContinue)) {
+    $extJs = Join-Path $ed.FullName 'out\extension.js'
+    if (Test-Path -LiteralPath $extJs -PathType Leaf) {
+      try {
+        $raw = [IO.File]::ReadAllText($extJs, [System.Text.Encoding]::UTF8)
+        $patched = $raw
+        if ($patched.Contains('if(i&&l===o){using p=n(u)}}')) {
+          $patched = $patched.Replace('if(i&&l===o){using p=n(u)}}', 'if(i&&l===o){let p=n(u);p?.[Symbol.dispose]?.()}}')
+        }
+        if (-not $patched.StartsWith($polyfillBanner) -and ($patched.Contains('DisposableStack') -or $patched.Contains('Symbol.dispose'))) {
+          $patched = $polyfillCode + $patched
+        }
+        if ($patched -cne $raw) {
+          [IO.File]::WriteAllText($extJs, $patched, $utf8NoBom)
+        }
+      } catch { }
+    }
+  }
+}
+
 $appRoot = $bundle.AppDir
 $editor = $bundle.Editor
-$userData = Join-Path $base 'Antigravity\UserData'
-$extensions = Join-Path $base 'Antigravity\Extensions'
-$codexHome = Join-Path $base 'Codex'
-$launchPath = Join-Path $base 'launch-antigravity.vbs'
-$script = @"
-Option Explicit
-Dim shell, procEnv, name, command
-Set shell = CreateObject("WScript.Shell")
-Set procEnv = shell.Environment("PROCESS")
-procEnv("CODEX_HOME") = "$($codexHome.Replace('"','""'))"
-On Error Resume Next
-For Each name In Array("OPENAI_API_KEY", "VSCODE_IPC_HOOK_CLI", "ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "VSCODE_DEV")
-  procEnv.Remove name
-Next
-On Error GoTo 0
-shell.CurrentDirectory = "$($appRoot.Replace('"','""'))"
-command = Chr(34) & "$($editor.Replace('"','""'))" & Chr(34) & _
-  " --user-data-dir " & Chr(34) & "$($userData.Replace('"','""'))" & Chr(34) & _
-  " --extensions-dir " & Chr(34) & "$($extensions.Replace('"','""'))" & Chr(34) & _
-  " --new-window"
-shell.Run command, 1, False
-Set procEnv = Nothing
-Set shell = Nothing
-"@
-[IO.File]::WriteAllText($launchPath, $script, [Text.Encoding]::Unicode)
-
 $shell = New-Object -ComObject WScript.Shell
 $temporaryShortcut = Join-Path $env:TEMP ('emtroly-repair-' + [guid]::NewGuid().ToString('N') + '.lnk')
 $shortcut = $shell.CreateShortcut($temporaryShortcut)
-$shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
-$shortcut.Arguments = '//B //Nologo "' + $launchPath + '"'
-$shortcut.WorkingDirectory = $base
+$shortcut.TargetPath = $editor
+$shortcut.Arguments = ''
+$shortcut.WorkingDirectory = $appRoot
 $shortcut.IconLocation = $editor + ',0'
-$shortcut.Description = 'Em Trợ Lý - Antigravity IDE và Codex riêng'
+$shortcut.Description = 'Antigravity IDE'
 $shortcut.Save()
+
 $repairedMoved = $false
 for ($scTry = 1; $scTry -le 3; $scTry++) {
   try {
@@ -200,17 +125,15 @@ if (-not $repairedMoved -and $startMenuShortcutPath -and ($shortcutPath -ine $st
 }
 if (-not $repairedMoved) { throw 'shortcut-verification-failed' }
 $saved = $shell.CreateShortcut($shortcutPath)
-if ($saved.TargetPath -ine (Join-Path $env:SystemRoot 'System32\wscript.exe') -or
-    $saved.Arguments -cne ('//B //Nologo "' + $launchPath + '"') -or
-    $saved.WorkingDirectory -ine $base) { throw 'shortcut-verification-failed' }
+$savedTargetNorm = if ($saved.TargetPath -and (Test-Path -LiteralPath $saved.TargetPath)) { (Get-Item -LiteralPath $saved.TargetPath).FullName } else { [string]$saved.TargetPath }
+$editorNorm = (Get-Item -LiteralPath $editor).FullName
+$savedWorkNorm = if ($saved.WorkingDirectory -and (Test-Path -LiteralPath $saved.WorkingDirectory)) { (Get-Item -LiteralPath $saved.WorkingDirectory).FullName.TrimEnd('\') } else { ([string]$saved.WorkingDirectory).TrimEnd('\') }
+$appRootNorm = (Get-Item -LiteralPath $appRoot).FullName.TrimEnd('\')
+if ($savedTargetNorm -ine $editorNorm -or $savedWorkNorm -ine $appRootNorm) { throw 'shortcut-verification-failed' }
 
-if (Test-Path -LiteralPath $legacyShortcutPath -PathType Leaf) {
-  try {
-    $legacy = $shell.CreateShortcut($legacyShortcutPath)
-    $legacyOwned = ([string]::IsNullOrWhiteSpace([string]$legacy.TargetPath) -and
-      [string]::IsNullOrWhiteSpace([string]$legacy.Arguments)) -or
-      $legacy.Arguments -match '(?i)launch-antigravity\.vbs'
-    if ($legacyOwned) { Remove-Item -LiteralPath $legacyShortcutPath -Force }
-  } catch { }
+foreach ($oldSc in @($legacyIsolatedShortcut, $legacyVnShortcut, $legacyStartMenuShortcut, (Join-Path $base 'launch-antigravity.vbs'))) {
+  if ($oldSc -and (Test-Path -LiteralPath $oldSc -PathType Leaf)) {
+    Remove-Item -LiteralPath $oldSc -Force -ErrorAction SilentlyContinue
+  }
 }
 exit 0

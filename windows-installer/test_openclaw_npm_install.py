@@ -32,6 +32,7 @@ class OpenClawNpmInstallTests(unittest.TestCase):
         env = os.environ.copy()
         env["EMTROLY_NPM_RETRY_DELAY_MS"] = "1"
         env["EMTROLY_IGNORE_SYSTEM_NODE"] = "1"
+        env.setdefault("EMTROLY_PREBUILT_RUNTIME_URL", "http://127.0.0.1:9/disabled-prebuilt.tar.gz")
         if env_overrides:
             for k, v in env_overrides.items():
                 if v is None:

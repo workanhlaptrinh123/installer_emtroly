@@ -343,9 +343,9 @@ class UnixCustomerScenarioTests(unittest.TestCase):
             self.assertTrue(res["antigravity_ide"]["installed"])
             self.assertTrue(res["codex_extension"]["configured"])
 
-            # Verify get_modular_status reflects installed state
+            # Verify get_modular_status reflects standard ~/.antigravity-ide/extensions state
             with patch.dict(os.environ, {"EMTROLY_ANTIGRAVITY_CLI": str(fake_ide)}):
-                ext_marker = codex_setup.data_root(home) / "antigravity/Extensions/openai.chatgpt-26.51111.21308"
+                ext_marker = home / ".antigravity-ide/extensions/openai.chatgpt-26.51111.21308"
                 ext_marker.mkdir(parents=True, exist_ok=True)
                 st = codex_setup.get_modular_status(home)
                 self.assertTrue(st["codex_cli"]["installed"])

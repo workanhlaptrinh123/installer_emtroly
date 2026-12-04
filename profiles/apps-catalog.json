@@ -93,7 +93,7 @@
       "icon_path": "M 12,3 L 14.5,9.5 L 21,12 L 14.5,14.5 L 12,21 L 9.5,14.5 L 3,12 L 9.5,9.5 Z",
       "action_type": "modular",
       "components": ["antigravity-ide", "codex-extension"],
-      "launch_shortcut": "EmTroLy - Antigravity.lnk",
+      "launch_shortcut": "Antigravity IDE.lnk",
       "api_keys": [
         { "env_key": "GEMINI_API_KEY", "label": "API Key 1 (Gemini / Google AI)" },
         { "env_key": "OPENAI_API_KEY", "label": "API Key 2 (OpenAI / Codex)" },

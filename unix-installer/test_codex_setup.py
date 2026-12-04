@@ -246,7 +246,7 @@ class UnixCodexSetupTests(unittest.TestCase):
                 npm_bin.chmod(0o755)
                 npm_pkg.write_text(json.dumps({"version": "0.172.0"}), encoding="utf-8")
 
-                ext_dir = codex_setup.data_root(home) / "antigravity/Extensions/openai.chatgpt-26.51120.50957"
+                ext_dir = home / ".antigravity-ide/extensions/openai.chatgpt-26.51120.50957"
                 (ext_dir / "bin/darwin-arm64").mkdir(parents=True, exist_ok=True)
                 (ext_dir / "package.json").write_text(
                     json.dumps({"publisher": "openai", "name": "chatgpt", "version": "26.51120.50957"}),
@@ -304,9 +304,55 @@ class UnixCodexSetupTests(unittest.TestCase):
                     self.assertFalse(res_upg["codex_extension"]["skipped"])
                     self.assertTrue(any("@openai/codex" in " ".join(c) for c in calls))
                     self.assertTrue(any("--install-extension" in c for c in calls))
+                    for c in calls:
+                        if "--install-extension" in c:
+                            self.assertNotIn("--user-data-dir", c)
+                            self.assertNotIn("--extensions-dir", c)
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_disposable_stack_polyfill_and_higher_version_preservation(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td).resolve()
+            source = Path(__file__).resolve().parent.parent
+
+            ext_dir = home / ".antigravity-ide/extensions/openai.chatgpt-26.1120.50957"
+            (ext_dir / "out").mkdir(parents=True)
+            (ext_dir / "package.json").write_text(
+                json.dumps({"publisher": "openai", "name": "chatgpt", "version": "26.1120.50957"}),
+                encoding="utf-8",
+            )
+            (ext_dir / "out/extension.js").write_text(
+                'function demo(i,l,o,n,u){if(i&&l===o){using p=n(u)}}'
+                'async function send(){const s=new DisposableStack();let d=false;s.defer(()=>{d=true});s.dispose();return d;}\n'
+                'module.exports = { demo, send };\n',
+                encoding="utf-8",
+            )
+            codex_setup.patch_codex_extension_compatibility(home)
+            patched = (ext_dir / "out/extension.js").read_text(encoding="utf-8")
+            self.assertIn("/*__emtroly_disposable_polyfill__*/", patched)
+            self.assertNotIn("using p=n(u)", patched)
+
+            oc_root = home / ".openclaw-member-member01"
+            rt_higher = oc_root / "runtime/2027.1.0/node_modules/openclaw"
+            rt_higher.mkdir(parents=True)
+            (oc_root / "openclaw.json").write_text("{}", encoding="utf-8")
+            (rt_higher / "package.json").write_text(json.dumps({"version": "2027.1.0"}), encoding="utf-8")
+            ver_info = runner.get_openclaw_version_info(oc_root, source, home=home)
+            self.assertTrue(ver_info["installed"])
+            self.assertFalse(ver_info["needs_upgrade"])
+            self.assertTrue(ver_info["up_to_date"])
+            self.assertTrue(ver_info["is_higher"])
+            upg_res = runner.upgrade_openclaw_runtime(oc_root, home, source)
+            self.assertFalse(upg_res["upgraded"])
+            self.assertTrue(upg_res["skipped"])
+            self.assertTrue((rt_higher / "package.json").is_file())
+
+            self.assertGreater(
+                codex_setup.compare_codex_extension_versions("26.1120.50957", "26.51111.21308"),
+                0,
+            )
 
 
 if __name__ == "__main__":

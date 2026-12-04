@@ -120,6 +120,57 @@ function Compare-EmTroLySemVer {
   return 0
 }
 
+function Normalize-EmTroLyCodexExtensionVersion([string]$Raw) {
+  $clean = ([string]$Raw).Trim().TrimStart('v', 'V')
+  $parts = @($clean -split '\.')
+  if ($parts.Count -ge 2) {
+    $minorInt = 0
+    if ([int]::TryParse($parts[1], [ref]$minorInt) -and $minorInt -ge 50101 -and $minorInt -le 51231) {
+      $parts[1] = [string]($minorInt - 50000)
+      return ($parts -join '.')
+    }
+  }
+  return $clean
+}
+
+function Compare-EmTroLyCodexExtensionVersion {
+  param(
+    [string]$Current = '',
+    [string]$Target = ''
+  )
+  return (Compare-EmTroLySemVer -Current (Normalize-EmTroLyCodexExtensionVersion $Current) -Target (Normalize-EmTroLyCodexExtensionVersion $Target))
+}
+
+function Repair-EmTroLyCodexExtensionCompatibility {
+  param([string]$UserHome = '')
+  $homeRoot = if (-not [string]::IsNullOrWhiteSpace($UserHome)) { $UserHome } elseif ($env:EMTROLY_TEST_USERPROFILE) { $env:EMTROLY_TEST_USERPROFILE } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { '' }
+  if ([string]::IsNullOrWhiteSpace($homeRoot)) { return }
+  $polyfillBanner = '/*__emtroly_disposable_polyfill__*/'
+  $polyfillCode = $polyfillBanner + ';(function(g){if(!Symbol.dispose)Symbol.dispose=Symbol.for("nodejs.dispose");if(!Symbol.asyncDispose)Symbol.asyncDispose=Symbol.for("nodejs.asyncDispose");if(typeof g.SuppressedError==="undefined"){g.SuppressedError=class SuppressedError extends Error{constructor(e,s,m){super(m);this.name="SuppressedError";this.error=e;this.suppressed=s}}}if(typeof g.DisposableStack==="undefined"){g.DisposableStack=class DisposableStack{constructor(){this._s=[];this._d=false}get disposed(){return this._d}use(v){if(this._d)throw new ReferenceError("DisposableStack is disposed");if(v!=null){const f=v[Symbol.dispose];if(typeof f!=="function")throw new TypeError("Object is not disposable");this._s.push(()=>f.call(v))}return v}adopt(v,f){if(this._d)throw new ReferenceError("DisposableStack is disposed");if(typeof f!=="function")throw new TypeError("onDispose is not a function");this._s.push(()=>f(v));return v}defer(f){if(this._d)throw new ReferenceError("DisposableStack is disposed");if(typeof f!=="function")throw new TypeError("onDispose is not a function");this._s.push(()=>f())}move(){if(this._d)throw new ReferenceError("DisposableStack is disposed");const n=new g.DisposableStack();n._s=this._s;this._s=[];this._d=true;return n}dispose(){if(this._d)return;this._d=true;let e,h=false;while(this._s.length){const fn=this._s.pop();try{fn()}catch(err){e=h?new g.SuppressedError(err,e,"An error was suppressed during disposal"):err;h=true}}if(h)throw e}[Symbol.dispose](){this.dispose()}}}if(typeof g.AsyncDisposableStack==="undefined"){g.AsyncDisposableStack=class AsyncDisposableStack{constructor(){this._s=[];this._d=false}get disposed(){return this._d}use(v){if(this._d)throw new ReferenceError("AsyncDisposableStack is disposed");if(v!=null){const a=v[Symbol.asyncDispose],s=v[Symbol.dispose];if(typeof a==="function")this._s.push(()=>a.call(v));else if(typeof s==="function")this._s.push(()=>s.call(v));else throw new TypeError("Object is not async disposable")}return v}adopt(v,f){if(this._d)throw new ReferenceError("AsyncDisposableStack is disposed");if(typeof f!=="function")throw new TypeError("onDispose is not a function");this._s.push(()=>f(v));return v}defer(f){if(this._d)throw new ReferenceError("AsyncDisposableStack is disposed");if(typeof f!=="function")throw new TypeError("onDispose is not a function");this._s.push(()=>f())}move(){if(this._d)throw new ReferenceError("AsyncDisposableStack is disposed");const n=new g.AsyncDisposableStack();n._s=this._s;this._s=[];this._d=true;return n}async disposeAsync(){if(this._d)return;this._d=true;let e,h=false;while(this._s.length){const fn=this._s.pop();try{await fn()}catch(err){e=h?new g.SuppressedError(err,e,"An error was suppressed during disposal"):err;h=true}}if(h)throw e}[Symbol.asyncDispose](){return this.disposeAsync()}}}})(globalThis);'
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  foreach ($relDir in @('.antigravity-ide\extensions', '.antigravity\extensions')) {
+    $extRoot = Join-Path $homeRoot $relDir
+    if (-not (Test-Path -LiteralPath $extRoot -PathType Container)) { continue }
+    foreach ($ed in @(Get-ChildItem -LiteralPath $extRoot -Directory -Filter 'openai.chatgpt-*' -ErrorAction SilentlyContinue)) {
+      $extJs = Join-Path $ed.FullName 'out\extension.js'
+      if (-not (Test-Path -LiteralPath $extJs -PathType Leaf)) { continue }
+      try {
+        $raw = [IO.File]::ReadAllText($extJs, [System.Text.Encoding]::UTF8)
+        $patched = $raw
+        if ($patched.Contains('if(i&&l===o){using p=n(u)}}')) {
+          $patched = $patched.Replace('if(i&&l===o){using p=n(u)}}', 'if(i&&l===o){let p=n(u);p?.[Symbol.dispose]?.()}}')
+        }
+        if (-not $patched.StartsWith($polyfillBanner) -and ($patched.Contains('DisposableStack') -or $patched.Contains('Symbol.dispose'))) {
+          $patched = $polyfillCode + $patched
+        }
+        if ($patched -cne $raw) {
+          [IO.File]::WriteAllText($extJs, $patched, $utf8NoBom)
+        }
+      } catch { }
+    }
+  }
+}
+
 function Test-EmTroLyTrustedOpenVsxUrl {
   param(
     [string]$Url = '',
@@ -155,36 +206,35 @@ function Resolve-EmTroLyCodexVsixTarget {
   }
 
   $customMetaUrl = if ($env:EMTROLY_CODEX_OPENVSX_URL) { $env:EMTROLY_CODEX_OPENVSX_URL.Trim() } else { '' }
-  $metaUrl = if ($customMetaUrl) { $customMetaUrl } else { 'https://open-vsx.org/api/openai/chatgpt/win32-x64/latest' }
-  $allowLoopback = ($customMetaUrl -match '^http://127\.0\.0\.1:\d+')
-  if (-not (Test-EmTroLyTrustedOpenVsxUrl -Url $metaUrl -AllowLoopback $allowLoopback)) {
-    return [pscustomobject]@{ Version = $pinnedVersion; Url = $pinnedUrl; Hash = $pinnedHash; RemoteResolved = $false; PinnedVersion = $pinnedVersion }
-  }
-
-  try {
-    try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]3072 -bor [Net.SecurityProtocolType]12288 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
-    $meta = Invoke-RestMethod -UseBasicParsing -Method Get -Uri $metaUrl -TimeoutSec 8 -MaximumRedirection 3
-    $remoteVer = if ($meta -and $meta.version) { ([string]$meta.version).Trim() } else { '' }
-    $dlUrl = if ($meta -and $meta.files -and $meta.files.download) { ([string]$meta.files.download).Trim() } else { '' }
-    $shaUrl = if ($meta -and $meta.files -and $meta.files.sha256) { ([string]$meta.files.sha256).Trim() } else { '' }
-    if ($remoteVer -match '^\d+\.\d+\.\d+$' -and
-        (Compare-EmTroLySemVer -Current $remoteVer -Target $pinnedVersion) -ge 0 -and
-        (Test-EmTroLyTrustedOpenVsxUrl -Url $dlUrl -AllowLoopback $allowLoopback) -and
-        (Test-EmTroLyTrustedOpenVsxUrl -Url $shaUrl -AllowLoopback $allowLoopback)) {
-      $shaResp = Invoke-WebRequest -UseBasicParsing -Method Get -Uri $shaUrl -TimeoutSec 8 -MaximumRedirection 3
-      $shaTxt = if ($shaResp.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($shaResp.Content) } else { [string]$shaResp.Content }
-      $mSha = [regex]::Match($shaTxt, '(?i)\b([a-f0-9]{64})\b')
-      if ($mSha.Success) {
-        return [pscustomobject]@{
-          Version        = $remoteVer
-          Url            = $dlUrl
-          Hash           = $mSha.Groups[1].Value.ToLowerInvariant()
-          RemoteResolved = $true
-          PinnedVersion  = $pinnedVersion
+  if ($customMetaUrl) {
+    $allowLoopback = ($customMetaUrl -match '^http://127\.0\.0\.1:\d+')
+    if (Test-EmTroLyTrustedOpenVsxUrl -Url $customMetaUrl -AllowLoopback $allowLoopback) {
+      try {
+        try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]3072 -bor [Net.SecurityProtocolType]12288 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
+        $meta = Invoke-RestMethod -UseBasicParsing -Method Get -Uri $customMetaUrl -TimeoutSec 8 -MaximumRedirection 3
+        $remoteVer = if ($meta -and $meta.version) { ([string]$meta.version).Trim() } else { '' }
+        $dlUrl = if ($meta -and $meta.files -and $meta.files.download) { ([string]$meta.files.download).Trim() } else { '' }
+        $shaUrl = if ($meta -and $meta.files -and $meta.files.sha256) { ([string]$meta.files.sha256).Trim() } else { '' }
+        if ($remoteVer -match '^\d+\.\d+\.\d+$' -and
+            (Compare-EmTroLyCodexExtensionVersion -Current $remoteVer -Target $pinnedVersion) -ge 0 -and
+            (Test-EmTroLyTrustedOpenVsxUrl -Url $dlUrl -AllowLoopback $allowLoopback) -and
+            (Test-EmTroLyTrustedOpenVsxUrl -Url $shaUrl -AllowLoopback $allowLoopback)) {
+          $shaResp = Invoke-WebRequest -UseBasicParsing -Method Get -Uri $shaUrl -TimeoutSec 8 -MaximumRedirection 3
+          $shaTxt = if ($shaResp.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($shaResp.Content) } else { [string]$shaResp.Content }
+          $mSha = [regex]::Match($shaTxt, '(?i)\b([a-f0-9]{64})\b')
+          if ($mSha.Success) {
+            return [pscustomobject]@{
+              Version        = $remoteVer
+              Url            = $dlUrl
+              Hash           = $mSha.Groups[1].Value.ToLowerInvariant()
+              RemoteResolved = $true
+              PinnedVersion  = $pinnedVersion
+            }
+          }
         }
-      }
+      } catch { }
     }
-  } catch { }
+  }
 
   $prebuiltShaUrl = if ($env:EMTROLY_CODEX_PREBUILT_VSIX_SHA256_URL) { $env:EMTROLY_CODEX_PREBUILT_VSIX_SHA256_URL.Trim() } else { $prebuiltUrl + '.sha256' }
   $prebuiltParsed = $null
@@ -222,7 +272,7 @@ function Get-EmTroLyCodexExecutableVersionInfo {
   }
   try {
     $norm = [IO.Path]::GetFullPath($ExecutablePath)
-    if ($norm -match '[\\/]Antigravity[\\/]Extensions[\\/]openai\.chatgpt-[^\\/]+[\\/]bin[\\/]windows-x86_64[\\/]codex\.exe$') {
+    if ($norm -match '[\\/](?:Antigravity[\\/]Extensions|\.(?:antigravity-ide|antigravity|vscode)[\\/]extensions)[\\/]openai\.chatgpt-[^\\/]+[\\/]bin[\\/]windows-x86_64[\\/]codex\.exe$') {
       $extDir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $norm))
       $pkgFile = Join-Path $extDir 'package.json'
       if (Test-Path -LiteralPath $pkgFile -PathType Leaf) {
@@ -260,74 +310,85 @@ function Get-EmTroLyCodexExecutableVersionInfo {
 }
 
 function Find-EmTroLyCodexCli {
+  $userHomeRoot = if ($env:EMTROLY_TEST_USERPROFILE) { $env:EMTROLY_TEST_USERPROFILE } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { '' }
   $emTroLyBase = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'EmTroLy' } else { '' }
   $emTroLyCodexHome = if ($emTroLyBase) { Join-Path $emTroLyBase 'Codex' } else { '' }
+  $userDotCodex = if ($userHomeRoot) { Join-Path $userHomeRoot '.codex' } else { '' }
   $hasPrivateCodexHome = $emTroLyCodexHome -and
     (Test-Path -LiteralPath (Join-Path $emTroLyCodexHome 'config.toml') -PathType Leaf) -and
     (Test-Path -LiteralPath (Join-Path $emTroLyCodexHome 'auth.json') -PathType Leaf)
+  $hasUserDotCodex = $userDotCodex -and
+    (Test-Path -LiteralPath (Join-Path $userDotCodex 'config.toml') -PathType Leaf) -and
+    (Test-Path -LiteralPath (Join-Path $userDotCodex 'auth.json') -PathType Leaf)
+  $resolvedCodexHome = if ($hasPrivateCodexHome) { $emTroLyCodexHome } elseif ($hasUserDotCodex) { $userDotCodex } else { '' }
 
+  $bestExtExe = ''
+  $bestExtVer = ''
+  $extSearchRoots = @()
+  if ($userHomeRoot) {
+    $extSearchRoots += (Join-Path $userHomeRoot '.antigravity-ide\extensions')
+    $extSearchRoots += (Join-Path $userHomeRoot '.antigravity\extensions')
+  }
   if ($emTroLyBase) {
-    $bestExtExe = ''
-    $bestExtVer = ''
-    $extRoot = Join-Path $emTroLyBase 'Antigravity\Extensions'
-    if (Test-Path -LiteralPath $extRoot -PathType Container) {
-      $candidates = @(Get-ChildItem -LiteralPath $extRoot -Directory -Filter 'openai.chatgpt-*' -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending)
-      foreach ($dir in $candidates) {
-        $exe = Join-Path $dir.FullName 'bin\windows-x86_64\codex.exe'
-        if (Test-Path -LiteralPath $exe -PathType Leaf) {
-          $extInfo = Get-EmTroLyCodexExecutableVersionInfo -ExecutablePath $exe
-          $candVer = [string]$extInfo.PackageVersion
-          if (-not $bestExtExe -or ($candVer -and (-not $bestExtVer -or (Compare-EmTroLySemVer -Current $candVer -Target $bestExtVer) -gt 0))) {
-            $bestExtExe = $exe
-            $bestExtVer = $candVer
-          }
+    $extSearchRoots += (Join-Path $emTroLyBase 'Antigravity\Extensions')
+  }
+  foreach ($extRoot in $extSearchRoots) {
+    if (-not $extRoot -or -not (Test-Path -LiteralPath $extRoot -PathType Container)) { continue }
+    $candidates = @(Get-ChildItem -LiteralPath $extRoot -Directory -Filter 'openai.chatgpt-*' -ErrorAction SilentlyContinue |
+      Sort-Object LastWriteTime -Descending)
+    foreach ($dir in $candidates) {
+      $exe = Join-Path $dir.FullName 'bin\windows-x86_64\codex.exe'
+      if (Test-Path -LiteralPath $exe -PathType Leaf) {
+        $extInfo = Get-EmTroLyCodexExecutableVersionInfo -ExecutablePath $exe
+        $candVer = [string]$extInfo.PackageVersion
+        if (-not $bestExtExe -or ($candVer -and (-not $bestExtVer -or (Compare-EmTroLyCodexExtensionVersion -Current $candVer -Target $bestExtVer) -gt 0))) {
+          $bestExtExe = $exe
+          $bestExtVer = $candVer
         }
-      }
-    }
-
-    $standaloneExe = Join-Path $emTroLyBase 'Codex\bin\codex.exe'
-    $hasStandalone = (Test-Path -LiteralPath $standaloneExe -PathType Leaf)
-    $standaloneVer = if ($hasStandalone) { [string](Get-EmTroLyCodexExecutableVersionInfo -ExecutablePath $standaloneExe).PackageVersion } else { '' }
-
-    if ($hasStandalone -and $standaloneVer -and (-not $bestExtExe -or -not $bestExtVer -or (Compare-EmTroLySemVer -Current $standaloneVer -Target $bestExtVer) -gt 0)) {
-      return [pscustomobject]@{
-        Available = $true
-        Executable = $standaloneExe
-        CodexHome = if ($hasPrivateCodexHome) { $emTroLyCodexHome } else { '' }
-        Source = 'emtroly'
-        Version = $standaloneVer
-        Label = 'Sẵn sàng · Codex CLI riêng của Em Trợ Lý'
-      }
-    }
-
-    if ($bestExtExe) {
-      return [pscustomobject]@{
-        Available = $true
-        Executable = $bestExtExe
-        CodexHome = if ($hasPrivateCodexHome) { $emTroLyCodexHome } else { '' }
-        Source = 'emtroly'
-        Version = $bestExtVer
-        Label = 'Sẵn sàng · Codex riêng của Em Trợ Lý'
-      }
-    }
-
-    if ($hasStandalone) {
-      return [pscustomobject]@{
-        Available = $true
-        Executable = $standaloneExe
-        CodexHome = if ($hasPrivateCodexHome) { $emTroLyCodexHome } else { '' }
-        Source = 'emtroly'
-        Version = $standaloneVer
-        Label = 'Sẵn sàng · Codex CLI riêng của Em Trợ Lý'
       }
     }
   }
 
+  $standaloneExe = if ($emTroLyBase) { Join-Path $emTroLyBase 'Codex\bin\codex.exe' } else { '' }
+  $hasStandalone = ($standaloneExe -and (Test-Path -LiteralPath $standaloneExe -PathType Leaf))
+  $standaloneVer = if ($hasStandalone) { [string](Get-EmTroLyCodexExecutableVersionInfo -ExecutablePath $standaloneExe).PackageVersion } else { '' }
+
+  if ($hasStandalone -and $standaloneVer -and (-not $bestExtExe -or -not $bestExtVer -or (Compare-EmTroLyCodexExtensionVersion -Current $standaloneVer -Target $bestExtVer) -ge 0)) {
+    return [pscustomobject]@{
+      Available = $true
+      Executable = $standaloneExe
+      CodexHome = $resolvedCodexHome
+      Source = 'emtroly'
+      Version = $standaloneVer
+      Label = 'Sẵn sàng · Codex CLI chuẩn hệ điều hành'
+    }
+  }
+
+  if ($bestExtExe) {
+    return [pscustomobject]@{
+      Available = $true
+      Executable = $bestExtExe
+      CodexHome = $resolvedCodexHome
+      Source = $(if ($resolvedCodexHome) { 'emtroly' } else { 'extension' })
+      Version = $bestExtVer
+      Label = 'Sẵn sàng · Codex CLI trong Antigravity IDE'
+    }
+  }
+
+  if ($hasStandalone) {
+    return [pscustomobject]@{
+      Available = $true
+      Executable = $standaloneExe
+      CodexHome = $resolvedCodexHome
+      Source = 'emtroly'
+      Version = $standaloneVer
+      Label = 'Sẵn sàng · Codex CLI chuẩn hệ điều hành'
+    }
+  }
+
   $editorRoots = @()
-  if ($env:USERPROFILE) {
-    $editorRoots += (Join-Path $env:USERPROFILE '.antigravity\extensions')
-    $editorRoots += (Join-Path $env:USERPROFILE '.vscode\extensions')
+  if ($userHomeRoot) {
+    $editorRoots += (Join-Path $userHomeRoot '.vscode\extensions')
   }
   foreach ($root in $editorRoots) {
     if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
@@ -336,16 +397,13 @@ function Find-EmTroLyCodexCli {
     foreach ($dir in $candidates) {
       $exe = Join-Path $dir.FullName 'bin\windows-x86_64\codex.exe'
       if (Test-Path -LiteralPath $exe -PathType Leaf) {
-        $defaultHome = if ($hasPrivateCodexHome) {
-          $emTroLyCodexHome
-        } elseif ($env:USERPROFILE -and (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.codex') -PathType Container)) {
-          Join-Path $env:USERPROFILE '.codex'
-        } else { '' }
+        $vInfo = Get-EmTroLyCodexExecutableVersionInfo -ExecutablePath $exe
         return [pscustomobject]@{
           Available = $true
           Executable = $exe
-          CodexHome = $defaultHome
+          CodexHome = $resolvedCodexHome
           Source = 'extension'
+          Version = [string]$vInfo.PackageVersion
           Label = 'Sẵn sàng · Codex CLI trong tiện ích mở rộng'
         }
       }
@@ -517,51 +575,81 @@ function Sync-EmTroLyUserCodexHome {
 function Sync-EmTroLyAntigravityDefaultExtension {
   param([string]$UserHome = '')
   if ($env:EMTROLY_SKIP_DEFAULT_CODEX_SYNC -eq '1') { return $false }
-  $homeRoot = if (-not [string]::IsNullOrWhiteSpace($UserHome)) { $UserHome } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { '' }
-  if ([string]::IsNullOrWhiteSpace($homeRoot) -or -not $env:LOCALAPPDATA) { return $false }
-  $emExtRoot = Join-Path $env:LOCALAPPDATA 'EmTroLy\Antigravity\Extensions'
-  if (-not (Test-Path -LiteralPath $emExtRoot -PathType Container)) { return $false }
-  $srcExt = @(Get-ChildItem -LiteralPath $emExtRoot -Directory -Filter 'openai.chatgpt-*' -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
-  if ($srcExt.Count -eq 0) { return $false }
-  $srcPkgPath = Join-Path $srcExt[0].FullName 'package.json'
-  if (-not (Test-Path -LiteralPath $srcPkgPath -PathType Leaf)) { return $false }
+  $homeRoot = if (-not [string]::IsNullOrWhiteSpace($UserHome)) { $UserHome } elseif ($env:EMTROLY_TEST_USERPROFILE) { $env:EMTROLY_TEST_USERPROFILE } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { '' }
+  if ([string]::IsNullOrWhiteSpace($homeRoot)) { return $false }
+  Repair-EmTroLyCodexExtensionCompatibility -UserHome $homeRoot
+  $defaultExtRoot = Join-Path $homeRoot '.antigravity-ide\extensions'
+  $existingDefault = @(Get-ChildItem -LiteralPath $defaultExtRoot -Directory -Filter 'openai.chatgpt-*' -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending)
+  $targetExtDir = ''
+  $targetFolderName = ''
+  $srcVer = ''
+
+  if ($existingDefault.Count -gt 0) {
+    $targetExtDir = $existingDefault[0].FullName
+    $targetFolderName = $existingDefault[0].Name
+    $pkgExisting = Join-Path $targetExtDir 'package.json'
+    if (Test-Path -LiteralPath $pkgExisting -PathType Leaf) {
+      try { $srcVer = [string](([IO.File]::ReadAllText($pkgExisting, [System.Text.Encoding]::UTF8) | ConvertFrom-Json).version) } catch { }
+    }
+  } elseif ($env:LOCALAPPDATA) {
+    $emExtRoot = Join-Path $env:LOCALAPPDATA 'EmTroLy\Antigravity\Extensions'
+    if (Test-Path -LiteralPath $emExtRoot -PathType Container) {
+      $srcExt = @(Get-ChildItem -LiteralPath $emExtRoot -Directory -Filter 'openai.chatgpt-*' -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
+      if ($srcExt.Count -gt 0) {
+        $srcPkgPath = Join-Path $srcExt[0].FullName 'package.json'
+        if (Test-Path -LiteralPath $srcPkgPath -PathType Leaf) {
+          try {
+            $srcPkg = [IO.File]::ReadAllText($srcPkgPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+            $srcVer = [string]$srcPkg.version
+            if ($srcVer) {
+              $targetFolderName = "openai.chatgpt-$srcVer-win32-x64"
+              $targetExtDir = Join-Path $defaultExtRoot $targetFolderName
+              [void][IO.Directory]::CreateDirectory($defaultExtRoot)
+              Copy-Item -LiteralPath $srcExt[0].FullName -Destination $targetExtDir -Recurse -Force
+              Repair-EmTroLyCodexExtensionCompatibility -UserHome $homeRoot
+            }
+          } catch { }
+        }
+      }
+    }
+  }
+
+  if (-not $targetExtDir -or -not $srcVer) { return $true }
   try {
-    $srcPkg = [IO.File]::ReadAllText($srcPkgPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-    $srcVer = [string]$srcPkg.version
-    if (-not $srcVer) { return $false }
-    $defaultExtRoot = Join-Path $homeRoot '.antigravity-ide\extensions'
-    $existingDefault = @(Get-ChildItem -LiteralPath $defaultExtRoot -Directory -Filter 'openai.chatgpt-*' -ErrorAction SilentlyContinue)
-    if ($existingDefault.Count -gt 0) { return $true }
-    $targetFolderName = "openai.chatgpt-$srcVer-win32-x64"
-    $targetExtDir = Join-Path $defaultExtRoot $targetFolderName
-    [void][IO.Directory]::CreateDirectory($defaultExtRoot)
-    Copy-Item -LiteralPath $srcExt[0].FullName -Destination $targetExtDir -Recurse -Force
     $extJsonPath = Join-Path $defaultExtRoot 'extensions.json'
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     $entries = New-Object System.Collections.ArrayList
+    $alreadyRegistered = $false
     if (Test-Path -LiteralPath $extJsonPath -PathType Leaf) {
       try {
         $parsedArr = [IO.File]::ReadAllText($extJsonPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
         foreach ($it in @($parsedArr)) {
-          if ($it -and $it.identifier -and $it.identifier.id -ne 'openai.chatgpt') {
-            [void]$entries.Add($it)
+          if ($it -and $it.identifier) {
+            if ($it.identifier.id -eq 'openai.chatgpt' -and $it.version -eq $srcVer) {
+              $alreadyRegistered = $true
+              [void]$entries.Add($it)
+            } elseif ($it.identifier.id -ne 'openai.chatgpt') {
+              [void]$entries.Add($it)
+            }
           }
         }
       } catch { }
     }
-    $unixPath = '/' + ($targetExtDir -replace '\\', '/').TrimStart('/')
-    $newEntry = [ordered]@{
-      identifier = [ordered]@{ id = 'openai.chatgpt' }
-      version = $srcVer
-      location = [ordered]@{ '$mid' = 1; path = $unixPath; scheme = 'file' }
-      relativeLocation = $targetFolderName
-      metadata = [ordered]@{
-        installedTimestamp = [long]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
-        targetPlatform = 'win32-x64'
+    if (-not $alreadyRegistered) {
+      $unixPath = '/' + ($targetExtDir -replace '\\', '/').TrimStart('/')
+      $newEntry = [ordered]@{
+        identifier = [ordered]@{ id = 'openai.chatgpt' }
+        version = $srcVer
+        location = [ordered]@{ '$mid' = 1; path = $unixPath; scheme = 'file' }
+        relativeLocation = $targetFolderName
+        metadata = [ordered]@{
+          installedTimestamp = [long]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+          targetPlatform = 'win32-x64'
+        }
       }
+      [void]$entries.Add($newEntry)
+      [IO.File]::WriteAllText($extJsonPath, (ConvertTo-Json -InputObject @($entries.ToArray()) -Depth 8 -Compress), $utf8NoBom)
     }
-    [void]$entries.Add($newEntry)
-    [IO.File]::WriteAllText($extJsonPath, (ConvertTo-Json -InputObject @($entries.ToArray()) -Depth 8 -Compress), $utf8NoBom)
     return $true
   } catch {
     return $false
@@ -687,27 +775,32 @@ requires_openai_auth = true
     }
   }
 
-  # Resolve latest Codex VSIX metadata from OpenVSX (fallback cleanly to pinned baseline offline)
-  & $writeMsg 'Đang kiểm tra phiên bản mới nhất của Codex CLI...'
+  & $writeMsg 'Đang kiểm tra phiên bản Codex CLI trên máy...'
   $vsixTarget = Resolve-EmTroLyCodexVsixTarget
   $extensionVersion = $vsixTarget.Version
   $extensionUrl = $vsixTarget.Url
   $extensionHash = $vsixTarget.Hash
 
-  if ($wantVersionCheck -and -not $ForceUpdate -and $existingInfo.Available -and $existingInfo.Source -eq 'emtroly' -and $existingInfo.Executable -and (Test-Path -LiteralPath $existingInfo.Executable -PathType Leaf)) {
+  if (-not $ForceUpdate -and $existingInfo.Available -and $existingInfo.Executable -and (Test-Path -LiteralPath $existingInfo.Executable -PathType Leaf)) {
     $verDetail = Get-EmTroLyCodexExecutableVersionInfo -ExecutablePath $existingInfo.Executable
-    if ($verDetail.Kind -eq 'vsix' -and $verDetail.PackageVersion -and (Compare-EmTroLySemVer -Current $verDetail.PackageVersion -Target $extensionVersion) -ge 0) {
+    $curPkgVer = if ($verDetail.PackageVersion) { [string]$verDetail.PackageVersion } elseif ($existingInfo.PSObject.Properties['Version']) { [string]$existingInfo.Version } else { '' }
+    if ($curPkgVer -and (Compare-EmTroLyCodexExtensionVersion -Current $curPkgVer -Target $extensionVersion) -ge 0) {
+      Repair-EmTroLyCodexExtensionCompatibility
       try { [void](Register-EmTroLyCodexCli -PayloadRoot $PayloadRoot) } catch { }
       $openclawBin = Join-Path $env:LOCALAPPDATA 'OpenClaw\bin'
       if ((Test-Path -LiteralPath $openclawBin -PathType Container) -and ($env:Path -notlike "*$openclawBin*")) {
         $env:Path = "$openclawBin;$env:Path"
       }
-      & $writeMsg "✓ Codex CLI đã ở phiên bản mới nhất (v$($verDetail.PackageVersion)) — không cần tải lại."
+      if ((Compare-EmTroLyCodexExtensionVersion -Current $curPkgVer -Target $extensionVersion) -gt 0) {
+        & $writeMsg "✓ Codex CLI trên máy (v$curPkgVer) cao hơn bản trong Em Trợ Lý (v$extensionVersion) — đã ở phiên bản mới nhất, giữ nguyên không cần nâng cấp."
+      } else {
+        & $writeMsg "✓ Codex CLI đã ở phiên bản mới nhất (v$curPkgVer) — giữ nguyên không cần tải lại."
+      }
       return [pscustomobject]@{
         Installed     = $true
         Skipped       = $true
         UpToDate      = $true
-        Version       = $verDetail.PackageVersion
+        Version       = $curPkgVer
         TargetVersion = $extensionVersion
         Executable    = $existingInfo.Executable
         CodexHome     = if ($existingInfo.CodexHome) { $existingInfo.CodexHome } else { $codexHome }
@@ -1172,7 +1265,7 @@ function Sync-EmTroLyUiPayload {
 function Register-EmTroLyCodexCli {
   param([string]$PayloadRoot = '')
   $info = Find-EmTroLyCodexCli
-  if (-not $info.Available -or $info.Source -ne 'emtroly' -or [string]::IsNullOrWhiteSpace($info.Executable)) {
+  if (-not $info.Available -or $info.Source -notin @('emtroly', 'extension') -or [string]::IsNullOrWhiteSpace($info.Executable)) {
     return [pscustomobject]@{ Registered = $false; Command = ''; Path = '' }
   }
   if (-not $env:LOCALAPPDATA) {

@@ -606,12 +606,13 @@ function Get-EmTroLyLiveDashboardStatus {
   $ownerCount = @($st.OwnerIds -split ',' | Where-Object { $_ -match '^[1-9][0-9]*$' }).Count
   $desktopDir = [Environment]::GetFolderPath('Desktop')
   $progMenu = [Environment]::GetFolderPath('Programs')
-  $hasAntigravityShortcut = ($desktopDir -and (Test-Path -LiteralPath (Join-Path $desktopDir 'EmTroLy - Antigravity.lnk') -PathType Leaf)) -or
-    ($progMenu -and (Test-Path -LiteralPath (Join-Path $progMenu 'EmTroLy - Antigravity.lnk') -PathType Leaf))
   $modSt = if (Get-Command -Name 'Get-EmTroLyModularStatus' -ErrorAction Ignore) { Get-EmTroLyModularStatus } else { $null }
+  $hasAntigravityShortcut = ($desktopDir -and ((Test-Path -LiteralPath (Join-Path $desktopDir 'Antigravity IDE.lnk') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $desktopDir 'Antigravity.lnk') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $desktopDir 'EmTroLy - Antigravity.lnk') -PathType Leaf))) -or
+    ($progMenu -and ((Test-Path -LiteralPath (Join-Path $progMenu 'Antigravity IDE.lnk') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $progMenu 'Antigravity IDE\Antigravity IDE.lnk') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $progMenu 'EmTroLy - Antigravity.lnk') -PathType Leaf))) -or
+    ($modSt -and [bool]$modSt.AntigravityInstalled)
   $codexCliReady = if ($modSt) { [bool]$modSt.CodexCliInstalled } else { [bool]$st.CodexInstalled }
   $ideReady = if ($modSt) { [bool]$modSt.AntigravityInstalled } else { $hasAntigravityShortcut }
-  $codexExtReady = if ($modSt) { [bool]$modSt.CodexExtensionInstalled } else { $hasAntigravityShortcut }
+  $codexExtReady = if ($modSt) { [bool]$modSt.CodexExtensionInstalled } else { $false }
 
   $zaloCredDir = if ($st.Root) { Join-Path $st.Root 'credentials\zalouser' } else { '' }
   $legacyLinked = ($zaloCredDir -and (Test-Path -LiteralPath $zaloCredDir -PathType Container) -and @(Get-ChildItem -LiteralPath $zaloCredDir -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0)
@@ -1242,8 +1243,29 @@ function Test-EmTroLyHasAnyFootprint {
 }
 
 function Get-EmTroLyModularStatus {
+  $userHomeRoot = if ($env:EMTROLY_TEST_USERPROFILE) { $env:EMTROLY_TEST_USERPROFILE } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { '' }
+  $targetIdeVer = '2.9.0'
+  $targetMinProdVer = '1.107.0'
+  $targetExtVer = '26.51111.21308'
+
+  $normalizeExtVer = {
+    param([string]$Raw)
+    $clean = ([string]$Raw).Trim().TrimStart('v', 'V')
+    $parts = @($clean -split '\.')
+    if ($parts.Count -ge 2) {
+      $mInt = 0
+      if ([int]::TryParse($parts[1], [ref]$mInt) -and $mInt -ge 50101 -and $mInt -le 51231) {
+        $parts[1] = [string]($mInt - 50000)
+        return ($parts -join '.')
+      }
+    }
+    return $clean
+  }
+
   $codexInstalled = $false
   $codexCliVer = ''
+  $codexNeedsUpgrade = $false
+  $codexIsHigher = $false
   $codexDetail = 'Chưa cài đặt — chỉ cần bấm Cài phần này (~20 giây, không cần Telegram)'
   $emBase = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'EmTroLy' } else { '' }
   if (Get-Command -Name 'Find-EmTroLyCodexCli' -ErrorAction Ignore) {
@@ -1251,19 +1273,22 @@ function Get-EmTroLyModularStatus {
     if ($cInfo -and $cInfo.PSObject.Properties['Version'] -and $cInfo.Version) {
       $codexCliVer = ([string]$cInfo.Version).Trim()
     }
-    $hasCfg = $emBase -and (Test-Path -LiteralPath (Join-Path $emBase 'Codex\config.toml') -PathType Leaf)
-    if ($cInfo.Available -and ($cInfo.Source -eq 'emtroly' -or $hasCfg)) {
+    $hasCfg = ($emBase -and (Test-Path -LiteralPath (Join-Path $emBase 'Codex\config.toml') -PathType Leaf)) -or
+      ($userHomeRoot -and (Test-Path -LiteralPath (Join-Path $userHomeRoot '.codex\config.toml') -PathType Leaf))
+    if ($cInfo.Available -and ($cInfo.Source -in @('emtroly', 'extension') -or $hasCfg)) {
       $codexInstalled = $true
-      $shortExec = [string]$cInfo.Executable
       $verSuffix = if ($codexCliVer) { "v$codexCliVer · " } else { '' }
-      if ($shortExec -match '\\EmTroLy\\Antigravity\\Extensions\\') {
-        $codexDetail = "Đã sẵn sàng (${verSuffix}Bản cô lập Em Trợ Lý · lệnh codex)"
-      } elseif ($shortExec -match '\\EmTroLy\\Codex\\bin\\') {
-        $codexDetail = "Đã sẵn sàng (${verSuffix}Bản độc lập Em Trợ Lý · lệnh codex)"
-      } elseif ($shortExec -match '\\EmTroLy\\CodexCli\\') {
-        $codexDetail = "Đã sẵn sàng (${verSuffix}Bản độc lập Em Trợ Lý · lệnh codex)"
+      if ($codexCliVer) {
+        $cmpCdx = Compare-EmTroLyVersion -Current (& $normalizeExtVer $codexCliVer) -Target (& $normalizeExtVer $targetExtVer)
+        $codexNeedsUpgrade = ($cmpCdx -lt 0)
+        $codexIsHigher = ($cmpCdx -gt 0)
+      }
+      if ($codexNeedsUpgrade) {
+        $codexDetail = "Đã cài v$codexCliVer (có bản v$targetExtVer trong Em Trợ Lý — tự nâng cấp khi chạy)"
+      } elseif ($codexIsHigher) {
+        $codexDetail = "Đã có sẵn v$codexCliVer (cao hơn bản v$targetExtVer — giữ nguyên không cần nâng cấp)"
       } else {
-        $codexDetail = "Đã sẵn sàng (${verSuffix}$shortExec)"
+        $codexDetail = "Đã sẵn sàng (${verSuffix}Chuẩn hệ điều hành · lệnh codex)"
       }
     } elseif ($cInfo.Available) {
       $codexInstalled = $true
@@ -1275,22 +1300,12 @@ function Get-EmTroLyModularStatus {
   $idePath = ''
   $ideVer = ''
   $ideMarketingVer = ''
+  $ideDataFolder = '.antigravity-ide'
   $ideCandidates = @()
-  if ($emBase) {
-    $recFile = Join-Path $emBase 'editor-app-path.txt'
-    if (Test-Path -LiteralPath $recFile -PathType Leaf) {
-      try {
-        $recVal = ([IO.File]::ReadAllText($recFile, [System.Text.Encoding]::UTF8)).Trim()
-        if ($recVal) { $ideCandidates += $recVal }
-      } catch { }
-    }
-  }
+  # Prioritize standard OS installation locations (just like manual installation)
   if ($env:LOCALAPPDATA) {
     $progLocal = Join-Path $env:LOCALAPPDATA 'Programs'
     if (Test-Path -LiteralPath $progLocal -PathType Container) {
-      foreach ($d in @(Get-ChildItem -LiteralPath $progLocal -Directory -Filter 'EmTroLy-Antigravity-IDE-*' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)) {
-        $ideCandidates += $d.FullName
-      }
       $ideCandidates += (Join-Path $progLocal 'Antigravity IDE')
       $ideCandidates += (Join-Path $progLocal 'Antigravity')
     }
@@ -1299,6 +1314,15 @@ function Get-EmTroLyModularStatus {
     if ($pf) {
       $ideCandidates += (Join-Path $pf 'Antigravity IDE')
       $ideCandidates += (Join-Path $pf 'Antigravity')
+    }
+  }
+  if ($emBase) {
+    $recFile = Join-Path $emBase 'editor-app-path.txt'
+    if (Test-Path -LiteralPath $recFile -PathType Leaf) {
+      try {
+        $recVal = ([IO.File]::ReadAllText($recFile, [System.Text.Encoding]::UTF8)).Trim()
+        if ($recVal -and $recVal -notmatch '\\EmTroLy-Antigravity-IDE-') { $ideCandidates += $recVal }
+      } catch { }
     }
   }
   foreach ($candDir in @($ideCandidates | Select-Object -Unique)) {
@@ -1313,17 +1337,33 @@ function Get-EmTroLyModularStatus {
           $ideInstalled = $true
           $idePath = $candDir
           $ideVer = [string]$prod.version
-          $ideMarketingVer = if ($prod.PSObject.Properties['ideVersion'] -and $prod.ideVersion) { [string]$prod.ideVersion } else { $ideVer }
+          $ideMarketingVer = if ($prod.PSObject.Properties['ideVersion'] -and $prod.ideVersion) { ([string]$prod.ideVersion).Trim() } else { '' }
+          if ($prod.PSObject.Properties['dataFolderName'] -and -not [string]::IsNullOrWhiteSpace([string]$prod.dataFolderName)) {
+            $ideDataFolder = ([string]$prod.dataFolderName).Trim()
+          }
           break
         }
       } catch { }
     }
   }
-  $agyCliExe = if ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.gemini\bin\agy.exe' } else { '' }
+
+  $ideNeedsUpgrade = $false
+  $ideIsHigher = $false
+  if ($ideInstalled) {
+    $cmpIde = if ($ideMarketingVer) {
+      Compare-EmTroLyVersion -Current $ideMarketingVer -Target $targetIdeVer
+    } else {
+      Compare-EmTroLyVersion -Current $ideVer -Target $targetMinProdVer
+    }
+    $ideNeedsUpgrade = ($cmpIde -lt 0)
+    $ideIsHigher = ($cmpIde -gt 0)
+  }
+
+  $agyCliExe = if ($userHomeRoot) { Join-Path $userHomeRoot '.gemini\bin\agy.exe' } else { '' }
   $hasAgyCli = ($agyCliExe -and (Test-Path -LiteralPath $agyCliExe -PathType Leaf) -and ((Get-Item -LiteralPath $agyCliExe).Length -gt 0))
   $agyCliVer = ''
   if ($hasAgyCli) {
-    $agySidecarPath = Join-Path $env:USERPROFILE '.gemini\bin\agy.version.json'
+    $agySidecarPath = Join-Path $userHomeRoot '.gemini\bin\agy.version.json'
     if (Test-Path -LiteralPath $agySidecarPath -PathType Leaf) {
       try {
         $scObj = [IO.File]::ReadAllText($agySidecarPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
@@ -1340,69 +1380,90 @@ function Get-EmTroLyModularStatus {
   } else {
     "Chưa có (.gemini\bin\agy.exe, ~234 MB) — bấm 'Cập nhật bổ sung' để sửa lỗi mở IDE trắng màn hình"
   }
+  $dispIdeLabel = if ($ideMarketingVer) { $ideMarketingVer } else { $ideVer }
   $ideDetail = if ($ideInstalled) {
-    if (-not $hasAgyCli) {
-      "Đã cài v$ideVer (thiếu runtime CLI agy.exe — cập nhật mục bổ sung ngay bên dưới)"
-    } elseif ($idePath -match '\\EmTroLy-Antigravity-IDE-') {
-      "Đã cài đặt sẵn sàng (v$ideVer · Bản riêng Em Trợ Lý)"
+    if ($ideNeedsUpgrade) {
+      "Đã cài v$dispIdeLabel (cũ hơn bản v$targetIdeVer trong Em Trợ Lý — sẽ nâng cấp tại chỗ)"
+    } elseif ($ideIsHigher) {
+      "Đã có sẵn v$dispIdeLabel (cao hơn bản v$targetIdeVer — giữ nguyên không cần nâng cấp)"
+    } elseif (-not $hasAgyCli) {
+      "Đã cài v$dispIdeLabel (thiếu runtime CLI agy.exe — cập nhật mục bổ sung ngay bên dưới)"
     } elseif ($env:LOCALAPPDATA -and $idePath.StartsWith($env:LOCALAPPDATA, [StringComparison]::OrdinalIgnoreCase)) {
       $relIde = '%LOCALAPPDATA%' + $idePath.Substring($env:LOCALAPPDATA.Length)
-      "Đã cài đặt (v$ideVer · $relIde)"
+      "Đã cài đặt chuẩn (v$dispIdeLabel · $relIde)"
     } else {
-      "Đã cài đặt (v$ideVer · $idePath)"
+      "Đã cài đặt chuẩn (v$dispIdeLabel · $idePath)"
     }
   } else {
-    'Chưa cài đặt — tự tải và cài đặt Antigravity IDE chuẩn Google (~190 MB) & runtime CLI'
+    "Chưa cài đặt — tự tải và cài đặt Antigravity IDE v$targetIdeVer chuẩn như cài tay trên máy"
   }
 
   $extInstalled = $false
   $extVer = ''
-  if ($emBase) {
-    $extRoot = Join-Path $emBase 'Antigravity\Extensions'
-    if (Test-Path -LiteralPath $extRoot -PathType Container) {
-      foreach ($ed in @(Get-ChildItem -LiteralPath $extRoot -Directory -Filter 'openai.chatgpt-*' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)) {
-        $pkgPath = Join-Path $ed.FullName 'package.json'
-        $binPath = Join-Path $ed.FullName 'bin\windows-x86_64\codex.exe'
-        if ((Test-Path -LiteralPath $pkgPath -PathType Leaf) -and (Test-Path -LiteralPath $binPath -PathType Leaf)) {
-          try {
-            $pkg = [IO.File]::ReadAllText($pkgPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-            if ($pkg.publisher -eq 'openai' -and $pkg.name -eq 'chatgpt') {
+  $extNeedsUpgrade = $false
+  $extIsHigher = $false
+  $extSearchDirs = @()
+  if ($userHomeRoot) {
+    $extSearchDirs += (Join-Path $userHomeRoot ($ideDataFolder + '\extensions'))
+    $extSearchDirs += (Join-Path $userHomeRoot '.antigravity-ide\extensions')
+    $extSearchDirs += (Join-Path $userHomeRoot '.antigravity\extensions')
+  }
+  foreach ($extRoot in @($extSearchDirs | Select-Object -Unique)) {
+    if (-not $extRoot -or -not (Test-Path -LiteralPath $extRoot -PathType Container)) { continue }
+    foreach ($ed in @(Get-ChildItem -LiteralPath $extRoot -Directory -Filter 'openai.chatgpt-*' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)) {
+      $pkgPath = Join-Path $ed.FullName 'package.json'
+      $binPath = Join-Path $ed.FullName 'bin\windows-x86_64\codex.exe'
+      if ((Test-Path -LiteralPath $pkgPath -PathType Leaf) -and (Test-Path -LiteralPath $binPath -PathType Leaf)) {
+        try {
+          $pkg = [IO.File]::ReadAllText($pkgPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+          if ($pkg.publisher -eq 'openai' -and $pkg.name -eq 'chatgpt') {
+            $candVer = ([string]$pkg.version).Trim()
+            if (-not $extInstalled -or ($candVer -and (Compare-EmTroLyVersion -Current (& $normalizeExtVer $candVer) -Target (& $normalizeExtVer $extVer)) -gt 0)) {
               $extInstalled = $true
-              $extVer = [string]$pkg.version
-              break
+              $extVer = $candVer
             }
-          } catch { }
-        }
+          }
+        } catch { }
       }
     }
   }
-  $desktopDir = [Environment]::GetFolderPath('Desktop')
-  $progMenu = [Environment]::GetFolderPath('Programs')
-  $hasShortcut = ($desktopDir -and (Test-Path -LiteralPath (Join-Path $desktopDir 'EmTroLy - Antigravity.lnk') -PathType Leaf)) -or
-    ($progMenu -and (Test-Path -LiteralPath (Join-Path $progMenu 'EmTroLy - Antigravity.lnk') -PathType Leaf))
-  $extDetail = if ($extInstalled -and $hasShortcut) {
-    "Đã cài đặt (v$extVer · Đã có lối tắt EmTroLy - Antigravity)"
-  } elseif ($extInstalled) {
-    "Đã cài v$extVer (chưa thấy lối tắt Desktop — bấm Cài lại để khôi phục)"
+  if ($extInstalled -and $extVer) {
+    $cmpExt = Compare-EmTroLyVersion -Current (& $normalizeExtVer $extVer) -Target (& $normalizeExtVer $targetExtVer)
+    $extNeedsUpgrade = ($cmpExt -lt 0)
+    $extIsHigher = ($cmpExt -gt 0)
+  }
+  $extDetail = if ($extInstalled) {
+    if ($extNeedsUpgrade) {
+      "Đã cài v$extVer (cũ hơn bản v$targetExtVer — sẽ nâng cấp tại chỗ trong Antigravity IDE)"
+    } elseif ($extIsHigher) {
+      "Đã có sẵn v$extVer (cao hơn bản v$targetExtVer — giữ nguyên không cần nâng cấp)"
+    } else {
+      "Đã cài đặt chuẩn (v$extVer · dùng trực tiếp trong Antigravity IDE)"
+    }
   } else {
-    'Chưa cài đặt — cài tiện ích Codex vào Antigravity riêng & tạo lối tắt Desktop'
+    'Chưa cài đặt — cài tiện ích Codex trực tiếp vào Antigravity IDE chuẩn trên máy'
   }
 
   $ocState = if (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore) { Get-EmTroLyInstalledState } else { $null }
-  $ocInstalled = ($ocState -and [bool]$ocState.OpenClawInstalled)
-  $zaloInstalled = ($ocState -and [bool]$ocState.ZaloInstalled)
   $ocVerInfo = if (Get-Command -Name 'Get-EmTroLyOpenClawVersionInfo' -ErrorAction Ignore) {
     Get-EmTroLyOpenClawVersionInfo -OpenClawRoot $(if ($ocState) { [string]$ocState.Root } else { '' })
   } else { $null }
+  $ocInstalled = ($ocState -and [bool]$ocState.OpenClawInstalled) -or ($ocVerInfo -and [bool]$ocVerInfo.Installed)
+  $zaloInstalled = ($ocState -and [bool]$ocState.ZaloInstalled)
   $ocCurVer = if ($ocVerInfo) { [string]$ocVerInfo.InstalledVersion } else { '' }
   $ocTargetVer = if ($ocVerInfo) { [string]$ocVerInfo.TargetVersion } else { '2026.12.1' }
   $ocNeedsUpgrade = ($ocInstalled -and $ocVerInfo -and [bool]$ocVerInfo.NeedsUpgrade)
+  $ocIsHigher = ($ocInstalled -and $ocVerInfo -and $ocVerInfo.PSObject.Properties['IsHigherVersion'] -and [bool]$ocVerInfo.IsHigherVersion)
   $ocDetail = if ($ocInstalled) {
     $zTxt = if ($zaloInstalled) { 'Có Zalo QR' } else { 'Không kèm Zalo' }
     if ($ocNeedsUpgrade) {
-      "Đã cài v$ocCurVer (có bản mới v$ocTargetVer — bấm Nâng cấp để cập nhật, giữ nguyên dữ liệu cũ)"
-    } elseif ($ocCurVer) {
+      "Đã cài v$ocCurVer (có bản v$ocTargetVer trong Em Trợ Lý — bấm Nâng cấp để cập nhật giữ nguyên dữ liệu)"
+    } elseif ($ocIsHigher) {
+      "Đã có sẵn v$ocCurVer (cao hơn bản v$ocTargetVer — giữ nguyên không cần nâng cấp)"
+    } elseif ($ocState -and $ocState.OpenClawInstalled -and $ocCurVer) {
       "Đã cài đặt v$ocCurVer ($($ocState.AssistantName) · Cổng $($ocState.GatewayPort) · $zTxt)"
+    } elseif ($ocCurVer) {
+      "Đã có sẵn OpenClaw v$ocCurVer trên máy (giữ nguyên không cài đè)"
     } else {
       "Đã cài đặt ($($ocState.AssistantName) · Cổng $($ocState.GatewayPort) · $zTxt)"
     }
@@ -1413,22 +1474,29 @@ function Get-EmTroLyModularStatus {
   return [pscustomobject]@{
     CodexCliInstalled         = $codexInstalled
     CodexCliVersion           = $codexCliVer
+    CodexCliNeedsUpgrade      = [bool]$codexNeedsUpgrade
+    CodexCliIsHigher          = [bool]$codexIsHigher
     CodexCliDetail            = $codexDetail
     AntigravityInstalled      = $ideInstalled
     AntigravityPath           = $idePath
-    AntigravityIdeVersion     = $ideMarketingVer
+    AntigravityIdeVersion     = $(if ($ideMarketingVer) { $ideMarketingVer } else { $ideVer })
     AntigravityProductVersion = $ideVer
+    AntigravityNeedsUpgrade   = [bool]$ideNeedsUpgrade
+    AntigravityIsHigher       = [bool]$ideIsHigher
     AntigravityDetail         = $ideDetail
     AntigravityCliReady       = [bool]$hasAgyCli
     AntigravityCliVersion     = $agyCliVer
     AntigravityCliDetail      = $agyCliDetail
-    CodexExtensionInstalled   = ($extInstalled -and $hasShortcut)
+    CodexExtensionInstalled   = $extInstalled
     CodexExtensionVersion     = $extVer
+    CodexExtensionNeedsUpgrade = [bool]$extNeedsUpgrade
+    CodexExtensionIsHigher    = [bool]$extIsHigher
     CodexExtensionDetail      = $extDetail
     OpenClawInstalled         = $ocInstalled
     OpenClawInstalledVersion  = $ocCurVer
     OpenClawTargetVersion     = $ocTargetVer
     OpenClawNeedsUpgrade      = [bool]$ocNeedsUpgrade
+    OpenClawIsHigher          = [bool]$ocIsHigher
     ZaloInstalled             = $zaloInstalled
     OpenClawDetail            = $ocDetail
   }
@@ -2305,15 +2373,18 @@ function Get-EmTroLyOpenClawVersionInfo {
     }
   } catch { }
 
+  $userHome = if ($env:EMTROLY_TEST_USERPROFILE) { $env:EMTROLY_TEST_USERPROFILE } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { '' }
   $root = if (-not [string]::IsNullOrWhiteSpace($OpenClawRoot)) {
     $OpenClawRoot
-  } elseif ($env:USERPROFILE) {
-    Join-Path $env:USERPROFILE 'openclaw'
+  } elseif ($userHome) {
+    Join-Path $userHome 'openclaw'
   } else { '' }
 
-  $installed = ($root -and (Test-Path -LiteralPath (Join-Path $root 'openclaw.json') -PathType Leaf))
+  $emInstanceInstalled = ($root -and (Test-Path -LiteralPath (Join-Path $root 'openclaw.json') -PathType Leaf))
   $curVer = ''
-  if ($installed) {
+  $externalInstalled = $false
+  $externalCommand = ''
+  if ($emInstanceInstalled) {
     # 1. Check installer-instance.json -> cli_entry -> package.json
     $instJson = Join-Path $root 'installer-instance.json'
     if (Test-Path -LiteralPath $instJson -PathType Leaf) {
@@ -2347,23 +2418,97 @@ function Get-EmTroLyOpenClawVersionInfo {
         }
       }
     }
+  } else {
+    # 3. Check if OpenClaw was installed manually on the PC (e.g. ~/.openclaw or global npm openclaw)
+    $dotOpenClawCfg = if ($userHome) { Join-Path $userHome '.openclaw\openclaw.json' } else { '' }
+    $hasDotOpenClaw = ($dotOpenClawCfg -and (Test-Path -LiteralPath $dotOpenClawCfg -PathType Leaf))
+    $ownShimDir = if ($env:LOCALAPPDATA) { (Join-Path $env:LOCALAPPDATA 'OpenClaw\bin').TrimEnd('\') } else { '' }
+    $hostUserProfile = [Environment]::GetFolderPath('UserProfile')
+    $defaultHostRoaming = if ($hostUserProfile) { (Join-Path $hostUserProfile 'AppData\Roaming').TrimEnd('\') } else { '' }
+    $roamingCand = if ($env:EMTROLY_TEST_APPDATA) {
+      $env:EMTROLY_TEST_APPDATA
+    } elseif ($env:APPDATA -and (-not $userHome -or $userHome.TrimEnd('\') -ieq $hostUserProfile.TrimEnd('\') -or $env:APPDATA.TrimEnd('\') -ine $defaultHostRoaming)) {
+      $env:APPDATA
+    } elseif ($userHome) {
+      Join-Path $userHome 'AppData\Roaming'
+    } else { '' }
+    $npmGlobalPkg = if ($roamingCand) { Join-Path $roamingCand 'npm\node_modules\openclaw\package.json' } else { '' }
+    if ($npmGlobalPkg -and (Test-Path -LiteralPath $npmGlobalPkg -PathType Leaf)) {
+      try {
+        $gObj = [IO.File]::ReadAllText($npmGlobalPkg, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        if ($gObj -and $gObj.version) {
+          $curVer = ([string]$gObj.version).Trim()
+          $externalInstalled = $true
+          $externalCommand = Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $npmGlobalPkg))) 'openclaw.cmd'
+        }
+      } catch { }
+    }
+    if (-not $externalInstalled) {
+      foreach ($cmdCand in @(Get-Command openclaw.cmd, openclaw.exe, openclaw -CommandType Application -ErrorAction Ignore)) {
+        if (-not $cmdCand.Source -or -not (Test-Path -LiteralPath $cmdCand.Source -PathType Leaf)) { continue }
+        $cDir = (Split-Path -Parent $cmdCand.Source).TrimEnd('\')
+        if ($ownShimDir -and $cDir -ieq $ownShimDir) { continue }
+        $siblingPkg = Join-Path $cDir 'node_modules\openclaw\package.json'
+        if (Test-Path -LiteralPath $siblingPkg -PathType Leaf) {
+          try {
+            $sObj = [IO.File]::ReadAllText($siblingPkg, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+            if ($sObj -and $sObj.version) {
+              $curVer = ([string]$sObj.version).Trim()
+              $externalInstalled = $true
+              $externalCommand = $cmdCand.Source
+              break
+            }
+          } catch { }
+        }
+        if ($hasDotOpenClaw) {
+          $externalInstalled = $true
+          $externalCommand = $cmdCand.Source
+          try {
+            $psiOc = New-Object System.Diagnostics.ProcessStartInfo
+            $psiOc.FileName = if ($cmdCand.Source -match '\.(cmd|bat)$') { Join-Path $env:SystemRoot 'System32\cmd.exe' } else { $cmdCand.Source }
+            $psiOc.Arguments = if ($cmdCand.Source -match '\.(cmd|bat)$') { '/d /s /c ""' + $cmdCand.Source + '" --version"' } else { '--version' }
+            $psiOc.UseShellExecute = $false
+            $psiOc.CreateNoWindow = $true
+            $psiOc.RedirectStandardOutput = $true
+            $psiOc.RedirectStandardError = $true
+            $pOc = [System.Diagnostics.Process]::Start($psiOc)
+            if ($pOc.WaitForExit(5000) -and $pOc.ExitCode -eq 0) {
+              $outOc = ($pOc.StandardOutput.ReadToEnd() + ' ' + $pOc.StandardError.ReadToEnd()).Trim()
+              $mOc = [regex]::Match($outOc, '(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)')
+              if ($mOc.Success) { $curVer = $mOc.Groups[1].Value }
+            } else {
+              try { if (-not $pOc.HasExited) { $pOc.Kill() } } catch { }
+            }
+            try { $pOc.Dispose() } catch { }
+          } catch { }
+          break
+        }
+      }
+    }
   }
 
+  $installed = ($emInstanceInstalled -or $externalInstalled)
   $needsUpgrade = $false
   $isUpToDate = $false
+  $isHigher = $false
   if ($installed -and $curVer) {
     $cmp = Compare-EmTroLyVersion -Current $curVer -Target $targetVer
     $needsUpgrade = ($cmp -lt 0)
     $isUpToDate = ($cmp -ge 0)
+    $isHigher = ($cmp -gt 0)
   }
 
   return [pscustomobject]@{
-    Installed        = [bool]$installed
-    InstalledVersion = $curVer
-    TargetVersion    = $targetVer
-    NeedsUpgrade     = [bool]$needsUpgrade
-    IsUpToDate       = [bool]$isUpToDate
-    Root             = $root
+    Installed                = [bool]$installed
+    EmTroLyInstanceInstalled = [bool]$emInstanceInstalled
+    ExternalInstalled        = [bool]$externalInstalled
+    ExternalCommand          = $externalCommand
+    InstalledVersion         = $curVer
+    TargetVersion            = $targetVer
+    NeedsUpgrade             = [bool]$needsUpgrade
+    IsUpToDate               = [bool]$isUpToDate
+    IsHigherVersion          = [bool]$isHigher
+    Root                     = $root
   }
 }
 

@@ -356,13 +356,13 @@ class WindowsCustomerScenarioTests(unittest.TestCase):
             )
             (ext_dir / "codex.exe").write_text("bin", encoding="utf-8")
 
-            app_dir = local / f"Programs/EmTroLy-Antigravity-IDE-{job_id}"
+            app_dir = local / "Programs/Antigravity IDE"
             (app_dir / "bin").mkdir(parents=True)
             (app_dir / "resources/app").mkdir(parents=True)
             (app_dir / "Antigravity IDE.exe").write_text("exe", encoding="utf-8")
             (app_dir / "bin/antigravity-ide.cmd").write_text("@echo off\r\n", encoding="utf-8")
             (app_dir / "resources/app/product.json").write_text(
-                '{"applicationName":"antigravity-ide","version":"1.107.0"}',
+                '{"applicationName":"antigravity-ide","version":"1.107.0","ideVersion":"2.9.0"}',
                 encoding="utf-8",
             )
             (em_base / "editor-app-path.txt").write_text(str(app_dir), encoding="utf-8")
@@ -387,7 +387,7 @@ class WindowsCustomerScenarioTests(unittest.TestCase):
                 timeout=25,
             )
             self.assertEqual(rep_proc.returncode, 0, rep_proc.stdout + rep_proc.stderr)
-            self.assertTrue((programs_dir / "EmTroLy - Antigravity.lnk").is_file())
+            self.assertTrue((programs_dir / "Antigravity IDE.lnk").is_file())
 
     def test_item7_cmd_shims_execute_cleanly_with_vietnamese_spaces_ampersand_and_parentheses(self):
         sys.path.insert(0, str(ROOT / "native/skills/tao-tro-ly-openclaw-windows-macos-linux/scripts"))
@@ -912,6 +912,111 @@ Write-Output 'WIZARD_BRAND_NEW_USER_UI_OK'
             # Closing a brand-new uninstalled wizard window exits with code 2 (not-yet-installed)
             self.assertEqual(ui_res.returncode, 2, ui_res.stdout + ui_res.stderr)
             self.assertIn("WIZARD_BRAND_NEW_USER_UI_OK", ui_res.stdout)
+
+    def test_smart_version_check_preserves_higher_openclaw_and_antigravity_and_external_openclaw(self):
+        with tempfile.TemporaryDirectory(prefix="emtroly-higher-ver-") as td:
+            temp = Path(td)
+            home = temp / "home"
+            local = temp / "local"
+            roaming = temp / "roaming"
+            for d in (home, local, roaming):
+                d.mkdir(parents=True, exist_ok=True)
+
+            # 1. Seed higher Antigravity IDE (2.10.0 > 2.9.0) + Marketplace Codex Extension (26.1120.50957 > 26.51111.21308)
+            ide_dir = local / "Programs/Antigravity IDE"
+            (ide_dir / "bin").mkdir(parents=True)
+            (ide_dir / "resources/app").mkdir(parents=True)
+            (ide_dir / "Antigravity IDE.exe").write_text("exe", encoding="utf-8")
+            (ide_dir / "bin/antigravity-ide.cmd").write_text("@echo off\r\n", encoding="utf-8")
+            (ide_dir / "resources/app/product.json").write_text(
+                json.dumps({"applicationName": "antigravity-ide", "version": "1.109.0", "ideVersion": "2.10.0"}),
+                encoding="utf-8",
+            )
+            ext_dir = home / ".antigravity-ide/extensions/openai.chatgpt-26.1120.50957"
+            (ext_dir / "bin/windows-x86_64").mkdir(parents=True)
+            (ext_dir / "package.json").write_text(
+                json.dumps({"publisher": "openai", "name": "chatgpt", "version": "26.1120.50957"}),
+                encoding="utf-8",
+            )
+            (ext_dir / "bin/windows-x86_64/codex.exe").write_text("codex", encoding="utf-8")
+            (home / ".codex").mkdir(parents=True)
+            (home / ".codex/config.toml").write_text('model = "gpt-6.2-sol"\n', encoding="utf-8")
+            (home / ".codex/auth.json").write_text('{"OPENAI_API_KEY":"sk-higher"}', encoding="utf-8")
+
+            # 2. Seed higher OpenClaw (2027.1.0 > 2026.12.1)
+            oc_root = home / "openclaw"
+            rt_dir = oc_root / "runtime/2027.1.0/node_modules/openclaw"
+            rt_dir.mkdir(parents=True)
+            (oc_root / "openclaw.json").write_text('{"gateway":{"port":19789}}', encoding="utf-8")
+            (oc_root / "openclaw-instance.ps1").write_text("# inst\r\n", encoding="utf-8")
+            (oc_root / "installer-instance.json").write_text(
+                json.dumps({"cli_entry": str(rt_dir / "openclaw.mjs")}),
+                encoding="utf-8",
+            )
+            (rt_dir / "package.json").write_text(json.dumps({"version": "2027.1.0"}), encoding="utf-8")
+
+            env = {
+                **os.environ,
+                "USERPROFILE": str(home),
+                "EMTROLY_TEST_USERPROFILE": str(home),
+                "LOCALAPPDATA": str(local),
+                "APPDATA": str(roaming),
+                "ProgramFiles": str(temp / "empty-pf"),
+                "ProgramFiles(x86)": "",
+            }
+            check_res = run_ps(
+                f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{ROOT / "windows-installer/codex-cli.ps1"}", [Text.Encoding]::UTF8)))\n'
+                f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{ROOT / "windows-installer/manage-instance.ps1"}", [Text.Encoding]::UTF8)))\n'
+                f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{ROOT / "windows-installer/wizard-helpers.ps1"}", [Text.Encoding]::UTF8)))\n'
+                "$ErrorActionPreference = 'Stop'\n"
+                "$ms = Get-EmTroLyModularStatus\n"
+                "if (-not $ms.AntigravityInstalled -or $ms.AntigravityNeedsUpgrade -or -not $ms.AntigravityIsHigher) { throw ('bad-ide:' + ($ms | ConvertTo-Json -Compress)) }\n"
+                "if (-not $ms.CodexExtensionInstalled -or $ms.CodexExtensionNeedsUpgrade -or -not $ms.CodexExtensionIsHigher) { throw ('bad-ext:' + ($ms | ConvertTo-Json -Compress)) }\n"
+                "if (-not $ms.OpenClawInstalled -or $ms.OpenClawNeedsUpgrade -or -not $ms.OpenClawIsHigher) { throw ('bad-oc:' + ($ms | ConvertTo-Json -Compress)) }\n"
+                "Write-Output 'HIGHER_VERSIONS_PRESERVED_OK'\n",
+                env=env,
+            )
+            self.assertEqual(check_res.returncode, 0, check_res.stdout + check_res.stderr)
+            self.assertIn("HIGHER_VERSIONS_PRESERVED_OK", check_res.stdout)
+
+            # 3. Verify upgrade-openclaw worker skips without touching 2027.1.0 runtime
+            req_file = temp / "upg.json"
+            log_file = temp / "upg.log"
+            req_file.write_text('{"action":"upgrade-openclaw"}', encoding="utf-8")
+            upg_proc = subprocess.run(
+                [
+                    SHELL, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                    "-File", str(ROOT / "windows-installer/manage-instance.ps1"),
+                    "-RunManageWorker",
+                    "-WorkerRequestFile", str(req_file),
+                    "-WorkerPayloadRoot", str(ROOT),
+                    "-WorkerLogFile", str(log_file),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=25,
+            )
+            self.assertEqual(upg_proc.returncode, 0, upg_proc.stdout + upg_proc.stderr)
+            self.assertIn("cao hơn bản trong Em Trợ Lý", log_file.read_text(encoding="utf-8"))
+            self.assertTrue((rt_dir / "package.json").is_file())
+
+            # 4. Verify external manual OpenClaw (npm global) is also detected cleanly
+            shutil.rmtree(oc_root)
+            npm_global_pkg = roaming / "npm/node_modules/openclaw"
+            npm_global_pkg.mkdir(parents=True)
+            (npm_global_pkg / "package.json").write_text(json.dumps({"version": "2026.12.5"}), encoding="utf-8")
+            ext_oc_res = run_ps(
+                f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{ROOT / "windows-installer/wizard-helpers.ps1"}", [Text.Encoding]::UTF8)))\n'
+                f'$v = Get-EmTroLyOpenClawVersionInfo -PayloadRoot "{ROOT}"\n'
+                "if (-not $v.Installed -or -not $v.ExternalInstalled -or $v.NeedsUpgrade -or -not $v.IsHigherVersion) { throw ('bad-ext-oc:' + ($v | ConvertTo-Json -Compress)) }\n"
+                "Write-Output 'EXTERNAL_OPENCLAW_DETECTED_OK'\n",
+                env=env,
+            )
+            self.assertEqual(ext_oc_res.returncode, 0, ext_oc_res.stdout + ext_oc_res.stderr)
+            self.assertIn("EXTERNAL_OPENCLAW_DETECTED_OK", ext_oc_res.stdout)
 
 
 if __name__ == "__main__":

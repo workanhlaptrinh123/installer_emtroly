@@ -109,17 +109,26 @@ def install(values, source, progress=lambda message: None):
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         raise RuntimeError("Run the installer as the desktop user, not root")
     prospective = home / (".openclaw-member-" + values_checked["member"])
+    oc_ver_existing = None
     if prospective.exists() or prospective.is_symlink():
         if uninstaller.is_recoverable_incomplete_instance(prospective):
             progress("Phát hiện lần cài trước bị gián đoạn — đang tự động lưu trữ & dọn dẹp để cài mới...")
             uninstaller.archive_incomplete_instance(prospective, home)
+        elif (prospective / "openclaw.json").is_file():
+            oc_ver_existing = get_openclaw_version_info(prospective, source, home=home)
         else:
             raise FileExistsError("Instance already exists; it was not changed")
+    else:
+        ext_probe = get_openclaw_version_info(prospective, source, home=home)
+        if ext_probe.get("installed"):
+            oc_ver_existing = ext_probe
+
     check_disk_space(home)
-    if platform.system() == "Linux":
+    if platform.system() == "Linux" and not oc_ver_existing:
         service.check_linux_user_service()
     progress("Đang kiểm tra Telegram và nhà cung cấp AI...")
-    telegram.verify_bot(values_checked["telegram_token"])
+    if not oc_ver_existing:
+        telegram.verify_bot(values_checked["telegram_token"])
     values = dict(values)
     values["model"] = provider.verify(values_checked["base_url"], values_checked["ai_api_key"], values_checked["model"])
     if values["model"].lower() != values_checked["model"].lower():
@@ -130,13 +139,13 @@ def install(values, source, progress=lambda message: None):
         except OSError:
             pass
 
-    port = choose_port(values_checked["gateway_port"])
+    port = choose_port(values_checked["gateway_port"]) if not oc_ver_existing else (values_checked["gateway_port"] or 19789)
     progress("Đang chuẩn bị Node.js riêng...")
     dependency_root = home / ".local/share/installer_emtroly/dependencies"
     node, npm = dependencies.install_node(dependency_root)
 
-    # Priority Step 2: Always install Codex CLI first, then Antigravity IDE & Codex Extension
-    codex_info = codex_setup.install_codex_cli_first(values_checked, home, node, npm, progress=progress)
+    # Priority Step 2: Always check/install Codex CLI first, then standard Antigravity IDE & Codex Extension
+    codex_info = codex_setup.install_codex_cli_first(values_checked, home, node, npm, progress=progress, check_latest=True)
     editor_info = {"configured": False, "skipped": True}
     if not values_checked.get("skip_editor", False):
         try:
@@ -152,6 +161,33 @@ def install(values, source, progress=lambda message: None):
             )
         except Exception:
             editor_info = {"configured": False, "skipped": False, "deferred": True}
+
+    if oc_ver_existing:
+        if oc_ver_existing.get("needs_upgrade") and (prospective / "openclaw.json").is_file():
+            upg = upgrade_openclaw_runtime(prospective, home, source, progress=progress)
+            return {
+                "root": str(prospective),
+                "gateway_port": port,
+                "cli": None,
+                "codex": codex_info,
+                "editor": editor_info,
+                "upgraded": True,
+                "openclaw": upg,
+            }
+        cur_v = oc_ver_existing.get("installed_version") or oc_ver_existing.get("target_version") or ""
+        if oc_ver_existing.get("is_higher"):
+            progress(f"✓ OpenClaw trên máy (v{cur_v}) cao hơn bản trong Em Trợ Lý (v{oc_ver_existing.get('target_version')}) — giữ nguyên không cần nâng cấp.")
+        else:
+            progress(f"✓ OpenClaw đã cài sẵn trên máy ({'v' + cur_v if cur_v else prospective.name}) — giữ nguyên không cài lại.")
+        return {
+            "root": str(prospective if (prospective / "openclaw.json").is_file() else (home / ".openclaw")),
+            "gateway_port": port,
+            "cli": None,
+            "codex": codex_info,
+            "editor": editor_info,
+            "skipped": True,
+            "openclaw": oc_ver_existing,
+        }
 
     root_holder = {"root": None}
 
@@ -299,8 +335,9 @@ def compare_versions(current: str, target: str) -> int:
     return 0
 
 
-def get_openclaw_version_info(root: Path, source: Path | None = None) -> dict:
+def get_openclaw_version_info(root: Path, source: Path | None = None, home: Path | None = None) -> dict:
     import json
+    import subprocess
 
     target_ver = runtime.OPENCLAW_VERSION
     if source:
@@ -313,9 +350,10 @@ def get_openclaw_version_info(root: Path, source: Path | None = None) -> dict:
                         target_ver = val
                     break
 
-    installed = bool(root and (Path(root) / "openclaw.json").is_file())
+    em_installed = bool(root and (Path(root) / "openclaw.json").is_file())
+    external_installed = False
     cur_ver = ""
-    if installed:
+    if em_installed:
         rt_dir = Path(root) / "runtime"
         if rt_dir.is_dir():
             for cand in sorted(rt_dir.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -332,15 +370,44 @@ def get_openclaw_version_info(root: Path, source: Path | None = None) -> dict:
                 if cand.name and cand.name[0].isdigit():
                     cur_ver = cand.name
                     break
+    else:
+        resolved_home = Path(home) if home is not None else (Path(root).parent if root else Path.home())
+        dot_oc = resolved_home / ".openclaw/openclaw.json"
+        if dot_oc.is_file():
+            external_installed = True
+            which_oc = shutil.which("openclaw")
+            if which_oc:
+                try:
+                    res = subprocess.run(
+                        [which_oc, "--version"],
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        check=False,
+                    )
+                    if res.returncode == 0:
+                        import re as _re
+                        m = _re.search(r"(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)", (res.stdout or "") + " " + (res.stderr or ""))
+                        if m:
+                            cur_ver = m.group(1)
+                except (OSError, subprocess.SubprocessError):
+                    pass
 
-    needs_upgrade = bool(installed and cur_ver and compare_versions(cur_ver, target_ver) < 0)
-    up_to_date = bool(installed and cur_ver and compare_versions(cur_ver, target_ver) >= 0)
+    installed = em_installed or external_installed
+    cmp_val = compare_versions(cur_ver, target_ver) if (installed and cur_ver) else 0
+    needs_upgrade = bool(installed and cur_ver and cmp_val < 0)
+    up_to_date = bool(installed and (not cur_ver or cmp_val >= 0))
+    is_higher = bool(installed and cur_ver and cmp_val > 0)
     return {
         "installed": installed,
+        "emtroly_installed": em_installed,
+        "external_installed": external_installed,
         "installed_version": cur_ver,
         "target_version": target_ver,
         "needs_upgrade": needs_upgrade,
         "up_to_date": up_to_date,
+        "is_higher": is_higher,
     }
 
 
@@ -350,9 +417,14 @@ def upgrade_openclaw_runtime(root: Path, home: Path, source: Path, progress=lamb
     import subprocess
     from python_exec import command as python_command
 
-    ver_info = get_openclaw_version_info(root, source)
+    ver_info = get_openclaw_version_info(root, source, home=home)
+    if ver_info.get("is_higher"):
+        progress(
+            f"✓ Phiên bản OpenClaw trên máy (v{ver_info['installed_version']}) cao hơn bản trong Em Trợ Lý (v{ver_info['target_version']}) — giữ nguyên không cần nâng cấp."
+        )
+        return {"root": str(root), "upgraded": False, "skipped": True, **ver_info}
     if ver_info["up_to_date"]:
-        progress(f"✓ OpenClaw đã ở phiên bản mới nhất (v{ver_info['installed_version']}) — không cần nâng cấp.")
+        progress(f"✓ OpenClaw đã ở phiên bản v{ver_info['installed_version']} — giữ nguyên không cần nâng cấp.")
         return {"root": str(root), "upgraded": False, "skipped": True, **ver_info}
 
     target_ver = ver_info["target_version"]
@@ -538,24 +610,33 @@ def install_components(components, values, source, progress=lambda message: None
                 results["skipped"].append("codex-cli")
 
     if "antigravity-ide" in ordered:
-        if not force_reinstall and mod_status.get("antigravity_ide", {}).get("installed"):
-            progress("✓ Antigravity IDE đã có sẵn trên máy — bỏ qua không cài lại.")
-            results["antigravity_ide"] = {"installed": True, "skipped": True, "reason": "already-installed"}
+        ide_st = mod_status.get("antigravity_ide", {})
+        if ide_st.get("installed") and not ide_st.get("needs_upgrade"):
+            if ide_st.get("is_higher"):
+                progress(f"✓ Antigravity IDE trên máy (v{ide_st.get('version')}) cao hơn bản trong Em Trợ Lý — giữ nguyên không cần nâng cấp.")
+            else:
+                progress("✓ Antigravity IDE đã có sẵn trên máy — giữ nguyên không cài lại.")
+            results["antigravity_ide"] = {"installed": True, "skipped": True, "up_to_date": True, "version": ide_st.get("version", ""), "reason": "already-installed"}
             results["skipped"].append("antigravity-ide")
         else:
-            progress("Phần 2 · Đang kiểm tra và cấu hình Antigravity IDE riêng...")
+            progress("Phần 2 · Đang kiểm tra Antigravity IDE chuẩn trên máy...")
             ide_res = codex_setup.install_antigravity_ide_only(values_checked, home, progress=progress)
             results["antigravity_ide"] = ide_res
             if ide_res.get("skipped"):
                 results["skipped"].append("antigravity-ide")
 
     if "codex-extension" in ordered:
-        if not force_reinstall and mod_status.get("codex_extension", {}).get("installed"):
-            progress("✓ Codex Extension đã có sẵn trên máy — bỏ qua không cài lại.")
-            results["codex_extension"] = {"configured": True, "installed": True, "skipped": True, "reason": "already-installed"}
+        ext_st = mod_status.get("codex_extension", {})
+        if not force_reinstall and ext_st.get("installed") and not ext_st.get("needs_upgrade"):
+            codex_setup.patch_codex_extension_compatibility(home)
+            if ext_st.get("is_higher"):
+                progress(f"✓ Codex Extension trên máy (v{ext_st.get('version')}) cao hơn bản trong Em Trợ Lý — giữ nguyên không cần nâng cấp.")
+            else:
+                progress("✓ Codex Extension đã có sẵn trên máy — giữ nguyên không cài lại.")
+            results["codex_extension"] = {"configured": True, "installed": True, "skipped": True, "up_to_date": True, "version": ext_st.get("version", ""), "reason": "already-installed"}
             results["skipped"].append("codex-extension")
         else:
-            progress("Phần 3 · Đang kiểm tra/cài đặt Codex Extension trong Antigravity IDE...")
+            progress("Phần 3 · Đang kiểm tra/cài đặt Codex Extension trong Antigravity IDE chuẩn...")
             ext_res = codex_setup.install_codex_extension_only(values_checked, home, progress=progress)
             results["codex_extension"] = ext_res
             if ext_res.get("skipped"):
@@ -563,12 +644,16 @@ def install_components(components, values, source, progress=lambda message: None
 
     if "openclaw" in ordered:
         if oc_already_installed:
-            if oc_ver_info["needs_upgrade"]:
+            if oc_ver_info["needs_upgrade"] and oc_ver_info.get("emtroly_installed", True):
                 oc_upg = upgrade_openclaw_runtime(existing_oc_root, home, source, progress=progress)
                 results["openclaw"] = oc_upg
                 results["root"] = oc_upg["root"]
             else:
-                progress(f"✓ Em Trợ Lý (OpenClaw) đã ở phiên bản mới nhất (v{oc_ver_info['installed_version']}) — bỏ qua không cài lại.")
+                cur_oc_v = oc_ver_info.get("installed_version") or oc_ver_info.get("target_version")
+                if oc_ver_info.get("is_higher"):
+                    progress(f"✓ OpenClaw trên máy (v{cur_oc_v}) cao hơn bản trong Em Trợ Lý (v{oc_ver_info['target_version']}) — giữ nguyên không cần nâng cấp.")
+                else:
+                    progress(f"✓ Em Trợ Lý (OpenClaw) đã cài sẵn (v{cur_oc_v}) — giữ nguyên không cài lại.")
                 results["openclaw"] = {"root": str(existing_oc_root), "installed": True, "skipped": True, **oc_ver_info}
                 results["skipped"].append("openclaw")
         else:
