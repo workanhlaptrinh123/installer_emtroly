@@ -14,6 +14,10 @@ the source archive structure, and then updates the same runtime directory.
 Restart any running Raw Editor and OpenClaw Gateway after the upgrade so they
 load the new code.
 
+Whenever `modules/mc-video/overlays/` or `modules/mc-video/skills/mc-video/SKILL.md`
+is updated and shipped via `team_git.py ship`, those changes are automatically
+synced to `workanhlaptrinh123/videoai` (`main`), triggering a new dated release.
+
 In the EmTroLy app store, select **MC Video** for the VideoAI presenter,
 Piper Quang Huy, Be Vietnam Pro SemiBold, and illustrated cutaways. The optional
 Pexels key enables stock cutaways. To animate the presenter, install the local
