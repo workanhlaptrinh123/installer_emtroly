@@ -51,7 +51,12 @@ def _script_path(paths: RuntimePaths, payload: dict) -> Path:
 
 def run_job(paths: RuntimePaths, job: dict) -> dict:
     script = _script_path(paths, job["payload"])
-    command = [sys.executable, str(paths.root / "make_reel.py"), "--script", str(script)]
+    make_reel_py = paths.root / "make_reel.py"
+    if not make_reel_py.is_file():
+        fallback_py = Path(__file__).resolve().parent / "make_reel.py"
+        if fallback_py.is_file():
+            make_reel_py = fallback_py
+    command = [sys.executable, "-X", "utf8", str(make_reel_py), "--script", str(script)]
     log_path = paths.logs / f"{job['id']}.log"
     env = dict(os.environ)
     env.setdefault("PYTHONUTF8", "1")

@@ -401,6 +401,12 @@ def render(d, quality="looks"):
                 or abs(duration - frames/FPS) > .2):
             raise ValueError("MP4 xuất ra không đạt kiểm tra kích thước, tiếng hoặc thời lượng.")
         run([tool("ffmpeg"), "-v", "error", "-xerror", "-nostdin", "-i", "export.mp4", "-f", "null", "-"], cwd=out)
+        if (out/"export.mp4").stat().st_size > 8 * 1024 * 1024:
+            run([tool("ffmpeg"), "-y", "-v", "error", "-nostdin", "-i", "export.mp4",
+                 "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+                 "-maxrate", "3000k", "-bufsize", "6000k", "-pix_fmt", "yuv420p",
+                 "-c:a", "copy", "-movflags", "+faststart", "export-tg.mp4"], cwd=out)
+            (out/"export-tg.mp4").replace(out/"export.mp4")
         pending = d / (".export-" + uuid.uuid4().hex + ".mp4")
         try:
             shutil.copyfile(out/"export.mp4", pending)

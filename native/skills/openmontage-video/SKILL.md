@@ -44,5 +44,5 @@ Khi OpenClaw Agent trực tiếp sản xuất video bằng OpenMontageInc Video,
    ```
 
 3. **Bước 3 — Gửi video qua Telegram**:
-   - Khi chạy `exec`, đặt `timeout` đủ rộng (`300` giây) và chờ hoàn tất trong cùng lượt chạy (không gọi `sessions_yield`).
-   - Xác nhận `review_status == "pass"` và file `$outbound` `< 49 MB`, sau đó gửi bằng công cụ `message` (truyền tường minh `channel: "telegram"` và `target` là ID số thực của người nhận, tuyệt đối không dùng `target: "current"`), nhận `messageId` rồi kết thúc bằng `NO_REPLY`.
+   - Khi chạy `exec`, luôn đặt **`background: false, awaitResults: true, yieldMs: 120000, timeoutSeconds: 900`** để chờ lệnh hoàn tất đồng bộ trong cùng lượt chạy (tuyệt đối không đặt `background: true` và không gọi `sessions_yield`).
+   - Xác nhận `review_status == "pass"` và file `$outbound` `< 49 MB`, sau đó gửi bằng công cụ `message` (truyền tường minh `channel: "telegram"` và `target` là ID số thực của người nhận, tuyệt đối không dùng `target: "current"`), nhận `messageId` rồi kết thúc bằng đúng `NO_REPLY` (không viết thêm text trùng lặp).

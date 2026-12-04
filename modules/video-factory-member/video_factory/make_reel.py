@@ -35,6 +35,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -560,26 +561,34 @@ def generate_ai_image(prompt: str, dest_png: Path, api_key: str, preset: dict) -
     }).encode("utf-8")
 
     last_err = None
-    for attempt in range(3):
+    for attempt in range(5):
+        wait_override = 0.0
         try:
-            req = urllib.request.Request(
-                IMAGE_URL,
-                data=body,
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                    "User-Agent": "OpenClawVideoFactory/1.0",
-                },
-            )
-            with urllib.request.urlopen(req, timeout=300) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            item = data["data"][0]
-            if item.get("b64_json"):
-                raw = base64.b64decode(item["b64_json"])
-            else:
-                img_req = urllib.request.Request(item["url"], headers={"User-Agent": "OpenClawVideoFactory/1.0"})
-                with urllib.request.urlopen(img_req, timeout=120) as img_resp:
-                    raw = img_resp.read()
+            with _AI_IMAGE_SEM:
+                with _AI_IMAGE_RATE_LOCK:
+                    now = time.monotonic()
+                    gap = 1.25 - (now - _AI_IMAGE_LAST_REQ[0])
+                    if gap > 0:
+                        time.sleep(gap)
+                    _AI_IMAGE_LAST_REQ[0] = time.monotonic()
+                req = urllib.request.Request(
+                    IMAGE_URL,
+                    data=body,
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                        "User-Agent": "OpenClawVideoFactory/1.0",
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=300) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                item = data["data"][0]
+                if item.get("b64_json"):
+                    raw = base64.b64decode(item["b64_json"])
+                else:
+                    img_req = urllib.request.Request(item["url"], headers={"User-Agent": "OpenClawVideoFactory/1.0"})
+                    with urllib.request.urlopen(img_req, timeout=120) as img_resp:
+                        raw = img_resp.read()
             if len(raw) < 10000:
                 raise ValueError("Generated image too small")
             cached.write_bytes(raw)
@@ -588,17 +597,77 @@ def generate_ai_image(prompt: str, dest_png: Path, api_key: str, preset: dict) -
         except urllib.error.HTTPError as exc:
             err_body = ""
             try:
-                err_body = exc.read().decode("utf-8", errors="replace")[:300]
+                err_body = exc.read().decode("utf-8", errors="replace")[:400]
             except Exception:
                 pass
             last_err = RuntimeError(f"HTTP {exc.code}: {err_body or exc.reason}")
             if exc.code in (400, 401, 403):
                 break
-            time.sleep(3 + 4 * attempt)
+            wait_override = _parse_retry_wait_seconds(err_body, getattr(exc, "headers", None), attempt)
         except Exception as exc:
             last_err = exc
-            time.sleep(3 + 4 * attempt)
+            wait_override = min(35.0, 4.0 + 4.0 * attempt)
+        if attempt < 4:
+            time.sleep(wait_override)
+
+    # Graceful studio backdrop fallback on prolonged upstream outage (not written to cache so next run retries AI)
+    if last_err is not None and not str(last_err).startswith(("HTTP 401", "HTTP 403")):
+        try:
+            return _synthesize_studio_fallback_png(dest_png, img_size)
+        except Exception:
+            pass
     raise RuntimeError(f"AI image generation failed: {last_err}")
+
+
+_AI_IMAGE_SEM = threading.Semaphore(2)
+_AI_IMAGE_RATE_LOCK = threading.Lock()
+_AI_IMAGE_LAST_REQ = [0.0]
+_RESET_AFTER_RE = re.compile(r"reset\s+after\s+(\d+(?:\.\d+)?)\s*s", re.IGNORECASE)
+
+
+def _parse_retry_wait_seconds(err_body: str, headers, attempt: int) -> float:
+    parsed = 0.0
+    m = _RESET_AFTER_RE.search(err_body or "")
+    if m:
+        try:
+            parsed = float(m.group(1))
+        except ValueError:
+            parsed = 0.0
+    if headers is not None:
+        ra = headers.get("Retry-After")
+        if ra:
+            try:
+                parsed = max(parsed, float(ra))
+            except ValueError:
+                pass
+    base = 5.0 + 5.0 * attempt
+    return min(45.0, max(base, parsed + 2.5 if parsed > 0 else base))
+
+
+def _synthesize_studio_fallback_png(dest_png: Path, img_size: str) -> Path:
+    parts = (img_size or "1024x1536").lower().split("x", 1)
+    w = int(parts[0]) if len(parts) == 2 and parts[0].isdigit() else 1024
+    h = int(parts[1]) if len(parts) == 2 and parts[1].isdigit() else 1536
+    ffmpeg = find_bin("ffmpeg")
+    dest_png.parent.mkdir(parents=True, exist_ok=True)
+    vf = (
+        "geq="
+        f"r='clip(10 + 26*(1-Y/{h}) + 18*exp(-((X-{w}*0.78)^2+(Y-{h}*0.22)^2)/(2*({min(w,h)}*0.38)^2)),0,255)':"
+        f"g='clip(24 + 48*(1-Y/{h}) + 28*exp(-((X-{w}*0.24)^2+(Y-{h}*0.30)^2)/(2*({min(w,h)}*0.42)^2)),0,255)':"
+        f"b='clip(38 + 68*(1-Y/{h}) + 22*exp(-((X-{w}*0.24)^2+(Y-{h}*0.30)^2)/(2*({min(w,h)}*0.42)^2)),0,255)',"
+        "noise=alls=4:allf=t"
+    )
+    subprocess.run(
+        [
+            ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y",
+            "-f", "lavfi", "-i", f"color=c=0x0b1d2a:s={w}x{h}:d=1",
+            "-vf", vf, "-frames:v", "1", "-update", "1", str(dest_png),
+        ],
+        check=True,
+        timeout=30,
+        stdin=subprocess.DEVNULL,
+    )
+    return dest_png
 
 
 def fetch_pixabay_clip(query: str, seconds: float, dest_mp4: Path, api_key: str, preset: dict) -> Path:
@@ -1261,6 +1330,32 @@ def _find_encoding_defects(obj, prefix: str = "") -> list[str]:
     return issues
 
 
+def _safe_prepare_workspace(workspaces_root: Path, slug: str) -> Path:
+    """Prepare a clean workspace directory without failing on transient Windows file handles."""
+    import stat as _stat
+
+    def _on_rm_error(func, path, _exc_info):
+        try:
+            os.chmod(path, _stat.S_IWRITE)
+            func(path)
+        except OSError:
+            pass
+
+    ws = workspaces_root / slug
+    if ws.exists():
+        for attempt in range(3):
+            shutil.rmtree(ws, onerror=_on_rm_error)
+            if not ws.exists():
+                break
+            if attempt < 2:
+                time.sleep(0.4)
+        if ws.exists():
+            ws = workspaces_root / f"{slug}-{int(time.time() * 1000) % 1000000}"
+    (ws / "input").mkdir(parents=True, exist_ok=True)
+    (ws / "assets").mkdir(parents=True, exist_ok=True)
+    return ws
+
+
 def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
     t0 = time.perf_counter()
     raw_loaded = json.loads(script_path.read_text(encoding="utf-8-sig"))
@@ -1273,6 +1368,7 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
     enc_defects = _find_encoding_defects(script)
     if enc_defects and not review_only:
         raise ValueError("Phát hiện lỗi mã hóa chữ tiếng Việt trong kịch bản: " + "; ".join(enc_defects[:3]))
+    script_sha = sha256_bytes(json.dumps(script, ensure_ascii=False, sort_keys=True).encode("utf-8"))
     job_id = re.sub(r"[^a-z0-9-]+", "-", str(script.get("job_id") or f"reel-{int(time.time())}").lower()).strip("-")
     version = str(script.get("version") or "v1").strip()
     title = str(script.get("title") or job_id).strip()
@@ -1294,114 +1390,8 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
             raise ValueError("Review mode requires the original scene script")
         from reuse_composition import render
         return render(sys.modules[__name__], script, slug)
-    ws = WORK_DIR / "workspaces" / slug
     out_dir = WORK_DIR / "output" / slug
-    if ws.exists():
-        shutil.rmtree(ws)
-    (ws / "input").mkdir(parents=True, exist_ok=True)
-    (ws / "assets").mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
-
-    rules = load_pronunciation_rules()
-
-    # Step 1: Launch AI image generation in parallel WITH TTS synthesis (cuts 30-40% total time!)
-    needs_ai = any(
-        str(s.get("image_prompt") or "").strip()
-        and not str(s.get("image") or "").strip()
-        and not str(s.get("video") or s.get("local_video") or "").strip()
-        for s in scenes
-    )
-    codex_key = load_codex_api_key() if needs_ai else ""
-    ai_pool = concurrent.futures.ThreadPoolExecutor(max_workers=4)
-    ai_futs = {}
-    if needs_ai:
-        for i, sc in enumerate(scenes, 1):
-            p = str(sc.get("image_prompt") or "").strip()
-            if p and not str(sc.get("image") or "").strip() and not str(sc.get("video") or sc.get("local_video") or "").strip():
-                ai_futs[i] = ai_pool.submit(generate_ai_image, p, ws / "input" / f"scene-{i}.png", codex_key, preset)
-
-    # Synthesize ONE unified voiceover audio track while AI images generate in background
-    full_text, scene_spans = _compose_full_narration(script, scenes)
-    audio_dur, cues, word_cues = synth_narration_voice_rich(
-        full_text, voice_name, voice_rate, rules,
-        ws / "input" / "voice.mp3", ws / "input" / "voice.srt"
-    )
-
-    # Wait for any in-flight AI images
-    ai_ready = {i: fut.result() for i, fut in ai_futs.items()}
-    ai_pool.shutdown(wait=False)
-
-    # Compute seamless timeline aligned to the single voiceover track
-    planned_total = sum(
-        max(0.0, float(sc["end"]) - float(sc["start"])) if ("start" in sc and "end" in sc) else 0.0
-        for sc in scenes
-    )
-    timeline, total_duration = _align_scenes_to_single_audio(
-        full_text, scene_spans, scenes, audio_dur, cues, planned_total=planned_total
-    )
-
-    # Step 2: Encode / fetch scene visuals in parallel
-    needs_stock = any(
-        (str(s.get("pixabay_query") or "").strip() or str(s.get("pexels_query") or "").strip())
-        and not str(s.get("image_prompt") or "").strip()
-        and not str(s.get("image") or "").strip()
-        and not str(s.get("video") or s.get("local_video") or "").strip()
-        for s in scenes
-    )
-    pixabay_key = load_pixabay_api_key() if needs_stock else ""
-    pexels_key = load_pexels_api_key() if needs_stock else ""
-
-    def _call_image_to_clip(src_path: Path, dur_s: float, dest_mp4: Path, motion: str):
-        try:
-            if "motion_style" in inspect.signature(image_to_clip).parameters:
-                return image_to_clip(src_path, dur_s, dest_mp4, preset, motion_style=motion)
-        except Exception:
-            pass
-        return image_to_clip(src_path, dur_s, dest_mp4, preset)
-
-    def prep_visual(item):
-        i = item["index"]
-        sc = item["scene"]
-        dur = item["duration"]
-        dest_mp4 = ws / "input" / f"scene-{i}.mp4"
-        motion = str(sc.get("motion") or MOTION_STYLES[(i - 1) % len(MOTION_STYLES)]).strip()
-        if str(sc.get("video") or sc.get("local_video") or "").strip():
-            src_v = Path(str(sc.get("video") or sc.get("local_video"))).expanduser().resolve()
-            if not src_v.is_file():
-                raise ValueError(f"Scene {i} local video not found: {src_v}")
-            prepare_local_video(src_v, dur, dest_mp4, preset)
-            return str(sc.get("image_source") or "")
-        if str(sc.get("image") or "").strip():
-            src = Path(sc["image"]).expanduser().resolve()
-            if not src.is_file():
-                raise ValueError(f"Scene {i} local image not found: {src}")
-            _call_image_to_clip(src, dur, dest_mp4, motion)
-            return str(sc.get("image_source") or "")
-        if str(sc.get("image_prompt") or "").strip():
-            dest_png = ai_ready.get(i) or generate_ai_image(sc["image_prompt"].strip(), ws / "input" / f"scene-{i}.png", codex_key, preset)
-            _call_image_to_clip(dest_png, dur, dest_mp4, motion)
-            return str(sc.get("image_source") or AI_CREDIT)
-        if str(sc.get("pixabay_query") or "").strip():
-            fetch_pixabay_clip(sc["pixabay_query"].strip(), dur, dest_mp4, pixabay_key, preset)
-            return ""
-        if str(sc.get("pexels_query") or "").strip():
-            q = sc["pexels_query"].strip()
-            if pexels_key:
-                fetch_pexels_clip(q, dur, dest_mp4, pexels_key, preset)
-            elif pixabay_key:
-                fetch_pixabay_clip(q, dur, dest_mp4, pixabay_key, preset)
-            else:
-                raise RuntimeError("PIXABAY_API_KEY (or PEXELS_API_KEY) not set in video-factory/.env")
-            return ""
-        raise ValueError(f"Scene {i} requires one of: video, image, image_prompt, pixabay_query, or pexels_query")
-
-    credits = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        futs = {pool.submit(prep_visual, item): item["index"] for item in timeline}
-        for fut in concurrent.futures.as_completed(futs):
-            credits[futs[fut]] = fut.result()
-
-    # Step 3: Stage Studio audio (BGM + SFX), fonts, GSAP, and generate composition HTML
     ffmpeg_bin = find_bin("ffmpeg")
     brand_logo = _load_brand_logo()
     requested_engine = str(script.get("engine") or os.environ.get("VIDEO_FACTORY_ENGINE") or "auto").strip().lower()
@@ -1412,78 +1402,218 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
     else:
         effective_engine = "fast"
 
-    bgm_wav = _resolve_bgm_track(ffmpeg_bin, script, total_duration, ws / "input")
-    sfx_assets = _stage_sfx_assets(ws / "assets") if script.get("sfx") is not False else {}
+    # Fast reuse of verified --review-only workspace when script is unchanged (eliminates lock & 2x work)
+    candidate_ws = WORK_DIR / "workspaces" / slug
+    reused_review = False
+    if not review_only and (candidate_ws / "review.json").is_file() and (candidate_ws / "index.html").is_file():
+        try:
+            prev_rev = json.loads((candidate_ws / "review.json").read_text(encoding="utf-8"))
+            scene_files_ok = (candidate_ws / "input" / "voice.mp3").is_file() and all(
+                (candidate_ws / "input" / f"scene-{idx}.mp4").is_file() for idx in range(1, len(scenes) + 1)
+            )
+            if (
+                prev_rev.get("script_sha256") == script_sha
+                and prev_rev.get("engine") == effective_engine
+                and scene_files_ok
+                and isinstance(prev_rev.get("scenes"), list)
+                and len(prev_rev["scenes"]) == len(scenes)
+            ):
+                ws = candidate_ws
+                total_duration = float(prev_rev["duration"])
+                audio_dur = float(prev_rev.get("audio_duration") or total_duration)
+                cues = [tuple(c) for c in (prev_rev.get("cues") or [])]
+                word_cues = [tuple(wc) for wc in (prev_rev.get("word_cues") or [])]
+                timeline = [
+                    {
+                        "index": int(s_meta["index"]),
+                        "start": float(s_meta["start"]),
+                        "duration": float(s_meta["duration"]),
+                        "scene": scenes[int(s_meta["index"]) - 1],
+                    }
+                    for s_meta in prev_rev["scenes"]
+                ]
+                bgm_wav = (ws / "input" / "bgm.wav") if (ws / "input" / "bgm.wav").is_file() else None
+                sfx_events = []
+                reused_review = True
+        except Exception:
+            reused_review = False
 
-    sfx_events = []
-    if effective_engine == "pro" and (ROOT / "templates" / "pro-reel" / "index.template.html").is_file() and str(script.get("template") or "pro").strip().lower() != "fast":
-        sfx_events = _build_pro_composition(
-            ws=ws, script=script, timeline=timeline, total_duration=total_duration,
-            audio_dur=audio_dur, cues=cues, word_cues=word_cues, credits=credits,
-            aspect=aspect, w=w, h=h, title=title, brand_logo=brand_logo,
-            bgm_wav=bgm_wav, sfx_assets=sfx_assets,
+    if not reused_review:
+        ws = _safe_prepare_workspace(WORK_DIR / "workspaces", slug)
+
+    if not reused_review:
+        rules = load_pronunciation_rules()
+
+        # Step 1: Launch AI image generation in parallel WITH TTS synthesis (cuts 30-40% total time!)
+        needs_ai = any(
+            str(s.get("image_prompt") or "").strip()
+            and not str(s.get("image") or "").strip()
+            and not str(s.get("video") or s.get("local_video") or "").strip()
+            for s in scenes
         )
-    else:
-        for src, dst_name in [
-            (ROOT / "assets" / "fonts" / "BeVietnamPro-Regular.ttf", "regular.ttf"),
-            (ROOT / "assets" / "fonts" / "BeVietnamPro-Bold.ttf", "bold.ttf"),
-            (ROOT / "node_modules" / "gsap" / "dist" / "gsap.min.js", "gsap.min.js"),
-        ]:
-            if src.is_file():
-                shutil.copy2(src, ws / "assets" / dst_name)
-        css_tpl = (ROOT / "templates" / "fast-reel" / "styles.css").read_text(encoding="utf-8")
-        css_rendered = css_tpl.replace("1080px", f"{w}px").replace("1920px", f"{h}px")
-        if aspect == "16:9":
-            css_rendered += "\n#hook{top:120px;left:180px;right:180px;font-size:56px}\n.subtitle{bottom:72px;max-width:1520px;font-size:34px}\n.scrim-top{height:280px}\n.scrim-bottom{height:300px}\n"
-        elif aspect == "1:1":
-            css_rendered += "\n#hook{top:110px;font-size:52px}\n.subtitle{bottom:70px;max-width:940px;font-size:32px}\n.scrim-top{height:260px}\n.scrim-bottom{height:280px}\n"
-        (ws / "styles.css").write_text(css_rendered, encoding="utf-8")
-        shutil.copy2(ROOT / "package.json", ws / "package.json")
+        codex_key = load_codex_api_key() if needs_ai else ""
+        ai_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+        ai_futs = {}
+        if needs_ai:
+            for i, sc in enumerate(scenes, 1):
+                p = str(sc.get("image_prompt") or "").strip()
+                if p and not str(sc.get("image") or "").strip() and not str(sc.get("video") or sc.get("local_video") or "").strip():
+                    ai_futs[i] = ai_pool.submit(generate_ai_image, p, ws / "input" / f"scene-{i}.png", codex_key, preset)
 
-        parts = [
-            f'<audio id="audio-main" class="clip" src="input/voice.mp3" '
-            f'data-start="0" data-duration="{round(audio_dur, 3)}" data-track-index="1"></audio>'
-        ]
-        for item in timeline:
+        # Synthesize ONE unified voiceover audio track while AI images generate in background
+        full_text, scene_spans = _compose_full_narration(script, scenes)
+        audio_dur, cues, word_cues = synth_narration_voice_rich(
+            full_text, voice_name, voice_rate, rules,
+            ws / "input" / "voice.mp3", ws / "input" / "voice.srt"
+        )
+
+        # Wait for any in-flight AI images
+        ai_ready = {i: fut.result() for i, fut in ai_futs.items()}
+        ai_pool.shutdown(wait=False)
+
+        # Compute seamless timeline aligned to the single voiceover track
+        planned_total = sum(
+            max(0.0, float(sc["end"]) - float(sc["start"])) if ("start" in sc and "end" in sc) else 0.0
+            for sc in scenes
+        )
+        timeline, total_duration = _align_scenes_to_single_audio(
+            full_text, scene_spans, scenes, audio_dur, cues, planned_total=planned_total
+        )
+
+        # Step 2: Encode / fetch scene visuals in parallel
+        needs_stock = any(
+            (str(s.get("pixabay_query") or "").strip() or str(s.get("pexels_query") or "").strip())
+            and not str(s.get("image_prompt") or "").strip()
+            and not str(s.get("image") or "").strip()
+            and not str(s.get("video") or s.get("local_video") or "").strip()
+            for s in scenes
+        )
+        pixabay_key = load_pixabay_api_key() if needs_stock else ""
+        pexels_key = load_pexels_api_key() if needs_stock else ""
+
+        def _call_image_to_clip(src_path: Path, dur_s: float, dest_mp4: Path, motion: str):
+            try:
+                if "motion_style" in inspect.signature(image_to_clip).parameters:
+                    return image_to_clip(src_path, dur_s, dest_mp4, preset, motion_style=motion)
+            except Exception:
+                pass
+            return image_to_clip(src_path, dur_s, dest_mp4, preset)
+
+        def prep_visual(item):
             i = item["index"]
             sc = item["scene"]
-            start = item["start"]
             dur = item["duration"]
-            parts.append(
-                f'<video id="video{i}" class="clip background" muted playsinline src="input/scene-{i}.mp4" '
-                f'data-start="{start}" data-duration="{dur}" data-media-start="0" data-track-index="0" data-volume="0"></video>'
+            dest_mp4 = ws / "input" / f"scene-{i}.mp4"
+            motion = str(sc.get("motion") or MOTION_STYLES[(i - 1) % len(MOTION_STYLES)]).strip()
+            if str(sc.get("video") or sc.get("local_video") or "").strip():
+                src_v = Path(str(sc.get("video") or sc.get("local_video"))).expanduser().resolve()
+                if not src_v.is_file():
+                    raise ValueError(f"Scene {i} local video not found: {src_v}")
+                prepare_local_video(src_v, dur, dest_mp4, preset)
+                return str(sc.get("image_source") or "")
+            if str(sc.get("image") or "").strip():
+                src = Path(sc["image"]).expanduser().resolve()
+                if not src.is_file():
+                    raise ValueError(f"Scene {i} local image not found: {src}")
+                _call_image_to_clip(src, dur, dest_mp4, motion)
+                return str(sc.get("image_source") or "")
+            if str(sc.get("image_prompt") or "").strip():
+                dest_png = ai_ready.get(i) or generate_ai_image(sc["image_prompt"].strip(), ws / "input" / f"scene-{i}.png", codex_key, preset)
+                _call_image_to_clip(dest_png, dur, dest_mp4, motion)
+                return str(sc.get("image_source") or AI_CREDIT)
+            if str(sc.get("pixabay_query") or "").strip():
+                fetch_pixabay_clip(sc["pixabay_query"].strip(), dur, dest_mp4, pixabay_key, preset)
+                return ""
+            if str(sc.get("pexels_query") or "").strip():
+                q = sc["pexels_query"].strip()
+                if pexels_key:
+                    fetch_pexels_clip(q, dur, dest_mp4, pexels_key, preset)
+                elif pixabay_key:
+                    fetch_pixabay_clip(q, dur, dest_mp4, pixabay_key, preset)
+                else:
+                    raise RuntimeError("PIXABAY_API_KEY (or PEXELS_API_KEY) not set in video-factory/.env")
+                return ""
+            raise ValueError(f"Scene {i} requires one of: video, image, image_prompt, pixabay_query, or pexels_query")
+
+        credits = {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            futs = {pool.submit(prep_visual, item): item["index"] for item in timeline}
+            for fut in concurrent.futures.as_completed(futs):
+                credits[futs[fut]] = fut.result()
+
+        # Step 3: Stage Studio audio (BGM + SFX), fonts, GSAP, and generate composition HTML
+        bgm_wav = _resolve_bgm_track(ffmpeg_bin, script, total_duration, ws / "input")
+        sfx_assets = _stage_sfx_assets(ws / "assets") if script.get("sfx") is not False else {}
+
+        sfx_events = []
+        if effective_engine == "pro" and (ROOT / "templates" / "pro-reel" / "index.template.html").is_file() and str(script.get("template") or "pro").strip().lower() != "fast":
+            sfx_events = _build_pro_composition(
+                ws=ws, script=script, timeline=timeline, total_duration=total_duration,
+                audio_dur=audio_dur, cues=cues, word_cues=word_cues, credits=credits,
+                aspect=aspect, w=w, h=h, title=title, brand_logo=brand_logo,
+                bgm_wav=bgm_wav, sfx_assets=sfx_assets,
             )
-            if i == 1:
-                hook_text = str(sc.get("text") or title).strip()
-                if hook_text:
-                    parts.append(
-                        f'<h1 id="hook" class="clip" data-start="0" data-duration="{min(3.2, dur)}" '
-                        f'data-track-index="3">{html.escape(hook_text)}</h1>'
-                    )
-            credit = credits.get(i, "")
-            if credit and sc.get("show_image_credit", False):
+        else:
+            for src, dst_name in [
+                (ROOT / "assets" / "fonts" / "BeVietnamPro-Regular.ttf", "regular.ttf"),
+                (ROOT / "assets" / "fonts" / "BeVietnamPro-Bold.ttf", "bold.ttf"),
+                (ROOT / "node_modules" / "gsap" / "dist" / "gsap.min.js", "gsap.min.js"),
+            ]:
+                if src.is_file():
+                    shutil.copy2(src, ws / "assets" / dst_name)
+            css_tpl = (ROOT / "templates" / "fast-reel" / "styles.css").read_text(encoding="utf-8")
+            css_rendered = css_tpl.replace("1080px", f"{w}px").replace("1920px", f"{h}px")
+            if aspect == "16:9":
+                css_rendered += "\n#hook{top:120px;left:180px;right:180px;font-size:56px}\n.subtitle{bottom:72px;max-width:1520px;font-size:34px}\n.scrim-top{height:280px}\n.scrim-bottom{height:300px}\n"
+            elif aspect == "1:1":
+                css_rendered += "\n#hook{top:110px;font-size:52px}\n.subtitle{bottom:70px;max-width:940px;font-size:32px}\n.scrim-top{height:260px}\n.scrim-bottom{height:280px}\n"
+            (ws / "styles.css").write_text(css_rendered, encoding="utf-8")
+            shutil.copy2(ROOT / "package.json", ws / "package.json")
+
+            parts = [
+                f'<audio id="audio-main" class="clip" src="input/voice.mp3" '
+                f'data-start="0" data-duration="{round(audio_dur, 3)}" data-track-index="1"></audio>'
+            ]
+            for item in timeline:
+                i = item["index"]
+                sc = item["scene"]
+                start = item["start"]
+                dur = item["duration"]
                 parts.append(
-                    f'<div id="credit{i}" class="clip image-credit" data-start="{start}" data-duration="{dur}" '
-                    f'data-track-index="6">{html.escape("Nguồn: " + credit)}</div>'
+                    f'<video id="video{i}" class="clip background" muted playsinline src="input/scene-{i}.mp4" '
+                    f'data-start="{start}" data-duration="{dur}" data-media-start="0" data-track-index="0" data-volume="0"></video>'
+                )
+                if i == 1:
+                    hook_text = str(sc.get("text") or title).strip()
+                    if hook_text:
+                        parts.append(
+                            f'<h1 id="hook" class="clip" data-start="0" data-duration="{min(3.2, dur)}" '
+                            f'data-track-index="3">{html.escape(hook_text)}</h1>'
+                        )
+                credit = credits.get(i, "")
+                if credit and sc.get("show_image_credit", False):
+                    parts.append(
+                        f'<div id="credit{i}" class="clip image-credit" data-start="{start}" data-duration="{dur}" '
+                        f'data-track-index="6">{html.escape("Nguồn: " + credit)}</div>'
+                    )
+
+            for k, (a, b, ctext) in enumerate(cues):
+                cdur = round(max(0.15, b - a), 3)
+                cstart = round(a, 3)
+                parts.append(
+                    f'<div id="sub-{k}" class="clip subtitle" data-start="{cstart}" data-duration="{cdur}" '
+                    f'data-track-index="4">{html.escape(ctext)}</div>'
                 )
 
-        for k, (a, b, ctext) in enumerate(cues):
-            cdur = round(max(0.15, b - a), 3)
-            cstart = round(a, 3)
-            parts.append(
-                f'<div id="sub-{k}" class="clip subtitle" data-start="{cstart}" data-duration="{cdur}" '
-                f'data-track-index="4">{html.escape(ctext)}</div>'
+            tpl = (ROOT / "templates" / "fast-reel" / "index.template.html").read_text(encoding="utf-8")
+            rendered_html = (
+                tpl.replace('width=1080, height=1920', f'width={w}, height={h}')
+                .replace('data-width="1080" data-height="1920"', f'data-width="{w}" data-height="{h}"')
+                .replace("__TITLE__", html.escape(title))
+                .replace("__DURATION__", str(total_duration))
+                .replace("__CLIPS__", "\n    ".join(parts))
             )
-
-        tpl = (ROOT / "templates" / "fast-reel" / "index.template.html").read_text(encoding="utf-8")
-        rendered_html = (
-            tpl.replace('width=1080, height=1920', f'width={w}, height={h}')
-            .replace('data-width="1080" data-height="1920"', f'data-width="{w}" data-height="{h}"')
-            .replace("__TITLE__", html.escape(title))
-            .replace("__DURATION__", str(total_duration))
-            .replace("__CLIPS__", "\n    ".join(parts))
-        )
-        (ws / "index.html").write_text(rendered_html, encoding="utf-8")
+            (ws / "index.html").write_text(rendered_html, encoding="utf-8")
 
     if review_only:
         lint_ok = not bool(enc_defects)
@@ -1518,7 +1648,7 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
                     for idx in sample_indices
                 ]
                 r_snap = subprocess.run(
-                    hf + ["snapshot", ".", "--at", ",".join(sample_times), "--no-end", "--keep", "-o", str(snap_dir), "--json"],
+                    hf + ["snapshot", ".", "--at", ",".join(sample_times), "--no-end", "-o", str(snap_dir), "--json"],
                     cwd=str(ws), capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL,
                 )
                 if r_snap.returncode == 0:
@@ -1536,6 +1666,7 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
         manifest = {
             "ok": lint_ok,
             "stage": "review-ready",
+            "script_sha256": script_sha,
             "workspace": str(ws),
             "duration": total_duration,
             "audio_duration": round(audio_dur, 2),
@@ -1547,6 +1678,8 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
             "review_frames": review_frames,
             "voice": voice_name,
             "engine": effective_engine,
+            "cues": [list(c) for c in (cues or [])],
+            "word_cues": [list(wc) for wc in (word_cues or [])],
             "narration": str(ws / "input" / "voice.mp3"),
             "subtitles": str(ws / "input" / "voice.srt"),
             "preview": str(ws / "index.html"),
@@ -1603,11 +1736,17 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
             r_val = subprocess.run(hf + ["lint"], cwd=str(ws), capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
             if r_val.returncode != 0:
                 raise RuntimeError(f"hyperframes lint failed: {(r_val.stderr or r_val.stdout)[-500:]}")
+            prefer_hw_gpu = (os.name == "nt" or sys.platform == "darwin") and os.environ.get("VIDEO_FACTORY_NO_GPU") != "1"
+            base_render_cmd = hf + ["render", ".", "--workers", str(workers), "--quality", hf_quality, "--fps", "30", "--sdr", "-o", str(final_mp4)]
             r_render = subprocess.run(
-                hf + ["render", ".", "--workers", str(workers), "--quality", hf_quality, "--fps", "30",
-                      "--no-browser-gpu", "--sdr", "-o", str(final_mp4)],
+                base_render_cmd if prefer_hw_gpu else (base_render_cmd + ["--no-browser-gpu"]),
                 cwd=str(ws), capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL,
             )
+            if (r_render.returncode != 0 or not final_mp4.is_file()) and prefer_hw_gpu:
+                r_render = subprocess.run(
+                    base_render_cmd + ["--no-browser-gpu"],
+                    cwd=str(ws), capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL,
+                )
             if r_render.returncode != 0 or not final_mp4.is_file():
                 raise RuntimeError(f"hyperframes render failed: {(r_render.stderr or r_render.stdout)[-600:]}")
         except Exception:
@@ -1639,14 +1778,15 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
     if dec.returncode != 0:
         raise RuntimeError(f"Full decode check failed: {dec.stderr[-300:]}")
 
-    # Step 6: Stage Telegram-ready copy in OpenClaw media/outbound (auto-optimize only if > 45 MB, below Telegram's 50 MB hard cap)
+    # Step 6: Stage Telegram-ready copy in OpenClaw media/outbound
+    # Optimize > 8 MB masters so Telegram Cloud Bot API sendVideo (30s upload window) never times out on home networks
     OUTBOUND_DIR.mkdir(parents=True, exist_ok=True)
     outbound_mp4 = OUTBOUND_DIR / f"{slug}.mp4"
-    if final_mp4.stat().st_size > 45 * 1024 * 1024:
+    if final_mp4.stat().st_size > 8 * 1024 * 1024:
         subprocess.run(
             [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(final_mp4),
-             "-c:v", "libx264", "-preset", "medium", "-crf", "24",
-             "-maxrate", "3500k", "-bufsize", "7000k", "-pix_fmt", "yuv420p",
+             "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+             "-maxrate", "3000k", "-bufsize", "6000k", "-pix_fmt", "yuv420p",
              "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(outbound_mp4)],
             check=True, timeout=300, stdin=subprocess.DEVNULL,
         )

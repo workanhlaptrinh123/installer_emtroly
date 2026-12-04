@@ -26,6 +26,12 @@ class RuntimePaths:
     @classmethod
     def from_state_dir(cls, state_dir: str | os.PathLike[str]) -> "RuntimePaths":
         state = Path(state_dir).expanduser().resolve()
+        # Heal common agent path confusion when workspace/.openclaw or workspace is passed as --state-dir
+        if not (state / "openclaw.json").is_file() and not (state / "video-factory" / "make_reel.py").is_file():
+            for ancestor in (state.parent, state.parent.parent):
+                if (ancestor / "openclaw.json").is_file() and (ancestor / "video-factory" / "make_reel.py").is_file():
+                    state = ancestor
+                    break
         root = state / "video-factory"
         return cls(
             state_dir=state,
