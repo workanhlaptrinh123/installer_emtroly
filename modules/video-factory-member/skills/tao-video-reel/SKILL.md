@@ -77,5 +77,6 @@ Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, v
 
 ## Quy tắc bắt buộc
 - **TUYỆT ĐỐI CẤM** dùng FFmpeg `drawtext`, `drawbox` hoặc `-vf subtitles` để dán chữ/sub đè lên MP4 cũ.
+- **Chuẩn UTF-8 tiếng Việt tuyệt đối trên Windows**: Khi tạo hoặc chỉnh sửa kịch bản JSON sang `v2`/`v3`, luôn ghi/đọc bằng `python -X utf8` hoặc `[IO.File]::ReadAllText(..., [Text.Encoding]::UTF8)` / `[IO.File]::WriteAllText(..., ..., [Text.UTF8Encoding]::new($false))` — **TUYỆT ĐỐI KHÔNG** dùng `Get-Content` / `Set-Content` thiếu `-Encoding UTF8` (gây vỡ chữ kiểu `20 phÃºt`).
 - Khi cần sửa chữ, đổi giọng, đổi ảnh hay chỉnh thời lượng: sửa file kịch bản JSON (tăng `version`) rồi chạy lại qua `make_reel.py` / `job_queue.py`.
 - Không in API key hay token ra tin nhắn hoặc log.

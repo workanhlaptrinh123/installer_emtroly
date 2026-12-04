@@ -91,17 +91,72 @@ class RuntimeQueueTests(unittest.TestCase):
     def test_repair_mojibake_tree_heals_powershell_cp1252_vietnamese(self):
         import make_reel
         original = {
-            "title": "3 lợi ích thực tế khi tự động hóa văn phòng bằng AI",
-            "tag": "MẸO TỰ ĐỘNG HÓA",
-            "scenes": [{"text": "AI TỐI ƯU VĂN PHÒNG", "voice": "Nhanh hơn · Chính xác hơn"}],
+            "title": "3 lợi ích khi dùng điện thoại đúng cách",
+            "tag": "SỨC KHỎE SỐ",
+            "scenes": [
+                {
+                    "text": "01 · BẢO VỆ MẮT VÀ CỔ",
+                    "voice": "Một: bảo vệ mắt và cổ.",
+                    "stat": {"value": "20 phút", "label": "Nghỉ mắt một lần"},
+                    "lower_third": {"title": "Thói Quen Số Lành Mạnh", "subtitle": "Sức khỏe · Tập trung · Ngủ ngon"},
+                },
+                {
+                    "text": "03 · NGỦ NGON HƠN",
+                    "voice": "Ba: ngủ ngon hơn.",
+                    "stat": {"value": "30 phút", "label": "Không màn hình trước ngủ"},
+                },
+            ],
         }
+
+        def ps51_corrupt(s: str) -> str:
+            raw = s.encode("utf-8")
+            return "".join(bytes([b]).decode("cp1252") if b not in (0x81, 0x8D, 0x8F, 0x90, 0x9D) else chr(b) for b in raw)
+
         corrupted_single = {
-            "title": original["title"].encode("utf-8").decode("latin-1"),
-            "tag": original["tag"].encode("utf-8").decode("latin-1"),
-            "scenes": [{"text": original["scenes"][0]["text"].encode("utf-8").decode("latin-1"), "voice": original["scenes"][0]["voice"]}],
+            "title": ps51_corrupt(original["title"]),
+            "tag": ps51_corrupt(original["tag"]),
+            "scenes": [
+                {
+                    "text": ps51_corrupt(original["scenes"][0]["text"]),
+                    "voice": original["scenes"][0]["voice"],
+                    "stat": {
+                        "value": ps51_corrupt("20 phút"),
+                        "label": ps51_corrupt("Nghỉ mắt một lần"),
+                    },
+                    "lower_third": {
+                        "title": ps51_corrupt("Thói Quen Số Lành Mạnh"),
+                        "subtitle": ps51_corrupt("Sức khỏe · Tập trung · Ngủ ngon"),
+                    },
+                },
+                {
+                    "text": ps51_corrupt(original["scenes"][1]["text"]),
+                    "voice": original["scenes"][1]["voice"],
+                    "stat": {
+                        "value": ps51_corrupt("30 phút"),
+                        "label": ps51_corrupt("Không màn hình trước ngủ"),
+                    },
+                },
+            ],
         }
+        self.assertEqual(corrupted_single["scenes"][0]["stat"]["value"], "20 ph\u00c3\u00bat")
         self.assertEqual(make_reel._repair_mojibake_tree(corrupted_single), original)
         self.assertEqual(make_reel._repair_mojibake_tree(original), original)
+        self.assertEqual(make_reel._find_encoding_defects(original), [])
+
+        # Exhaustive check across all 134 Vietnamese lowercase + uppercase characters (single + double + mixed)
+        viet_chars = "àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ"
+        viet_chars += viet_chars.upper()
+        for ch in viet_chars:
+            sample = f"20 {ch}t"
+            c1 = ps51_corrupt(sample)
+            c2 = ps51_corrupt(c1)
+            self.assertEqual(make_reel._repair_mojibake_tree(c1), sample)
+            self.assertEqual(make_reel._repair_mojibake_tree(c2), sample)
+
+        # Mixed clean + mojibake in the same string and clean uppercase edge cases
+        self.assertEqual(make_reel._repair_mojibake_tree("20 ph\u00c3\u00bat \u2014 Ngh\u1ec9 m\u1eaft"), "20 phút — Nghỉ mắt")
+        for clean_edge in ("CHỌN “NHẬP MÃ” NGAY", "PHƯƠNG ÁN “CÓ”", "1080×1920 · ±2.0s · 100°C · café"):
+            self.assertEqual(make_reel._repair_mojibake_tree(clean_edge), clean_edge)
 
 
 if __name__ == "__main__":

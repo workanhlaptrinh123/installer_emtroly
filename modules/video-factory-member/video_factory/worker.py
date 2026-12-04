@@ -13,12 +13,20 @@ from pathlib import Path
 from job_queue import JobQueue
 from runtime import RuntimePaths, runtime_from_env
 
+try:
+    from make_reel import _repair_mojibake_tree
+except Exception:
+    def _repair_mojibake_tree(obj):  # type: ignore[misc]
+        return obj
+
 
 def _script_path(paths: RuntimePaths, payload: dict) -> Path:
+    payload = _repair_mojibake_tree(payload)
     script = payload.get("script")
     if script is None and payload.get("job_id") and payload.get("scenes"):
         script = payload
     if isinstance(script, dict):
+        script = _repair_mojibake_tree(script)
         job_id = str(script.get("job_id") or payload.get("job_id") or "video-job")
         version = str(script.get("version") or payload.get("version") or "v1")
         target = paths.scripts_in / f"{job_id}-{version}.json"
@@ -30,6 +38,13 @@ def _script_path(paths: RuntimePaths, payload: dict) -> Path:
             candidate = paths.scripts_in / candidate
         if not candidate.is_file():
             raise FileNotFoundError(f"Video script not found: {candidate}")
+        try:
+            raw_doc = json.loads(candidate.read_text(encoding="utf-8-sig"))
+            healed_doc = _repair_mojibake_tree(raw_doc)
+            if healed_doc != raw_doc:
+                candidate.write_text(json.dumps(healed_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        except Exception:
+            pass
         return candidate
     raise ValueError("Video job payload requires a script object or script path")
 
