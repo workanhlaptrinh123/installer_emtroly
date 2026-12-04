@@ -1078,9 +1078,9 @@ def main():
         "openclaw": tk.StringVar(value="Đang kiểm tra..."),
     }
     mod_specs = [
-        ("codex-cli", "1. Codex CLI riêng (codex)", "Cài đặt và cấu hình lệnh codex chuẩn codex.anhlaptrinh.vn/v1 (~20 giây, không cần Telegram)."),
-        ("antigravity-ide", "2. Antigravity IDE riêng", "Kiểm tra Antigravity IDE trên máy, gỡ quarantine macOS và tạo hồ sơ khởi chạy riêng."),
-        ("codex-extension", "3. Codex Extension trong Antigravity", "Cài tiện ích openai.chatgpt vào Antigravity IDE riêng và tạo lối tắt EmTroLy - Antigravity."),
+        ("codex-cli", "1. Codex CLI chuẩn (codex)", "Cài đặt và cấu hình lệnh codex chuẩn codex.anhlaptrinh.vn/v1 (~20 giây, không cần Telegram)."),
+        ("antigravity-ide", "2. Antigravity IDE chuẩn trên máy", "Kiểm tra Antigravity IDE chuẩn hệ điều hành, gỡ quarantine macOS (không cô lập riêng)."),
+        ("codex-extension", "3. Codex Extension trong Antigravity", "Cài tiện ích openai.chatgpt trực tiếp vào Antigravity IDE chuẩn trên máy."),
         ("openclaw", "4. Em Trợ Lý (OpenClaw & Zalo tùy chọn)", f"Cài Node.js, Python, FFmpeg, OpenClaw {runner.runtime.OPENCLAW_VERSION} & Gateway (cần điền Telegram ở Tab 1)."),
     ]
     mod_single_btns = {}

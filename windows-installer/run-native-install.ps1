@@ -573,6 +573,9 @@ requires_openai_auth = true
       if ((Test-Path -LiteralPath $pending -PathType Leaf) -and -not (Test-Path -LiteralPath (Join-Path $root 'openclaw-instance.ps1') -PathType Leaf)) {
         Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue
       }
+      $ocVerCheck = if (Get-Command -Name 'Get-EmTroLyOpenClawVersionInfo' -ErrorAction Ignore) {
+        Get-EmTroLyOpenClawVersionInfo -PayloadRoot $PayloadRoot -OpenClawRoot $root
+      } else { $null }
       if (Test-Path -LiteralPath $root) {
         if (Test-IsRecoverableIncompleteOpenClawDir -DirPath $root) {
           Write-SafeStatus 'Phát hiện thư mục OpenClaw trống hoặc cài dở từ lần trước — đang tự động dọn sạch để cài mới...'
@@ -581,25 +584,36 @@ requires_openai_auth = true
           Write-SafeStatus 'Phát hiện thư mục OpenClaw thiếu tệp khởi chạy từ lần cài dở trước — đang làm sạch để cài lại...'
           Remove-IncompleteOpenClawDirectory -DirPath $root -AllowBrokenConfig
         }
+        $ocVerCheck = if (Get-Command -Name 'Get-EmTroLyOpenClawVersionInfo' -ErrorAction Ignore) {
+          Get-EmTroLyOpenClawVersionInfo -PayloadRoot $PayloadRoot -OpenClawRoot $root
+        } else { $null }
         if (Test-Path -LiteralPath (Join-Path $root 'openclaw.json') -PathType Leaf) {
-          $ocVerCheck = if (Get-Command -Name 'Get-EmTroLyOpenClawVersionInfo' -ErrorAction Ignore) {
-            Get-EmTroLyOpenClawVersionInfo -PayloadRoot $PayloadRoot -OpenClawRoot $root
-          } else { $null }
           $hasCompleteInstance = (Test-Path -LiteralPath (Join-Path $root 'openclaw-instance.ps1') -PathType Leaf) -and
             (Test-Path -LiteralPath (Join-Path $root 'installer-instance.json') -PathType Leaf)
           if ($ocVerCheck -and $ocVerCheck.NeedsUpgrade -and $hasCompleteInstance) {
             $openClawUpgradeMode = $true
+          } elseif ($ocVerCheck -and $ocVerCheck.PSObject.Properties['IsHigherVersion'] -and $ocVerCheck.IsHigherVersion) {
+            $openClawSkipUpToDate = $true
           } elseif ($ocVerCheck -and $ocVerCheck.IsUpToDate -and $hasCompleteInstance) {
             if ($isModularRun) {
               $openClawSkipUpToDate = $true
             } else {
               $openClawSyncExistingMode = $true
             }
+          } elseif ($hasCompleteInstance) {
+            $openClawSkipUpToDate = $true
           } else {
-            throw 'instance-exists'
+            # Existing openclaw.json without EmTroLy instance metadata: keep intact rather than failing or overwriting
+            $openClawSkipUpToDate = $true
           }
         } elseif ((Test-Path -LiteralPath $root) -and @(Get-ChildItem -LiteralPath $root -Force -ErrorAction SilentlyContinue).Count -gt 0) {
           throw 'instance-exists'
+        }
+      } elseif ($ocVerCheck -and $ocVerCheck.PSObject.Properties['ExternalInstalled'] -and $ocVerCheck.ExternalInstalled) {
+        if ($ocVerCheck.NeedsUpgrade) {
+          $openClawUpgradeMode = $true
+        } else {
+          $openClawSkipUpToDate = $true
         }
       }
       if (-not $openClawUpgradeMode -and -not $openClawSkipUpToDate -and -not $openClawSyncExistingMode) {
@@ -731,18 +745,30 @@ requires_openai_auth = true
 
       if ('codex-cli' -in $requestedComponents) {
         $stage = 'codex-cli'
-        $codexFullyConfigured = ($modSnapNow -and $modSnapNow.CodexCliInstalled -and $env:LOCALAPPDATA -and
-          (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'EmTroLy\Codex\config.toml') -PathType Leaf) -and
-          (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'EmTroLy\Codex\auth.json') -PathType Leaf) -and
+        $codexHasConfigAndShim = ($env:LOCALAPPDATA -and
+          (((Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'EmTroLy\Codex\config.toml') -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'EmTroLy\Codex\auth.json') -PathType Leaf)) -or
+           ($env:USERPROFILE -and
+            (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.codex\config.toml') -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.codex\auth.json') -PathType Leaf))) -and
           (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'OpenClaw\bin\codex-emtroly.cmd') -PathType Leaf))
-        if (-not $forceReinstall -and $codexFullyConfigured) {
-          Write-SafeStatus '✓ Codex CLI đã cài đặt sẵn — bỏ qua không cài lại.'
-          $skippedLabels += 'Codex CLI'
+        $codexReadyAndCurrent = ($modSnapNow -and $modSnapNow.CodexCliInstalled -and $codexHasConfigAndShim -and (-not [bool]$modSnapNow.CodexCliNeedsUpgrade))
+        if (-not $forceReinstall -and $codexReadyAndCurrent) {
+          & $syncCodexConfigAndShortcut
+          $cVerTxt = if ($modSnapNow.CodexCliVersion) { " (v$($modSnapNow.CodexCliVersion))" } else { '' }
+          if ($modSnapNow.PSObject.Properties['CodexCliIsHigher'] -and $modSnapNow.CodexCliIsHigher) {
+            Write-SafeStatus "✓ Codex CLI trên máy$cVerTxt cao hơn bản trong Em Trợ Lý — giữ nguyên không cần nâng cấp."
+            $upToDateLabels += "Codex CLI$cVerTxt"
+          } else {
+            Write-SafeStatus "✓ Codex CLI đã cài đặt sẵn$cVerTxt — giữ nguyên không cài lại."
+            $skippedLabels += 'Codex CLI'
+          }
         } else {
           if (-not (Get-Command -Name 'Install-EmTroLyCodexCliFirst' -ErrorAction Ignore)) { throw 'editor-module-missing' }
-          $codexOnlyRes = Install-EmTroLyCodexCliFirst -Settings $settings -PayloadRoot $PayloadRoot -StatusFile $LogFile -EditorJobId $editorJobId -ForceConfigUpdate -CheckLatestVersion:$forceReinstall
+          $wantCheckCodexVer = ($forceReinstall -or ($modSnapNow -and [bool]$modSnapNow.CodexCliNeedsUpgrade))
+          $codexOnlyRes = Install-EmTroLyCodexCliFirst -Settings $settings -PayloadRoot $PayloadRoot -StatusFile $LogFile -EditorJobId $editorJobId -ForceConfigUpdate -CheckLatestVersion:$wantCheckCodexVer
           if (-not $codexOnlyRes.Installed) { throw 'codex-cli-install-failed' }
-          if ($forceReinstall -and $codexOnlyRes.PSObject.Properties['Skipped'] -and $codexOnlyRes.Skipped -and $codexOnlyRes.PSObject.Properties['UpToDate'] -and $codexOnlyRes.UpToDate) {
+          if ($wantCheckCodexVer -and $codexOnlyRes.PSObject.Properties['Skipped'] -and $codexOnlyRes.Skipped -and $codexOnlyRes.PSObject.Properties['UpToDate'] -and $codexOnlyRes.UpToDate) {
             $verLblCodex = if ($codexOnlyRes.PSObject.Properties['Version'] -and $codexOnlyRes.Version) { " (v$($codexOnlyRes.Version))" } else { '' }
             Write-SafeStatus "✓ Codex CLI đã ở phiên bản mới nhất$verLblCodex — không cần tải lại."
             $upToDateLabels += "Codex CLI$verLblCodex"
@@ -760,50 +786,58 @@ requires_openai_auth = true
         $wantAgyCli = $true
       }
       if ($wantIde -or $wantExt -or $wantAgyCli) { $stage = 'editor' }
-      if (-not $forceReinstall -and $modSnapNow) {
-        if ($wantIde -and $modSnapNow.AntigravityInstalled) {
-          Write-SafeStatus '✓ Antigravity IDE đã cài đặt sẵn — bỏ qua không cài lại.'
+      if ($modSnapNow) {
+        if ($wantIde -and $modSnapNow.AntigravityInstalled -and (-not [bool]$modSnapNow.AntigravityNeedsUpgrade)) {
+          $dispIdeVer = if ($modSnapNow.AntigravityIdeVersion) { "v$($modSnapNow.AntigravityIdeVersion)" } else { "v$($modSnapNow.AntigravityProductVersion)" }
+          if ((Test-Path -LiteralPath $editorInstallerPath -PathType Leaf) -and -not ($modSnapNow.PSObject.Properties['AntigravityCliReady'] -and $modSnapNow.AntigravityCliReady)) {
+            $wantAgyCli = $true
+          }
+          if (-not $wantExt) { & $syncCodexConfigAndShortcut }
+          if (($modSnapNow.PSObject.Properties['AntigravityIsHigher'] -and $modSnapNow.AntigravityIsHigher) -or $forceReinstall) {
+            if ($modSnapNow.PSObject.Properties['AntigravityIsHigher'] -and $modSnapNow.AntigravityIsHigher) {
+              Write-SafeStatus "✓ Antigravity IDE trên máy ($dispIdeVer) cao hơn bản trong Em Trợ Lý (v2.9.0) — đã ở phiên bản mới nhất, giữ nguyên không cần nâng cấp."
+            } else {
+              Write-SafeStatus "✓ Antigravity IDE đã ở phiên bản mới nhất ($dispIdeVer) — giữ nguyên không cần tải lại."
+            }
+            $upToDateLabels += "Antigravity IDE ($dispIdeVer)"
+          } else {
+            Write-SafeStatus "✓ Antigravity IDE đã cài sẵn ($dispIdeVer) — giữ nguyên không cài lại."
+            $skippedLabels += "Antigravity IDE ($dispIdeVer)"
+          }
           $wantIde = $false
-          $skippedLabels += 'Antigravity IDE'
         }
-        if ($wantAgyCli -and $modSnapNow.PSObject.Properties['AntigravityCliReady'] -and $modSnapNow.AntigravityCliReady) {
+        if ($wantExt -and $modSnapNow.CodexExtensionInstalled) {
+          $extVerCur = [string]$modSnapNow.CodexExtensionVersion
+          $extTargetNow = if ($forceReinstall -and (Get-Command -Name 'Resolve-EmTroLyCodexVsixTarget' -ErrorAction Ignore)) {
+            [string](Resolve-EmTroLyCodexVsixTarget).Version
+          } else {
+            '26.51111.21308'
+          }
+          $extCmpNow = if (Get-Command -Name 'Compare-EmTroLyCodexExtensionVersion' -ErrorAction Ignore) {
+            Compare-EmTroLyCodexExtensionVersion -Current $extVerCur -Target $extTargetNow
+          } else {
+            Compare-EmTroLyVersion -Current $extVerCur -Target $extTargetNow
+          }
+          if ($extCmpNow -ge 0) {
+            & $syncCodexConfigAndShortcut
+            if ($extCmpNow -gt 0 -or $forceReinstall) {
+              if ($extCmpNow -gt 0) {
+                Write-SafeStatus "✓ Codex Extension trên máy (v$extVerCur) cao hơn bản trong Em Trợ Lý — đã ở phiên bản mới nhất, giữ nguyên không cần nâng cấp."
+              } else {
+                Write-SafeStatus "✓ Codex Extension đã ở phiên bản mới nhất (v$extVerCur) — giữ nguyên không cần tải lại."
+              }
+              $upToDateLabels += "Codex Extension (v$extVerCur)"
+            } else {
+              Write-SafeStatus "✓ Codex Extension đã cài sẵn (v$extVerCur) — giữ nguyên không cài lại."
+              $skippedLabels += "Codex Extension (v$extVerCur)"
+            }
+            $wantExt = $false
+          }
+        }
+        if ($wantAgyCli -and $modSnapNow.PSObject.Properties['AntigravityCliReady'] -and $modSnapNow.AntigravityCliReady -and (-not $forceReinstall)) {
           Write-SafeStatus '✓ Antigravity Runtime CLI (agy.exe) đã sẵn sàng — bỏ qua không tải lại.'
           $wantAgyCli = $false
           $skippedLabels += 'Antigravity Runtime CLI'
-        }
-        if ($wantExt -and $modSnapNow.CodexExtensionInstalled) {
-          Write-SafeStatus '✓ Codex Extension đã cài đặt sẵn — bỏ qua không cài lại.'
-          $wantExt = $false
-          $skippedLabels += 'Codex Extension'
-        }
-      } elseif ($forceReinstall -and $modSnapNow) {
-        if ($wantIde -and $modSnapNow.AntigravityInstalled) {
-          $ideVerCur = if ($modSnapNow.PSObject.Properties['AntigravityIdeVersion']) { [string]$modSnapNow.AntigravityIdeVersion } else { '' }
-          $ideProdCur = if ($modSnapNow.PSObject.Properties['AntigravityProductVersion']) { [string]$modSnapNow.AntigravityProductVersion } else { '' }
-          $ideAtLatest = ((Get-Command -Name 'Compare-EmTroLyVersion' -ErrorAction Ignore) -and (
-            ($ideVerCur -and (Compare-EmTroLyVersion -Current $ideVerCur -Target '2.7.0') -ge 0) -or
-            ($ideProdCur -and (Compare-EmTroLyVersion -Current $ideProdCur -Target '1.107.0') -ge 0)
-          ))
-          if ($ideAtLatest) {
-            $dispIdeVer = if ($ideVerCur) { "v$ideVerCur" } else { "v$ideProdCur" }
-            if ((Test-Path -LiteralPath $editorInstallerPath -PathType Leaf) -and -not ($modSnapNow.PSObject.Properties['AntigravityCliReady'] -and $modSnapNow.AntigravityCliReady)) {
-              $wantAgyCli = $true
-            }
-            if (-not $wantExt) { & $syncCodexConfigAndShortcut }
-            Write-SafeStatus "✓ Antigravity IDE đã ở phiên bản mới nhất ($dispIdeVer) — không cần tải lại."
-            $wantIde = $false
-            $upToDateLabels += "Antigravity IDE ($dispIdeVer)"
-          }
-        }
-        if ($wantExt -and $modSnapNow.CodexExtensionInstalled -and $modSnapNow.PSObject.Properties['CodexExtensionVersion'] -and $modSnapNow.CodexExtensionVersion -and (Get-Command -Name 'Resolve-EmTroLyCodexVsixTarget' -ErrorAction Ignore) -and (Get-Command -Name 'Compare-EmTroLyVersion' -ErrorAction Ignore)) {
-          Write-SafeStatus 'Đang kiểm tra phiên bản mới nhất của Codex Extension...'
-          $extTargetCheck = Resolve-EmTroLyCodexVsixTarget
-          if ((Compare-EmTroLyVersion -Current $modSnapNow.CodexExtensionVersion -Target $extTargetCheck.Version) -ge 0) {
-            & $syncCodexConfigAndShortcut
-            Write-SafeStatus "✓ Codex Extension đã ở phiên bản mới nhất (v$($modSnapNow.CodexExtensionVersion)) — không cần tải lại."
-            $wantExt = $false
-            $upToDateLabels += "Codex Extension (v$($modSnapNow.CodexExtensionVersion))"
-          }
         }
       }
 
@@ -852,8 +886,14 @@ requires_openai_auth = true
 
       if ($wantOpenClaw -and $openClawSkipUpToDate) {
         $stage = 'install'
-        Write-SafeStatus "✓ Em Trợ Lý (OpenClaw) đã ở phiên bản mới nhất (v$expectedVersion) — bỏ qua không cài lại."
-        $skippedLabels += 'OpenClaw'
+        $ocDispVer = if ($ocVerCheck -and $ocVerCheck.InstalledVersion) { "v$($ocVerCheck.InstalledVersion)" } else { "v$expectedVersion" }
+        if ($ocVerCheck -and $ocVerCheck.PSObject.Properties['IsHigherVersion'] -and $ocVerCheck.IsHigherVersion) {
+          Write-SafeStatus "✓ OpenClaw trên máy ($ocDispVer) cao hơn bản trong Em Trợ Lý (v$expectedVersion) — giữ nguyên không cần nâng cấp."
+          $upToDateLabels += "OpenClaw ($ocDispVer)"
+        } else {
+          Write-SafeStatus "✓ Em Trợ Lý (OpenClaw) đã cài sẵn ($ocDispVer) — giữ nguyên không cài lại."
+          $skippedLabels += "OpenClaw ($ocDispVer)"
+        }
         $wantOpenClaw = $false
       }
 
@@ -879,44 +919,33 @@ requires_openai_auth = true
       $editorCompletedEarly = ($wantIde -or $wantExt -or ('antigravity-ide' -in $requestedComponents) -or ('codex-extension' -in $requestedComponents))
     }
 
-    # In-place OpenClaw upgrade path when existing installed version < target version
-    if ($openClawUpgradeMode) {
-      $stage = 'install'
-      Write-SafeStatus "Phát hiện OpenClaw phiên bản cũ hơn v$expectedVersion — đang tự động nâng cấp giữ nguyên dữ liệu..."
-      $manageScriptPath = Join-Path $PayloadRoot 'windows-installer\manage-instance.ps1'
-      if (-not (Test-Path -LiteralPath $manageScriptPath -PathType Leaf)) { throw 'missing-payload' }
-      $upgReqPath = Join-Path $env:TEMP ('openclaw-upgrade-req-' + [guid]::NewGuid().ToString('N') + '.json')
-      [IO.File]::WriteAllText($upgReqPath, (@{ action = 'upgrade-openclaw' } | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
-      try {
-        & $manageScriptPath -RunManageWorker -WorkerRequestFile $upgReqPath -WorkerPayloadRoot $PayloadRoot -WorkerLogFile $LogFile
-        if ($LASTEXITCODE -ne 0) { throw 'openclaw-upgrade-install-failed' }
-      } finally {
-        Remove-Item -LiteralPath $upgReqPath -Force -ErrorAction SilentlyContinue
-      }
-      exit 0
-    }
-
     # =========================================================================
-    # PRIORITY STEP 2: ALWAYS INSTALL CODEX CLI FIRST, THEN ANTIGRAVITY IDE
-    #                  & CODEX EXTENSION ON ANTIGRAVITY (SO CODEX CLI CAN
-    #                  AUTO-HEAL ANY SUBSEQUENT INSTALLATION ERROR!)
+    # PRIORITY STEP 2: ALWAYS CHECK/INSTALL/UPGRADE CODEX CLI FIRST, THEN
+    #                  STANDARD ANTIGRAVITY IDE & CODEX EXTENSION
     # =========================================================================
     if (-not $isModularRun) {
       $stage = 'codex-cli'
       if (Get-Command -Name 'Install-EmTroLyCodexCliFirst' -ErrorAction Ignore) {
-        [void](Install-EmTroLyCodexCliFirst -Settings $settings -PayloadRoot $PayloadRoot -StatusFile $LogFile -EditorJobId $editorJobId)
+        [void](Install-EmTroLyCodexCliFirst -Settings $settings -PayloadRoot $PayloadRoot -StatusFile $LogFile -EditorJobId $editorJobId -ForceConfigUpdate -CheckLatestVersion)
       }
     }
 
     if (-not $settings.skip_editor) {
       $stage = 'editor'
       $fullModSnap = if (Get-Command -Name 'Get-EmTroLyModularStatus' -ErrorAction Ignore) { Get-EmTroLyModularStatus } else { $null }
-      $skipFullEditor = ($fullModSnap -and $fullModSnap.AntigravityInstalled -and $fullModSnap.CodexExtensionInstalled)
-      $fullEditorMode = if ($fullModSnap -and $fullModSnap.AntigravityInstalled -and -not $fullModSnap.CodexExtensionInstalled) { 'extension-only' } else { 'all' }
-      if ($skipFullEditor) {
-        Write-SafeStatus '✓ Antigravity IDE & Codex Extension đã cài đặt sẵn — bỏ qua không cài lại.'
+      $ideNeedsWork = (-not $fullModSnap) -or (-not [bool]$fullModSnap.AntigravityInstalled) -or [bool]$fullModSnap.AntigravityNeedsUpgrade
+      $extNeedsWork = (-not $fullModSnap) -or (-not [bool]$fullModSnap.CodexExtensionInstalled) -or [bool]$fullModSnap.CodexExtensionNeedsUpgrade
+      if (-not $ideNeedsWork -and -not $extNeedsWork) {
+        if (Get-Command -Name 'Sync-EmTroLyUserCodexHome' -ErrorAction Ignore) {
+          try { [void](Sync-EmTroLyUserCodexHome -ApiKey ([string]$settings.ai_api_key) -Model ([string]$settings.model) -BaseUrl 'https://codex.anhlaptrinh.vn/v1') } catch { }
+        }
+        if (Get-Command -Name 'Sync-EmTroLyAntigravityDefaultExtension' -ErrorAction Ignore) {
+          try { [void](Sync-EmTroLyAntigravityDefaultExtension) } catch { }
+        }
+        Write-SafeStatus '✓ Antigravity IDE & Codex Extension đã sẵn sàng (bằng hoặc cao hơn bản trong Em Trợ Lý) — giữ nguyên không cài lại.'
         $editorCompletedEarly = $true
       } else {
+        $fullEditorMode = if (-not $ideNeedsWork -and $extNeedsWork) { 'extension-only' } else { 'all' }
         $earlyMutex = New-Object Threading.Mutex($false, ('EmTroLy-Codex-' + $editorJobId))
         $earlyLocked = $false
         try {
@@ -938,6 +967,50 @@ requires_openai_auth = true
           if ($earlyMutex) { try { $earlyMutex.Dispose() } catch { } }
         }
       }
+    }
+
+    # In-place OpenClaw upgrade path when existing installed version < target version
+    if ($openClawUpgradeMode) {
+      $stage = 'install'
+      Write-SafeStatus "Phát hiện OpenClaw phiên bản cũ hơn v$expectedVersion — đang tự động nâng cấp giữ nguyên dữ liệu..."
+      $manageScriptPath = Join-Path $PayloadRoot 'windows-installer\manage-instance.ps1'
+      if (-not (Test-Path -LiteralPath $manageScriptPath -PathType Leaf)) { throw 'missing-payload' }
+      $upgReqPath = Join-Path $env:TEMP ('openclaw-upgrade-req-' + [guid]::NewGuid().ToString('N') + '.json')
+      [IO.File]::WriteAllText($upgReqPath, (@{ action = 'upgrade-openclaw' } | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
+      try {
+        & $manageScriptPath -RunManageWorker -WorkerRequestFile $upgReqPath -WorkerPayloadRoot $PayloadRoot -WorkerLogFile $LogFile
+        if ($LASTEXITCODE -ne 0) { throw 'openclaw-upgrade-install-failed' }
+      } finally {
+        Remove-Item -LiteralPath $upgReqPath -Force -ErrorAction SilentlyContinue
+      }
+      if (-not [string]::IsNullOrWhiteSpace($deferredEditorError)) {
+        $stage = 'editor'
+        if ($deferredEditorTechDetail) { $lastTechnicalDetail = $deferredEditorTechDetail }
+        throw $deferredEditorError
+      }
+      exit 0
+    }
+
+    if ($openClawSkipUpToDate) {
+      $stage = 'install'
+      if (Get-Command -Name 'Register-EmTroLyCodexCli' -ErrorAction Ignore) {
+        try { [void](Register-EmTroLyCodexCli -PayloadRoot $PayloadRoot) } catch { }
+      }
+      if (Get-Command -Name 'Install-EmTroLyAppShortcut' -ErrorAction Ignore) {
+        try { [void](Install-EmTroLyAppShortcut -PayloadRoot $PayloadRoot) } catch { }
+      }
+      if (-not [string]::IsNullOrWhiteSpace($deferredEditorError)) {
+        $stage = 'editor'
+        if ($deferredEditorTechDetail) { $lastTechnicalDetail = $deferredEditorTechDetail }
+        throw $deferredEditorError
+      }
+      $ocSkipVer = if ($ocVerCheck -and $ocVerCheck.InstalledVersion) { "v$($ocVerCheck.InstalledVersion)" } else { "v$expectedVersion" }
+      if ($ocVerCheck -and $ocVerCheck.PSObject.Properties['IsHigherVersion'] -and $ocVerCheck.IsHigherVersion) {
+        Write-SafeStatus "Hoàn tất: OpenClaw trên máy ($ocSkipVer) cao hơn bản trong Em Trợ Lý (v$expectedVersion) — đã giữ nguyên toàn bộ không cần nâng cấp!"
+      } else {
+        Write-SafeStatus "Hoàn tất: OpenClaw ($ocSkipVer) đã có sẵn trên máy — đã giữ nguyên không cài lại!"
+      }
+      exit 0
     }
 
     $stage = 'install'

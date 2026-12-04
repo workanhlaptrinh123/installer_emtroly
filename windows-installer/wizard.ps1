@@ -1537,7 +1537,7 @@ $xamlText = @'
                 </Border>
                 <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,12,0">
                   <TextBlock Text="3. Codex Extension trong Antigravity" FontSize="14" FontWeight="Bold" Foreground="#0F172A"/>
-                  <TextBlock x:Name="ModDetail3" Text="Cài tiện ích openai.chatgpt vào Antigravity riêng, khóa auto-update và tạo lối tắt EmTroLy - Antigravity trên Desktop." FontSize="12" Foreground="#64748B" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                  <TextBlock x:Name="ModDetail3" Text="Cài tiện ích openai.chatgpt trực tiếp vào Antigravity IDE chuẩn trên máy (tương thích sẵn như cài tay)." FontSize="12" Foreground="#64748B" Margin="0,3,0,0" TextWrapping="Wrap"/>
                 </StackPanel>
                 <Border x:Name="ModBadge3" Grid.Column="3" MinWidth="102" Background="#F1F5F9" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="10,4" Margin="0,0,12,0" HorizontalAlignment="Right" VerticalAlignment="Center">
                   <TextBlock x:Name="ModBadgeText3" Text="○ Chưa cài" FontSize="11.5" FontWeight="Bold" Foreground="#475569" HorizontalAlignment="Center"/>
@@ -3145,27 +3145,27 @@ function Update-DashboardCards {
   $ideOk = if ($dash.PSObject.Properties['AntigravityInstalled']) { [bool]$dash.AntigravityInstalled } else { [bool]$dash.HasAntigravityShortcut }
   $extOk = if ($dash.PSObject.Properties['CodexExtensionInstalled']) { [bool]$dash.CodexExtensionInstalled } else { [bool]$dash.HasAntigravityShortcut }
 
-  if ($codexCliOk -and $ideOk -and $extOk -and $dash.HasAntigravityShortcut) {
+  if ($codexCliOk -and $ideOk -and $extOk) {
     $cardCodexDot.Fill = New-Brush '#059669'
     $cardCodexBadge.Background = New-Brush '#ECFDF5'
     $cardCodexBadge.BorderBrush = New-Brush '#A7F3D0'
     $cardCodexBadgeText.Foreground = New-Brush '#065F46'
     $cardCodexBadgeText.Text = '✓ Đã cài đặt'
-    $cardCodexStatus.Text = 'Antigravity IDE, Codex Extension & Codex CLI đã sẵn sàng · Đã có lối tắt trên Desktop.'
+    $cardCodexStatus.Text = 'Antigravity IDE, Codex Extension & Codex CLI đã sẵn sàng đúng chuẩn hệ điều hành.'
   } elseif ($ideOk -and -not $extOk) {
     $cardCodexDot.Fill = New-Brush '#D97706'
     $cardCodexBadge.Background = New-Brush '#FFFBEB'
     $cardCodexBadge.BorderBrush = New-Brush '#FDE68A'
     $cardCodexBadgeText.Foreground = New-Brush '#B45309'
     $cardCodexBadgeText.Text = '● Thiếu Codex Extension'
-    $cardCodexStatus.Text = 'Đã có Antigravity IDE nhưng chưa cài Codex Extension riêng (EmTroLy - Antigravity) — bấm "Cài / Sửa Antigravity" bên dưới.'
+    $cardCodexStatus.Text = 'Đã có Antigravity IDE nhưng chưa cài Codex Extension — bấm "Cài / Sửa Antigravity" bên dưới.'
   } elseif ($codexCliOk) {
     $cardCodexDot.Fill = New-Brush '#D97706'
     $cardCodexBadge.Background = New-Brush '#FFFBEB'
     $cardCodexBadge.BorderBrush = New-Brush '#FDE68A'
     $cardCodexBadgeText.Foreground = New-Brush '#B45309'
     $cardCodexBadgeText.Text = '● Thiếu Antigravity IDE'
-    $cardCodexStatus.Text = 'Đã có Codex CLI nhưng chưa cài đủ Antigravity IDE & Codex Extension riêng — bấm "Cài / Sửa Antigravity" bên dưới.'
+    $cardCodexStatus.Text = 'Đã có Codex CLI nhưng chưa cài đủ Antigravity IDE & Codex Extension — bấm "Cài / Sửa Antigravity" bên dưới.'
   } else {
     $cardCodexDot.Fill = New-Brush '#D97706'
     $cardCodexBadge.Background = New-Brush '#FFFBEB'
@@ -4742,12 +4742,17 @@ function Update-ModularCards {
   $modInstall1Btn.Content = if ($ms.CodexCliInstalled) { 'Cập nhật' } else { 'Cài đặt' }
 
   $agyCliReady = ($ms.PSObject.Properties['AntigravityCliReady'] -and [bool]$ms.AntigravityCliReady)
-  if ($ms.AntigravityInstalled -and -not $agyCliReady -and $env:EMTROLY_SKIP_AGY_CLI_PREFETCH -ne '1') {
+  $ideNeedsUpg = ($ms.PSObject.Properties['AntigravityNeedsUpgrade'] -and [bool]$ms.AntigravityNeedsUpgrade)
+  $extNeedsUpg = ($ms.PSObject.Properties['CodexExtensionNeedsUpgrade'] -and [bool]$ms.CodexExtensionNeedsUpgrade)
+  if ($ms.AntigravityInstalled -and $ideNeedsUpg) {
+    Set-ModularBadgeVisual $modBadge2 $modBadgeText2 $false 'heal' '↑ Có bản v2.9.0'
+    $modInstall2Btn.Content = 'Nâng cấp v2.9.0'
+  } elseif ($ms.AntigravityInstalled -and -not $agyCliReady -and $env:EMTROLY_SKIP_AGY_CLI_PREFETCH -ne '1') {
     Set-ModularBadgeVisual $modBadge2 $modBadgeText2 $false 'heal' '! Thiếu CLI'
     $modInstall2Btn.Content = 'Cập nhật / Bổ sung'
   } else {
     Set-ModularBadgeVisual $modBadge2 $modBadgeText2 ([bool]$ms.AntigravityInstalled)
-    $modInstall2Btn.Content = if ($ms.AntigravityInstalled) { 'Cập nhật' } else { 'Cài đặt' }
+    $modInstall2Btn.Content = if ($ms.AntigravityInstalled) { 'Kiểm tra / Đồng bộ' } else { 'Cài đặt' }
   }
   $modDetail2.Text = $ms.AntigravityDetail
 
@@ -4767,15 +4772,20 @@ function Update-ModularCards {
     }
   }
 
-  Set-ModularBadgeVisual $modBadge3 $modBadgeText3 ([bool]$ms.CodexExtensionInstalled)
+  if ($ms.CodexExtensionInstalled -and $extNeedsUpg) {
+    Set-ModularBadgeVisual $modBadge3 $modBadgeText3 $false 'heal' '↑ Có bản mới'
+    $modInstall3Btn.Content = 'Nâng cấp'
+  } else {
+    Set-ModularBadgeVisual $modBadge3 $modBadgeText3 ([bool]$ms.CodexExtensionInstalled)
+    $modInstall3Btn.Content = if ($ms.CodexExtensionInstalled) { 'Kiểm tra / Đồng bộ' } else { 'Cài đặt' }
+  }
   $modDetail3.Text = $ms.CodexExtensionDetail
-  $modInstall3Btn.Content = if ($ms.CodexExtensionInstalled) { 'Cập nhật' } else { 'Cài đặt' }
 
   if (-not $script:installRunning) {
-    $modCheck1.IsChecked = (-not [bool]$ms.CodexCliInstalled)
-    $modCheck2.IsChecked = (-not [bool]$ms.AntigravityInstalled)
+    $modCheck1.IsChecked = ((-not [bool]$ms.CodexCliInstalled) -or ($ms.PSObject.Properties['CodexCliNeedsUpgrade'] -and [bool]$ms.CodexCliNeedsUpgrade))
+    $modCheck2.IsChecked = ((-not [bool]$ms.AntigravityInstalled) -or $ideNeedsUpg)
     if ($modCheckAgyCli) { $modCheckAgyCli.IsChecked = ([bool]$ms.AntigravityInstalled -and -not $agyCliReady) }
-    $modCheck3.IsChecked = (-not [bool]$ms.CodexExtensionInstalled)
+    $modCheck3.IsChecked = ((-not [bool]$ms.CodexExtensionInstalled) -or $extNeedsUpg)
   }
 
   Set-ModularBadgeVisual $modBadge4 $modBadgeText4 ([bool]$ms.OpenClawInstalled)
@@ -5366,6 +5376,17 @@ function Invoke-StoreAppAction($App, [switch]$ForceReinstall) {
       $lnk = if ($desk) { Join-Path $desk ([string]$App.LaunchShortcut) } else { '' }
       if ($lnk -and (Test-Path -LiteralPath $lnk -PathType Leaf)) {
         try { Start-Process -FilePath $lnk | Out-Null; return } catch { }
+      }
+      if ([string]$App.Id -eq 'antigravity-suite') {
+        $msLaunch = Get-EmTroLyModularStatus
+        if ($msLaunch -and $msLaunch.AntigravityPath) {
+          foreach ($exeRel in @('Antigravity IDE.exe', 'Antigravity.exe')) {
+            $exeCand = Join-Path $msLaunch.AntigravityPath $exeRel
+            if (Test-Path -LiteralPath $exeCand -PathType Leaf) {
+              try { Start-Process -FilePath $exeCand -WorkingDirectory $msLaunch.AntigravityPath | Out-Null; return } catch { }
+            }
+          }
+        }
       }
     }
     if ($App.LaunchUrl) {

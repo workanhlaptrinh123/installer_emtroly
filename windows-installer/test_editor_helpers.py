@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -29,7 +30,7 @@ PWSH = _resolve_powershell()
 
 class EditorContractTests(unittest.TestCase):
     @unittest.skipUnless(os.name == 'nt', 'Requires Windows PowerShell and WScript.Shell')
-    def test_reuses_existing_antigravity_to_install_codex_extension_and_shortcut(self):
+    def test_reuses_existing_antigravity_without_reinstalling_and_installs_standard_codex_extension(self):
         with tempfile.TemporaryDirectory(prefix='emtroly-reuse-ide-') as temporary:
             temp = Path(temporary)
             staged = temp / 'install-antigravity-codex.ps1'
@@ -62,30 +63,34 @@ class EditorContractTests(unittest.TestCase):
 param($ModulePath, $RepairPath, $Directory)
 $ErrorActionPreference = 'Stop'
 $env:LOCALAPPDATA = Join-Path $Directory 'local'
+$env:EMTROLY_TEST_USERPROFILE = Join-Path $Directory 'home'
+$env:EMTROLY_TEST_APPDATA = Join-Path $Directory 'roaming'
 $env:TEMP = Join-Path $Directory 'temp'
 $env:TEST_DESKTOP = Join-Path $Directory 'desktop'
 $env:ProgramFiles = Join-Path $Directory 'progfiles'
 ${env:ProgramFiles(x86)} = ''
 $existingIde = Join-Path $env:LOCALAPPDATA 'Programs\Antigravity IDE'
-foreach ($p in @($env:TEMP, $env:TEST_DESKTOP, $env:ProgramFiles, (Join-Path $existingIde 'bin'), (Join-Path $existingIde 'resources\app'))) {
+foreach ($p in @($env:TEMP, $env:TEST_DESKTOP, $env:ProgramFiles, $env:EMTROLY_TEST_USERPROFILE, $env:EMTROLY_TEST_APPDATA, (Join-Path $existingIde 'bin'), (Join-Path $existingIde 'resources\app'))) {
   [void](New-Item -ItemType Directory -Force -Path $p)
 }
 [IO.File]::WriteAllText((Join-Path $existingIde 'Antigravity IDE.exe'), 'existing-ide-binary')
 [IO.File]::WriteAllText((Join-Path $existingIde 'bin\antigravity-ide.cmd'), '@echo off')
-[IO.File]::WriteAllText((Join-Path $existingIde 'resources\app\product.json'), '{"applicationName":"antigravity-ide","version":"1.109.2"}')
+[IO.File]::WriteAllText((Join-Path $existingIde 'resources\app\product.json'), '{"applicationName":"antigravity-ide","version":"1.109.2","ideVersion":"2.10.0","dataFolderName":".antigravity-ide"}')
 [IO.File]::WriteAllText((Join-Path $existingIde 'personal-marker.txt'), 'untouched')
 
 $global:fixtureRegistry = @()
 function global:Get-ItemProperty { param($Path, $ErrorAction) return $global:fixtureRegistry }
 function global:Start-Process {
   param($FilePath, $ArgumentList, $WindowStyle, [switch]$PassThru)
-  if ($FilePath -match 'antigravity-ide-setup\.exe$') { throw 'should-not-download-or-run-ide-installer' }
+  if ($FilePath -match 'antigravity-ide-setup\.exe$') { throw 'should-not-download-or-run-ide-installer-when-higher-version' }
   if ($FilePath -match 'cmd\.exe$') {
     if (-not $ArgumentList.Contains((Join-Path $existingIde 'bin\antigravity-ide.cmd'))) { throw 'did-not-use-existing-ide-cli' }
-    $ext = Join-Path $env:LOCALAPPDATA 'EmTroLy\Antigravity\Extensions\openai.chatgpt-26.51111.21308'
-    [void](New-Item -ItemType Directory -Force -Path (Join-Path $ext 'bin\windows-x86_64'))
+    if ($ArgumentList -match '--user-data-dir' -or $ArgumentList -match '--extensions-dir') { throw 'must-not-use-isolated-flags-on-extension-install' }
+    $ext = Join-Path $env:EMTROLY_TEST_USERPROFILE '.antigravity-ide\extensions\openai.chatgpt-26.51111.21308'
+    [void](New-Item -ItemType Directory -Force -Path (Join-Path $ext 'bin\windows-x86_64'), (Join-Path $ext 'out'))
     [IO.File]::WriteAllText((Join-Path $ext 'package.json'), '{"publisher":"openai","name":"chatgpt","version":"26.51111.21308"}')
     [IO.File]::WriteAllText((Join-Path $ext 'bin\windows-x86_64\codex.exe'), 'fixture')
+    [IO.File]::WriteAllText((Join-Path $ext 'out\extension.js'), 'const x = new DisposableStack();')
   }
   if ($FilePath -eq (Join-Path $existingIde 'Antigravity IDE.exe')) {
     [IO.File]::WriteAllText($env:EMTROLY_CODEX_ACTIVATION_MARKER, 'ok')
@@ -107,15 +112,19 @@ $status = Join-Path $Directory 'status.txt'
 if ([IO.File]::ReadAllText((Join-Path $existingIde 'personal-marker.txt')) -cne 'untouched') { throw 'existing-ide-modified' }
 $base = Join-Path $env:LOCALAPPDATA 'EmTroLy'
 if ([IO.File]::ReadAllText((Join-Path $base 'editor-app-path.txt')).Trim() -cne $existingIde) { throw 'wrong-recorded-app-path' }
-$lnk = Join-Path $env:TEST_DESKTOP 'EmTroLy - Antigravity.lnk'
-if (-not (Test-Path -LiteralPath $lnk)) { throw 'shortcut-missing' }
-$vbs = [IO.File]::ReadAllText((Join-Path $base 'launch-antigravity.vbs'), [Text.Encoding]::Unicode)
-if ($vbs -notmatch [regex]::Escape((Join-Path $existingIde 'Antigravity IDE.exe'))) { throw 'launcher-not-pointing-to-existing-ide' }
+$lnk = Join-Path $env:TEST_DESKTOP 'Antigravity IDE.lnk'
+if (-not (Test-Path -LiteralPath $lnk)) { throw 'standard-shortcut-missing' }
+if (Test-Path -LiteralPath (Join-Path $env:TEST_DESKTOP 'EmTroLy - Antigravity.lnk')) { throw 'isolated-shortcut-must-not-exist' }
+if (-not (Test-Path -LiteralPath (Join-Path $env:EMTROLY_TEST_USERPROFILE '.codex\config.toml'))) { throw 'standard-dot-codex-missing' }
 
-# Verify shortcut repair also works when reusing existing Antigravity IDE
+# Verify shortcut repair recreates standard Antigravity IDE.lnk directly pointing to Antigravity IDE.exe
 Remove-Item -LiteralPath $lnk -Force
 & $RepairPath
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $lnk)) { throw 'repair-failed-for-reused-ide' }
+$sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+if ((Get-Item -LiteralPath $sc.TargetPath).FullName -ine (Get-Item -LiteralPath (Join-Path $existingIde 'Antigravity IDE.exe')).FullName -or -not [string]::IsNullOrWhiteSpace([string]$sc.Arguments)) {
+  throw 'shortcut-not-pointing-directly-to-standard-exe'
+}
 """,
                 encoding='utf-8-sig',
             )
@@ -142,6 +151,96 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $lnk)) { throw 'repair-
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
+    @unittest.skipUnless(os.name == 'nt', 'Requires Windows PowerShell')
+    def test_upgrades_older_antigravity_in_place_and_skips_when_equal_or_higher(self):
+        with tempfile.TemporaryDirectory(prefix='emtroly-upg-ide-') as temporary:
+            temp = Path(temporary)
+            staged = temp / 'install-antigravity-codex.ps1'
+            text = MODULE.read_text(encoding='utf-8-sig')
+            text = text.replace("([Environment]::GetFolderPath('Desktop'))", '$env:TEST_DESKTOP')
+            text = text.replace(
+                'Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path -TimeoutSec 900',
+                "[IO.File]::WriteAllText($Path, 'fixture')",
+            )
+            digest = hashlib.sha256(b'fixture').hexdigest()
+            text, _ = re.subn(
+                r"(?m)^(\$(?:ide|extension)Hash = ')[0-9a-f]{64}'$",
+                lambda m: m.group(1) + digest + "'",
+                text,
+            )
+            staged.write_text(text, encoding='utf-8-sig')
+            shutil.copytree(ROOT / 'windows-installer/activation-probe', temp / 'activation-probe')
+
+            driver = temp / 'driver.ps1'
+            driver.write_text(
+                r"""
+param($ModulePath, $Directory)
+$ErrorActionPreference = 'Stop'
+$env:LOCALAPPDATA = Join-Path $Directory 'local'
+$env:EMTROLY_TEST_USERPROFILE = Join-Path $Directory 'home'
+$env:EMTROLY_TEST_APPDATA = Join-Path $Directory 'roaming'
+$env:TEMP = Join-Path $Directory 'temp'
+$env:TEST_DESKTOP = Join-Path $Directory 'desktop'
+$env:ProgramFiles = ''
+${env:ProgramFiles(x86)} = ''
+$ideDir = Join-Path $env:LOCALAPPDATA 'Programs\Antigravity IDE'
+foreach ($p in @($env:TEMP, $env:TEST_DESKTOP, $env:EMTROLY_TEST_USERPROFILE, $env:EMTROLY_TEST_APPDATA, (Join-Path $ideDir 'bin'), (Join-Path $ideDir 'resources\app'))) {
+  [void](New-Item -ItemType Directory -Force -Path $p)
+}
+# Seed older Antigravity IDE 2.7.0 (< 2.9.0) AND Marketplace Codex Extension 26.1120.50957 (> 26.51111.21308)
+[IO.File]::WriteAllText((Join-Path $ideDir 'Antigravity IDE.exe'), 'old-2.7.0')
+[IO.File]::WriteAllText((Join-Path $ideDir 'bin\antigravity-ide.cmd'), '@echo off')
+[IO.File]::WriteAllText((Join-Path $ideDir 'resources\app\product.json'), '{"applicationName":"antigravity-ide","version":"1.96.0","ideVersion":"2.7.0","dataFolderName":".antigravity-ide"}')
+
+$extHigher = Join-Path $env:EMTROLY_TEST_USERPROFILE '.antigravity-ide\extensions\openai.chatgpt-26.1120.50957'
+[void](New-Item -ItemType Directory -Force -Path (Join-Path $extHigher 'bin\windows-x86_64'), (Join-Path $extHigher 'out'))
+[IO.File]::WriteAllText((Join-Path $extHigher 'package.json'), '{"publisher":"openai","name":"chatgpt","version":"26.1120.50957"}')
+[IO.File]::WriteAllText((Join-Path $extHigher 'bin\windows-x86_64\codex.exe'), 'codex-26.1120')
+[IO.File]::WriteAllText((Join-Path $extHigher 'out\extension.js'), 'const s = new DisposableStack();')
+
+$global:setupCalls = 0
+$global:fixtureRegistry = @()
+function global:Get-ItemProperty { param($Path, $ErrorAction) return $global:fixtureRegistry }
+function global:Get-AuthenticodeSignature { param($LiteralPath) return @{ Status = 'Valid'; SignerCertificate = @{ Subject = 'CN=Google LLC' } } }
+function global:Start-Process {
+  param($FilePath, $ArgumentList, $WindowStyle, [switch]$PassThru)
+  if ($FilePath -match 'antigravity-ide-setup\.exe$') {
+    $global:setupCalls++
+    [IO.File]::WriteAllText((Join-Path $ideDir 'resources\app\product.json'), '{"applicationName":"antigravity-ide","version":"1.107.0","ideVersion":"2.9.0","dataFolderName":".antigravity-ide"}')
+  }
+  if ($FilePath -match 'cmd\.exe$' -and $ArgumentList -match '--install-extension') {
+    throw 'must-not-downgrade-higher-codex-extension-26.1120.50957'
+  }
+  $proc = [pscustomobject]@{ ExitCode = 0 }
+  $proc | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($Ms) return $true }
+  return $proc
+}
+
+$settings = [pscustomobject]@{
+  job_id = '0123456789abcdef0123456789abcdef'
+  base_url = 'https://codex.anhlaptrinh.vn/v1'
+  model = 'gpt-6.2-sol'
+  ai_api_key = 'sk-upgrade-fixture'
+}
+$status = Join-Path $Directory 'status.txt'
+& $ModulePath -Settings $settings -StatusFile $status
+if ($global:setupCalls -ne 1) { throw "expected-1-ide-upgrade-call-got-$global:setupCalls" }
+
+# Second run when IDE is now 2.9.0 -> must NOT invoke setup again!
+& $ModulePath -Settings $settings -StatusFile $status -AllowUpdateExisting
+if ($global:setupCalls -ne 1) { throw "expected-0-reinstall-when-already-2.9.0-got-$global:setupCalls" }
+""",
+                encoding='utf-8-sig',
+            )
+            shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+            res = subprocess.run(
+                [str(shell), '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(driver), '-ModulePath', str(staged), '-Directory', str(temp)],
+                capture_output=True,
+                text=True,
+                timeout=45,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
     def test_component_is_packaged_and_required_for_success(self):
         build = (ROOT / 'build-windows-installer.sh').read_text(encoding='utf-8')
         runner = (ROOT / 'windows-installer/run-native-install.ps1').read_text(encoding='utf-8')
@@ -157,90 +256,91 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $lnk)) { throw 'repair-
         self.assertIn('skip_editor = [bool]$existingEditorCheck.Checked', wizard)
         self.assertNotIn('OpenFileDialog', wizard)
 
-    def test_isolation_and_auth_are_explicit(self):
-        script = MODULE.read_text(encoding='utf-8')
-        for item in ('Antigravity\\UserData', 'Antigravity\\Extensions', "Join-Path $base 'Codex'",
-                     'CODEX_HOME', '--user-data-dir', '--extensions-dir',
-                     "'chatgpt.runCodexInWindowsSubsystemForLinux' = $false", 'requires_openai_auth = true',
-                     'Get-FileHash', 'Get-AuthenticodeSignature', "'editor-codex-probe-failed'",
-                     "'editor-activation-failed'"):
+    def test_standard_os_layout_and_auth_without_emtroly_isolation(self):
+        script = MODULE.read_text(encoding='utf-8-sig')
+        for item in (
+            "$ideVersion = '2.9.0'",
+            "Programs\\Antigravity IDE",
+            ".antigravity-ide\\extensions",
+            ".codex",
+            "'Antigravity IDE.lnk'",
+            "'chatgpt.runCodexInWindowsSubsystemForLinux'",
+            'requires_openai_auth = true',
+            'Get-FileHash',
+            'Get-AuthenticodeSignature',
+            "'editor-codex-probe-failed'",
+            "'editor-activation-failed'",
+            '/*__emtroly_disposable_polyfill__*/',
+        ):
             self.assertIn(item, script)
+        self.assertNotIn("'update.mode' = 'none'", script)
+        self.assertNotIn('launch-antigravity.vbs" =', script)
         self.assertNotIn('SetEnvironmentVariable(', script)
-        self.assertNotIn('~/.codex', script)
 
-    def test_shortcut_uses_ascii_name_and_repairs_existing_file(self):
-        script = MODULE.read_text(encoding='utf-8')
-        self.assertIn("'EmTroLy - Antigravity.lnk'", script)
-        self.assertIn("if (Test-Path -LiteralPath $shortcutPath) { Remove-Item -LiteralPath $shortcutPath -Force }", script)
-        self.assertIn('procEnv.Remove name', script)
-        self.assertNotIn('("ELECTRON_RUN_AS_NODE") = ""', script)
-        self.assertNotIn('("OPENAI_API_KEY") = ""', script)
-        self.assertNotIn('("VSCODE_IPC_HOOK_CLI") = ""', script)
-        self.assertNotIn('("NODE_OPTIONS") = ""', script)
-        self.assertIn('shell.CurrentDirectory', script)
-        self.assertIn('command = Chr(34)', script)
-        self.assertIn('shell.Run command, 1, False', script)
-        self.assertIn('$saved.TargetPath -ieq', script)
-        self.assertIn('$saved.WorkingDirectory -ieq $Root', script)
-        self.assertNotIn("throw 'editor-shortcut-exists'", script)
+    @unittest.skipUnless(shutil.which('node') and PWSH, 'Node.js and PowerShell are required')
+    def test_disposable_stack_polyfill_prevents_error_when_global_disposable_stack_missing(self):
+        with tempfile.TemporaryDirectory(prefix='emtroly-disposable-') as temporary:
+            temp = Path(temporary)
+            ext_dir = temp / 'extensions/openai.chatgpt-26.1120.50957'
+            (ext_dir / 'out').mkdir(parents=True)
+            ext_js = ext_dir / 'out/extension.js'
+            ext_js.write_text(
+                'function testUsing(i,l,o,n,u){if(i&&l===o){using p=n(u)}}\n'
+                'async function sendMessage(){'
+                '  const stack = new DisposableStack();'
+                '  const events = [];'
+                '  stack.defer(() => events.push("d1"));'
+                '  stack.use({ [Symbol.dispose](){ events.push("d2"); } });'
+                '  const moved = stack.move();'
+                '  moved.dispose();'
+                '  const astack = new AsyncDisposableStack();'
+                '  astack.defer(async () => { events.push("ad1"); });'
+                '  await astack.disposeAsync();'
+                '  return events.join(",");'
+                '}\n'
+                'module.exports = { testUsing, sendMessage };\n',
+                encoding='utf-8',
+            )
+            driver = temp / 'patch.ps1'
+            driver.write_text(
+                r"""
+param($ModulePath, $ExtRoot)
+$ErrorActionPreference = 'Stop'
+$tokens = $null; $parseErrors = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile($ModulePath, [ref]$tokens, [ref]$parseErrors)
+if ($parseErrors.Count) { throw 'parse-failed' }
+$fn = @($ast.FindAll({ param($item) $item -is [Management.Automation.Language.FunctionDefinitionAst] -and $item.Name -eq 'Repair-CodexExtensionCompatibility' }, $true))
+Invoke-Expression $fn[0].Extent.Text
+Repair-CodexExtensionCompatibility -ExtensionsRoot $ExtRoot
+""",
+                encoding='utf-8-sig',
+            )
+            res_ps = subprocess.run(
+                [PWSH, '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(driver), '-ModulePath', str(MODULE), '-ExtRoot', str(temp / 'extensions')],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(res_ps.returncode, 0, res_ps.stdout + res_ps.stderr)
 
-    def test_shortcut_repair_requires_a_complete_install(self):
-        script = REPAIR.read_text(encoding='utf-8')
-        for item in ('installer-codex-pending.json', 'Codex\\config.toml', 'Codex\\auth.json',
-                     'Antigravity\\UserData\\User\\settings.json', 'package.json',
-                     'bin\\windows-x86_64\\codex.exe', 'shell.CurrentDirectory = "$($appRoot.Replace',
-                     'procEnv.Remove name'):
-            self.assertIn(item, script)
-        self.assertNotIn('("ELECTRON_RUN_AS_NODE") = ""', script)
-
-    @unittest.skipUnless(os.name == 'nt', 'Requires Windows Script Host')
-    def test_vbs_launcher_removes_electron_run_as_node_instead_of_setting_empty_string(self):
-        cscript = Path(os.environ['SystemRoot']) / 'System32/cscript.exe'
-        for ps1_path in (MODULE, REPAIR):
-            source = ps1_path.read_text(encoding='utf-8')
-            match = re.search(r'\$script = @"\r?\n(.*?)\r?\n"@', source, re.DOTALL)
-            self.assertIsNotNone(match, f'Missing VBScript block in {ps1_path.name}')
-            with tempfile.TemporaryDirectory(prefix='emtroly-vbs-env-') as temporary:
-                vbs_body = re.sub(
-                    r'\$\(\$\w+\.Replace\([^\r\n]+?\)\)',
-                    lambda _: temporary.replace('"', '""'),
-                    match.group(1),
-                )
-                probe_call = (
-                    'Dim execObj\n'
-                    'Set execObj = shell.Exec("cmd.exe /d /c if defined ELECTRON_RUN_AS_NODE (exit 9) '
-                    'else if defined OPENAI_API_KEY (exit 8) '
-                    'else if defined VSCODE_IPC_HOOK_CLI (exit 7) '
-                    'else if defined NODE_OPTIONS (exit 6) '
-                    'else if defined VSCODE_DEV (exit 5) '
-                    'else (echo ENV_CLEAN)")\n'
-                    'WScript.Echo execObj.StdOut.ReadAll()\n'
-                    'Do While execObj.Status = 0\n'
-                    '  WScript.Sleep 10\n'
-                    'Loop\n'
-                    'WScript.Quit execObj.ExitCode'
-                )
-                self.assertIn('shell.Run command, 1, False', vbs_body)
-                vbs_probe = vbs_body.replace('shell.Run command, 1, False', probe_call)
-                vbs = Path(temporary) / 'probe.vbs'
-                vbs.write_text(vbs_probe, encoding='utf-16')
-                env = dict(
-                    os.environ,
-                    ELECTRON_RUN_AS_NODE='1',
-                    OPENAI_API_KEY='leak',
-                    VSCODE_IPC_HOOK_CLI='hook',
-                    NODE_OPTIONS='--inspect',
-                    VSCODE_DEV='1',
-                )
-                result = subprocess.run(
-                    [str(cscript), '//Nologo', str(vbs)],
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    timeout=15,
-                )
-                self.assertEqual(result.returncode, 0, f'{ps1_path.name}: {result.stdout}{result.stderr}')
-                self.assertIn('ENV_CLEAN', result.stdout)
+            # Simulate an older Electron/Node 22 host where DisposableStack & AsyncDisposableStack are undefined!
+            node_check = subprocess.run(
+                [
+                    'node',
+                    '-e',
+                    'delete globalThis.DisposableStack; delete globalThis.AsyncDisposableStack; '
+                    'const m = require(process.argv[1]); '
+                    'let uCalled = false; m.testUsing(true, 1, 1, () => ({ [Symbol.dispose](){ uCalled = true; } }), 0); '
+                    'if (!uCalled) process.exit(2); '
+                    'm.sendMessage().then(r => { console.log("RESULT=" + r); if (r !== "d2,d1,ad1") process.exit(3); });',
+                    str(ext_js),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(node_check.returncode, 0, node_check.stdout + node_check.stderr)
+            self.assertIn('RESULT=d2,d1,ad1', node_check.stdout)
 
     @unittest.skipUnless(shutil.which('node'), 'Node.js is unavailable')
     def test_activation_marker_requires_an_active_codex_sidebar(self):
@@ -252,10 +352,15 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $lnk)) { throw 'repair-
             (mock / 'index.js').write_text(
                 "exports.extensions={getExtension:()=>({activate:async()=>{}})};"
                 "exports.commands={getCommands:async()=>process.env.TEST_MISSING ? [] : ['chatgpt.openSidebar']};",
-                encoding='utf-8')
+                encoding='utf-8',
+            )
             marker = temp / 'success.txt'
-            environment = dict(os.environ, NODE_PATH=str(temp / 'node_modules'),
-                               EMTROLY_CODEX_ACTIVATION_MARKER=str(marker), TEST_MISSING='1')
+            environment = dict(
+                os.environ,
+                NODE_PATH=str(temp / 'node_modules'),
+                EMTROLY_CODEX_ACTIVATION_MARKER=str(marker),
+                TEST_MISSING='1',
+            )
             command = ['node', '-e', "require(process.argv[1]).run().catch(()=>process.exit(1))", str(probe)]
             failed = subprocess.run(command, env=environment, capture_output=True, timeout=30)
             self.assertNotEqual(failed.returncode, 0)
@@ -317,9 +422,12 @@ if (Test-GoogleAuthenticodeSignature -Path $source -ExpectedHash $hash) { throw 
 function global:Get-AuthenticodeSignature { param($LiteralPath) return @{ Status = 'Valid'; SignerCertificate = @{ Subject = 'CN=Not Google' } } }
 if (Test-GoogleAuthenticodeSignature -Path $source -ExpectedHash $hash) { throw 'non-google-file-accepted' }
 ''', encoding='utf-8')
-            result = subprocess.run([PWSH, '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(driver),
-                                     '-ModulePath', str(MODULE), '-Directory', str(temp)],
-                                    capture_output=True, text=True, timeout=30)
+            result = subprocess.run(
+                [PWSH, '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(driver), '-ModulePath', str(MODULE), '-Directory', str(temp)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_new_editor_preflight_distinguishes_installed_from_stale(self):
@@ -337,6 +445,7 @@ param($ModulePath, $Directory)
 $ErrorActionPreference = 'Stop'
 $env:OS = 'Windows_NT'
 $env:LOCALAPPDATA = Join-Path $Directory 'local'
+$env:EMTROLY_TEST_USERPROFILE = Join-Path $Directory 'home'
 $env:TEMP = $Directory
 $env:SystemRoot = [Environment]::GetEnvironmentVariable('SystemRoot')
 $env:TEST_DESKTOP = Join-Path $Directory 'desktop'
@@ -344,11 +453,11 @@ $env:ProgramFiles = ''
 ${env:ProgramFiles(x86)} = ''
 $old = Join-Path $env:LOCALAPPDATA 'Programs\Antigravity IDE'
 $selected = Join-Path $Directory 'existing\Antigravity IDE'
-foreach ($path in @($old, $env:TEST_DESKTOP, (Join-Path $selected 'bin'), (Join-Path $selected 'resources\app'))) { [void](New-Item -ItemType Directory -Force -Path $path) }
+foreach ($path in @($old, $env:TEST_DESKTOP, $env:EMTROLY_TEST_USERPROFILE, (Join-Path $selected 'bin'), (Join-Path $selected 'resources\app'))) { [void](New-Item -ItemType Directory -Force -Path $path) }
 [IO.File]::WriteAllText((Join-Path $old 'keep.txt'), 'keep')
 [IO.File]::WriteAllText((Join-Path $selected 'Antigravity IDE.exe'), 'fixture')
 [IO.File]::WriteAllText((Join-Path $selected 'bin\antigravity-ide.cmd'), 'fixture')
-[IO.File]::WriteAllText((Join-Path $selected 'resources\app\product.json'), '{"applicationName":"antigravity-ide","version":"1.107.0"}')
+[IO.File]::WriteAllText((Join-Path $selected 'resources\app\product.json'), '{"applicationName":"antigravity-ide","version":"1.107.0","ideVersion":"2.9.0"}')
 function global:Get-AuthenticodeSignature { param($LiteralPath) return @{ Status = 'Valid'; SignerCertificate = @{ Subject = 'CN=Google LLC' } } }
 function global:Get-ItemProperty { param($Path, $ErrorAction) return $global:fixtureRegistry }
 $settings = [pscustomobject]@{job_id='0123456789abcdef0123456789abcdef'; base_url='https://codex.anhlaptrinh.vn/v1'; ai_api_key='fixture'}
@@ -368,181 +477,14 @@ try { & $ModulePath -Settings $settings -StatusFile $status -CheckOnly; throw 'd
 $global:fixtureRegistry = @([pscustomobject]@{DisplayName='Antigravity IDE'; InstallLocation=''; DisplayIcon=''; UninstallString=''; PSChildName='fixture'})
 try { & $ModulePath -Settings $settings -StatusFile $status -CheckOnly; throw 'did-not-detect-ambiguous' } catch { if ($_.Exception.Message -ne 'editor-registry-ambiguous') { throw } }
 ''', encoding='utf-8-sig')
-            result = subprocess.run([PWSH, '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(driver),
-                                     '-ModulePath', str(module), '-Directory', str(temp)],
-                                    capture_output=True, text=True, timeout=30)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run(
+                [PWSH, '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(driver), '-ModulePath', str(module), '-Directory', str(temp)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + res_stderr if 'res_stderr' in locals() else result.stdout + result.stderr)
 
 
-@unittest.skipUnless(os.name == 'nt' and os.environ.get('GITHUB_ACTIONS') == 'true',
-                     'Requires a disposable Windows GitHub Actions runner')
-class EditorWindowsFixtureTests(unittest.TestCase):
-    def test_private_editor_install_with_mocked_downloads_and_processes(self):
-        with tempfile.TemporaryDirectory(prefix='emtroly editor ') as temporary:
-            temp = Path(temporary)
-            driver = temp / 'driver.ps1'
-            staged_module = temp / 'install-antigravity-codex.ps1'
-            module_source = MODULE.read_text(encoding='utf-8-sig')
-            transport = 'Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path -TimeoutSec 900'
-            self.assertEqual(module_source.count(transport), 1)
-            module_source = module_source.replace(transport, "[IO.File]::WriteAllText($Path, 'fixture')")
-            fixture_digest = hashlib.sha256(b'fixture').hexdigest()
-            module_source, count = re.subn(r"(?m)^(\$(?:ide|extension)Hash = ')[0-9a-f]{64}'$",
-                                           lambda match: match[1] + fixture_digest + "'", module_source)
-            self.assertEqual(count, 2)
-            staged_module.write_text(module_source, encoding='utf-8-sig')
-            shutil.copytree(ROOT / 'windows-installer/activation-probe', temp / 'activation-probe')
-            driver.write_text(r'''
-param($ModulePath, $Directory)
-$ErrorActionPreference = 'Stop'
-$env:LOCALAPPDATA = Join-Path $Directory 'Local AppData'
-$env:TEMP = Join-Path $Directory 'Temp Files'
-[void](New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA, $env:TEMP)
-$oldFolder = Join-Path $env:LOCALAPPDATA 'Programs\Antigravity IDE'
-[void](New-Item -ItemType Directory -Force -Path $oldFolder)
-[IO.File]::WriteAllText((Join-Path $oldFolder 'leftover.txt'), 'keep')
-$editorFolder = Join-Path $env:LOCALAPPDATA 'Different Location\Antigravity IDE'
-[void](New-Item -ItemType Directory -Force -Path (Join-Path $editorFolder 'bin'), (Join-Path $editorFolder 'resources\app'))
-[IO.File]::WriteAllText((Join-Path $editorFolder 'Antigravity IDE.exe'), 'fixture')
-[IO.File]::WriteAllText((Join-Path $editorFolder 'bin\antigravity-ide.cmd'), 'fixture')
-[IO.File]::WriteAllText((Join-Path $editorFolder 'resources\app\product.json'), '{"applicationName":"antigravity-ide","version":"1.107.0"}')
-$shortcutPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'EmTroLy - Antigravity.lnk'
-if (Test-Path -LiteralPath $shortcutPath) { throw 'fixture-shortcut-already-exists' }
-function global:Get-AuthenticodeSignature {
-  param($LiteralPath)
-  if ($LiteralPath -match 'Antigravity IDE\.exe$') { return @{ Status = 'NotSigned'; SignerCertificate = $null } }
-  return @{ Status = 'Valid'; SignerCertificate = @{ Subject = 'CN=Google LLC' } }
-}
-$global:fixtureRegistry = @()
-function global:Get-ItemProperty { param($Path, $ErrorAction) return $global:fixtureRegistry }
-function global:Start-Process {
-  param($FilePath, $ArgumentList, $WindowStyle, [switch]$PassThru)
-  if ($FilePath -match 'antigravity-ide-setup\.exe$') {
-    if ($ArgumentList -notmatch '/DIR="([^"]+)"') { throw 'no-install-directory' }
-    Copy-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'Different Location\Antigravity IDE') -Destination $Matches[1] -Recurse
-  } elseif ($env:CODEX_HOME -ne (Join-Path $env:LOCALAPPDATA 'EmTroLy\Codex')) { throw 'codex-home-not-isolated' }
-  if ($FilePath -match 'cmd\.exe$') {
-    if (-not $ArgumentList.Contains((Join-Path $env:LOCALAPPDATA 'EmTroLy\Antigravity\Extensions'))) { throw 'wrong-extension-directory' }
-    $extension = Join-Path $env:LOCALAPPDATA 'EmTroLy\Antigravity\Extensions\openai.chatgpt-fixture'
-    [void](New-Item -ItemType Directory -Force -Path (Join-Path $extension 'bin\windows-x86_64'))
-    [IO.File]::WriteAllText((Join-Path $extension 'package.json'), '{"publisher":"openai","name":"chatgpt","version":"26.51111.21308"}')
-    [IO.File]::WriteAllText((Join-Path $extension 'bin\windows-x86_64\codex.exe'), 'fixture')
-  }
-  if ($FilePath -match 'Antigravity IDE\.exe$') { [IO.File]::WriteAllText($env:EMTROLY_CODEX_ACTIVATION_MARKER, 'ok') }
-  $exitValue = if ($env:TEST_FAIL_CODEX -and $FilePath -match 'codex\.exe$') { 1 } else { 0 }
-  $process = [pscustomobject]@{ ExitCode = $exitValue }
-  $process | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($Milliseconds) return $true }
-  return $process
-}
-$settings = [pscustomobject]@{ job_id='0123456789abcdef0123456789abcdef'; base_url='https://codex.anhlaptrinh.vn/v1'; model='GPT-6.1-sol'; ai_api_key='fixture-secret-not-real' }
-$status = Join-Path $Directory 'status.txt'
-try {
-  $global:fixtureRegistry = @([pscustomobject]@{ DisplayName='Antigravity IDE'; InstallLocation=$oldFolder; DisplayIcon=''; UninstallString=''; PSChildName='fixture' })
-  & $ModulePath -Settings $settings -StatusFile $status -CheckOnly
-  if (-not (Test-Path -LiteralPath (Join-Path $oldFolder 'leftover.txt'))) { throw 'deleted-old-files' }
-  $global:fixtureRegistry = @([pscustomobject]@{ DisplayName='Antigravity IDE'; InstallLocation=$editorFolder; DisplayIcon=''; UninstallString=''; PSChildName='fixture' })
-  & $ModulePath -Settings $settings -StatusFile $status -CheckOnly
-  $global:fixtureRegistry = @([pscustomobject]@{ DisplayName='Antigravity IDE'; InstallLocation=''; DisplayIcon=''; UninstallString=''; PSChildName='fixture' })
-  try { & $ModulePath -Settings $settings -StatusFile $status -CheckOnly; throw 'ambiguous-not-detected' } catch {
-    if ($_.Exception.Message -ne 'editor-registry-ambiguous') { throw }
-  }
-  $global:fixtureRegistry = @()
-$partial = Join-Path $env:LOCALAPPDATA 'EmTroLy'
-[void](New-Item -ItemType Directory -Force -Path $partial)
-[IO.File]::WriteAllText((Join-Path $partial 'stale.txt'), 'partial-install')
-[IO.File]::WriteAllText((Join-Path $partial 'installer-job.txt'), 'fedcba9876543210fedcba9876543210')
-[void](New-Item -ItemType Directory -Force -Path (Join-Path $partial 'Codex'), (Join-Path $partial 'Antigravity\UserData\User'), (Join-Path $partial 'Antigravity\Extensions\openai.chatgpt-fixture\bin\windows-x86_64'))
-[IO.File]::WriteAllText((Join-Path $partial 'Codex\config.toml'), 'partial')
-[IO.File]::WriteAllText((Join-Path $partial 'Codex\auth.json'), '{}')
-[IO.File]::WriteAllText((Join-Path $partial 'Antigravity\UserData\User\settings.json'), '{}')
-[IO.File]::WriteAllText((Join-Path $partial 'launch-antigravity.vbs'), 'partial')
-[IO.File]::WriteAllText((Join-Path $partial 'Antigravity\Extensions\openai.chatgpt-fixture\package.json'), '{"publisher":"openai","name":"chatgpt","version":"26.51111.21308"}')
-[IO.File]::WriteAllText((Join-Path $partial 'Antigravity\Extensions\openai.chatgpt-fixture\bin\windows-x86_64\codex.exe'), 'fixture')
-$partialApp = Join-Path $env:LOCALAPPDATA 'Programs\EmTroLy-Antigravity-IDE-0123456789abcdef0123456789abcdef'
-[void](New-Item -ItemType Directory -Force -Path $partialApp)
-[IO.File]::WriteAllText((Join-Path $partialApp 'leftover.txt'), 'partial-app')
-  $env:TEST_FAIL_CODEX = '1'
-  try { & $ModulePath -Settings $settings -StatusFile $status; throw 'codex-failure-ignored' } catch {
-    if ($_.Exception.Message -ne 'editor-codex-probe-failed') { throw }
-  }
-$backups = @(Get-ChildItem -LiteralPath $env:LOCALAPPDATA -Directory -Filter 'EmTroLy.failed-*')
-if ($backups.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $backups[0].FullName 'stale.txt'))) { throw 'partial-editor-data-not-backed-up' }
-if (-not (Test-Path -LiteralPath (Join-Path $backups[0].FullName 'Programs\EmTroLy-Antigravity-IDE-0123456789abcdef0123456789abcdef\leftover.txt'))) { throw 'partial-editor-app-not-backed-up' }
-  $env:TEST_FAIL_CODEX = ''
-  [IO.File]::WriteAllBytes($shortcutPath, [byte[]](0..7))
-  & $ModulePath -Settings $settings -StatusFile $status
-  $base = Join-Path $env:LOCALAPPDATA 'EmTroLy'
-  $auth = Get-Content -LiteralPath (Join-Path $base 'Codex\auth.json') -Raw | ConvertFrom-Json
-  if ($auth.OPENAI_API_KEY -cne $settings.ai_api_key) { throw 'wrong-auth' }
-  if (-not (Test-Path -LiteralPath $shortcutPath)) { throw 'shortcut-missing' }
-  $savedShortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
-  if ($savedShortcut.TargetPath -ine (Join-Path $env:SystemRoot 'System32\wscript.exe') -or
-      $savedShortcut.Arguments -notmatch [regex]::Escape('launch-antigravity.vbs') -or
-      $savedShortcut.WorkingDirectory -ine (Join-Path $env:LOCALAPPDATA 'EmTroLy')) { throw 'shortcut-not-repaired' }
-  $launch = [IO.File]::ReadAllText((Join-Path $base 'launch-antigravity.vbs'), [Text.Encoding]::Unicode)
-  if ($launch -notmatch 'CODEX_HOME' -or $launch -notmatch '--extensions-dir') { throw 'bad-launcher' }
-  $settings.job_id = '11111111111111111111111111111111'
-  try { & $ModulePath -Settings $settings -StatusFile $status -CheckOnly; throw 'overwrite-accepted' } catch {
-    if ($_.Exception.Message -ne 'editor-data-exists') { throw }
-  }
-} finally {
-  if (Test-Path -LiteralPath $shortcutPath) { Remove-Item -LiteralPath $shortcutPath -Force }
-}
-''', encoding='utf-8-sig')
-            shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-            result = subprocess.run([str(shell), '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass',
-                                     '-File', str(driver), '-ModulePath', str(staged_module), '-Directory', str(temp)],
-                                    capture_output=True, text=True, timeout=60,
-                                    creationflags=subprocess.CREATE_NO_WINDOW)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_existing_install_repair_recreates_a_working_shortcut(self):
-        with tempfile.TemporaryDirectory(prefix='emtroly-repair ') as temporary:
-            temp = Path(temporary)
-            repair = temp / 'repair-antigravity-shortcut.ps1'
-            repair.write_text(REPAIR.read_text(encoding='utf-8-sig'), encoding='utf-8-sig')
-            driver = temp / 'driver.ps1'
-            driver.write_text(r'''
-param($RepairPath, $Directory)
-$ErrorActionPreference = 'Stop'
-$env:LOCALAPPDATA = Join-Path $Directory 'Local AppData'
-$env:TEMP = Join-Path $Directory 'Temp Files'
-[void](New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA, $env:TEMP)
-$base = Join-Path $env:LOCALAPPDATA 'EmTroLy'
-$app = Join-Path $env:LOCALAPPDATA 'Programs\EmTroLy-Antigravity-IDE-0123456789abcdef0123456789abcdef'
-$desktop = [Environment]::GetFolderPath('Desktop')
-[void](New-Item -ItemType Directory -Force -Path $desktop)
-$shortcutPath = Join-Path $desktop 'EmTroLy - Antigravity.lnk'
-if (Test-Path -LiteralPath $shortcutPath) { Remove-Item -LiteralPath $shortcutPath -Force }
-[void](New-Item -ItemType Directory -Force -Path (Join-Path $app 'bin'), (Join-Path $app 'resources\app'),
-  (Join-Path $base 'Codex'), (Join-Path $base 'Antigravity\UserData\User'),
-  (Join-Path $base 'Antigravity\Extensions\openai.chatgpt-fixture\bin\windows-x86_64'))
-[IO.File]::WriteAllText((Join-Path $base 'installer-job.txt'), '0123456789abcdef0123456789abcdef')
-[IO.File]::WriteAllText((Join-Path $base 'Codex\config.toml'), 'base_url = "https://codex.anhlaptrinh.vn/v1"`nrequires_openai_auth = true')
-[IO.File]::WriteAllText((Join-Path $base 'Codex\auth.json'), '{"OPENAI_API_KEY":"fixture-secret-not-real"}')
-[IO.File]::WriteAllText((Join-Path $base 'Antigravity\UserData\User\settings.json'), '{}')
-[IO.File]::WriteAllText((Join-Path $base 'Antigravity\Extensions\openai.chatgpt-fixture\package.json'), '{"publisher":"openai","name":"chatgpt","version":"26.51111.21308"}')
-[IO.File]::WriteAllText((Join-Path $base 'Antigravity\Extensions\openai.chatgpt-fixture\bin\windows-x86_64\codex.exe'), 'fixture')
-[IO.File]::WriteAllText((Join-Path $app 'Antigravity IDE.exe'), 'fixture')
-[IO.File]::WriteAllText((Join-Path $app 'bin\antigravity-ide.cmd'), 'fixture')
-[IO.File]::WriteAllText((Join-Path $app 'resources\app\product.json'), '{"applicationName":"antigravity-ide","version":"1.107.0"}')
-try {
-  & $RepairPath
-  if ($LASTEXITCODE -ne 0) { throw "repair-failed-$LASTEXITCODE" }
-  $saved = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
-  $wscript = Join-Path $env:SystemRoot 'System32\wscript.exe'
-  if ($saved.TargetPath -ine $wscript -or $saved.Arguments -notmatch 'launch-antigravity\.vbs' -or
-      $saved.WorkingDirectory -ine $base) { throw 'shortcut-not-repaired' }
-  $launch = [IO.File]::ReadAllText((Join-Path $base 'launch-antigravity.vbs'), [Text.Encoding]::Unicode)
-  if ($launch -notmatch [regex]::Escape((Join-Path $app 'Antigravity IDE.exe')) -or
-      $launch -notmatch [regex]::Escape($app) -or $launch -notmatch 'command = Chr\(34\)') { throw 'launcher-not-repaired' }
-} finally {
-  if (Test-Path -LiteralPath $shortcutPath) { Remove-Item -LiteralPath $shortcutPath -Force }
-}
-''', encoding='utf-8-sig')
-            shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-            result = subprocess.run([str(shell), '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass',
-                                     '-File', str(driver), '-RepairPath', str(repair), '-Directory', str(temp)],
-                                    capture_output=True, text=True, timeout=30,
-                                    creationflags=subprocess.CREATE_NO_WINDOW)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+if __name__ == '__main__':
+    unittest.main()

@@ -9,30 +9,36 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$ideVersion = '2.7.0'
-$ideUrl = 'https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/2.7.0-4507555968450560/windows-x64/Antigravity%20IDE.exe'
-$ideHash = '307c7a41b050ffe742fd4dd1045050df1464de219271f74b5f6c269e9e00c822'
+$ideVersion = '2.9.0'
+$ideUrl = 'https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/2.9.0-4671306730438656/windows-x64/Antigravity%20IDE.exe'
+$ideHash = '48d8281011643270ee4d19219c7bcbcf8c7bcf37b8f0c637493062a48de1e453'
 $extensionVersion = '26.51111.21308'
 $extensionUrl = 'https://open-vsx.org/api/openai/chatgpt/win32-x64/26.51111.21308/file/openai.chatgpt-26.51111.21308@win32-x64.vsix'
 $extensionHash = '5abdd18242a77e85e60b8b727231924c4cdf048fdf5c39079e5d811390c3fca8'
 $prebuiltExtensionUrl = "https://github.com/workanhlaptrinh123/installer_emtroly/releases/latest/download/codex-extension-$extensionVersion-win32-x64.vsix"
 $minIdeProductVersion = '1.107.0'
+
+$userProfileRoot = if ($env:EMTROLY_TEST_USERPROFILE) { $env:EMTROLY_TEST_USERPROFILE } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { [Environment]::GetFolderPath('UserProfile') }
+$appDataRoaming = if ($env:EMTROLY_TEST_APPDATA) { $env:EMTROLY_TEST_APPDATA } elseif ($env:APPDATA) { $env:APPDATA } else { Join-Path $userProfileRoot 'AppData\Roaming' }
 $base = Join-Path $env:LOCALAPPDATA 'EmTroLy'
-$userData = Join-Path $base 'Antigravity\UserData'
-$extensions = Join-Path $base 'Antigravity\Extensions'
 $codexHome = Join-Path $base 'Codex'
+$userCodexHome = Join-Path $userProfileRoot '.codex'
 $jobId = [string]$Settings.job_id
 if ($jobId -cnotmatch '^[a-f0-9]{32}$') { throw 'invalid-editor-job' }
 $receipt = Join-Path $base 'installer-job.txt'
-$resuming = $false
-$recoveryBackup = $null
-# A dedicated destination lets a retry reuse only the IDE installed by this job.
-$appDir = Join-Path $env:LOCALAPPDATA ('Programs\EmTroLy-Antigravity-IDE-' + $jobId)
+
+# Standard OS installation path (identical to manual user installation — NOT isolated inside EmTroLy)
+$appDir = Join-Path $env:LOCALAPPDATA 'Programs\Antigravity IDE'
 $editor = Join-Path $appDir 'Antigravity IDE.exe'
 $editorCli = Join-Path $appDir 'bin\antigravity-ide.cmd'
-$shortcutPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'EmTroLy - Antigravity.lnk'
+$extensions = Join-Path $userProfileRoot '.antigravity-ide\extensions'
+
+$desktopDir = ([Environment]::GetFolderPath('Desktop'))
+$shortcutPath = Join-Path $desktopDir 'Antigravity IDE.lnk'
+$legacyIsolatedShortcutPath = Join-Path $desktopDir 'EmTroLy - Antigravity.lnk'
 $programsFolder = if ($env:EMTROLY_TEST_PROGRAMS_DIR) { $env:EMTROLY_TEST_PROGRAMS_DIR } else { [Environment]::GetFolderPath('Programs') }
-$startMenuShortcutPath = if ($programsFolder) { Join-Path $programsFolder 'EmTroLy - Antigravity.lnk' } else { '' }
+$startMenuShortcutPath = if ($programsFolder) { Join-Path $programsFolder 'Antigravity IDE.lnk' } else { '' }
+$legacyStartMenuShortcutPath = if ($programsFolder) { Join-Path $programsFolder 'EmTroLy - Antigravity.lnk' } else { '' }
 $downloadDir = Join-Path $env:TEMP ('emtroly-editor-' + [guid]::NewGuid().ToString('N'))
 $activationProbe = Join-Path $PSScriptRoot 'activation-probe'
 $activationTest = Join-Path $activationProbe 'test.js'
@@ -93,7 +99,7 @@ function Get-VerifiedDownload([string]$Url, [string]$Path, [string]$Hash, [strin
     [Net.ServicePointManager]::Expect100Continue = $false
   }
   $label = if ($Url -match 'cli_windows_x64') { 'Antigravity runtime CLI' } elseif ($Url -match '\.vsix($|\?)') { 'Codex Extension' } else { 'Antigravity IDE' }
-  $knownTotalBytes = if ($Url -match 'cli_windows_x64') { 245461240L } elseif ($Url -match '\.vsix($|\?)') { 389000000L } else { 199649432L }
+  $knownTotalBytes = if ($Url -match 'cli_windows_x64') { 245461240L } elseif ($Url -match '\.vsix($|\?)') { 389000000L } else { 199687064L }
   $partPath = "$Path.part"
   if (Test-Path -LiteralPath $Path -PathType Leaf) { Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue }
   if (Test-Path -LiteralPath $partPath -PathType Leaf) { Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue }
@@ -176,7 +182,6 @@ function Get-VerifiedDownload([string]$Url, [string]$Path, [string]$Hash, [strin
       if ($inStream) { try { $inStream.Dispose() } catch { } }
       if ($resp) { try { $resp.Close() } catch { } }
 
-      # If Schannel failed after downloading >= 0 bytes, try Node OpenSSL ChaCha20 range resume FIRST if Node is installed on the machine
       if (-not $useLegacy) {
         $nodeHelper = $null
         $cmdN = @(Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1)
@@ -297,7 +302,6 @@ dlChunk(url0,startPos,1,0).then((ok)=>{if(ok==='OK')process.exit(0);process.exit
                   break
                 }
                 if ($curlRc -eq 0) {
-                  # Full file completed with wrong hash (corrupt bytes cached in part); reset part once
                   Remove-Item -LiteralPath $partPath -Force -ErrorAction SilentlyContinue
                   $stagnant++
                   continue
@@ -372,6 +376,47 @@ function Compare-EmTroLyVersion {
   return [string]::CompareOrdinal($a.Pre, $b.Pre)
 }
 
+function Normalize-CodexExtensionVersion([string]$Raw) {
+  $clean = ([string]$Raw).Trim().TrimStart('v', 'V')
+  $parts = @($clean -split '\.')
+  if ($parts.Count -ge 2) {
+    $minorInt = 0
+    if ([int]::TryParse($parts[1], [ref]$minorInt) -and $minorInt -ge 50101 -and $minorInt -le 51231) {
+      $parts[1] = [string]($minorInt - 50000)
+      return ($parts -join '.')
+    }
+  }
+  return $clean
+}
+
+function Compare-CodexExtensionVersion([string]$Current, [string]$Target) {
+  return (Compare-EmTroLyVersion -Current (Normalize-CodexExtensionVersion $Current) -Target (Normalize-CodexExtensionVersion $Target))
+}
+
+function Repair-CodexExtensionCompatibility([string]$ExtensionsRoot) {
+  if ([string]::IsNullOrWhiteSpace($ExtensionsRoot) -or -not (Test-Path -LiteralPath $ExtensionsRoot -PathType Container)) { return }
+  $polyfillBanner = '/*__emtroly_disposable_polyfill__*/'
+  $polyfillCode = $polyfillBanner + ';(function(g){if(!Symbol.dispose)Symbol.dispose=Symbol.for("nodejs.dispose");if(!Symbol.asyncDispose)Symbol.asyncDispose=Symbol.for("nodejs.asyncDispose");if(typeof g.SuppressedError==="undefined"){g.SuppressedError=class SuppressedError extends Error{constructor(e,s,m){super(m);this.name="SuppressedError";this.error=e;this.suppressed=s}}}if(typeof g.DisposableStack==="undefined"){g.DisposableStack=class DisposableStack{constructor(){this._s=[];this._d=false}get disposed(){return this._d}use(v){if(this._d)throw new ReferenceError("DisposableStack is disposed");if(v!=null){const f=v[Symbol.dispose];if(typeof f!=="function")throw new TypeError("Object is not disposable");this._s.push(()=>f.call(v))}return v}adopt(v,f){if(this._d)throw new ReferenceError("DisposableStack is disposed");if(typeof f!=="function")throw new TypeError("onDispose is not a function");this._s.push(()=>f(v));return v}defer(f){if(this._d)throw new ReferenceError("DisposableStack is disposed");if(typeof f!=="function")throw new TypeError("onDispose is not a function");this._s.push(()=>f())}move(){if(this._d)throw new ReferenceError("DisposableStack is disposed");const n=new g.DisposableStack();n._s=this._s;this._s=[];this._d=true;return n}dispose(){if(this._d)return;this._d=true;let e,h=false;while(this._s.length){const fn=this._s.pop();try{fn()}catch(err){e=h?new g.SuppressedError(err,e,"An error was suppressed during disposal"):err;h=true}}if(h)throw e}[Symbol.dispose](){this.dispose()}}}if(typeof g.AsyncDisposableStack==="undefined"){g.AsyncDisposableStack=class AsyncDisposableStack{constructor(){this._s=[];this._d=false}get disposed(){return this._d}use(v){if(this._d)throw new ReferenceError("AsyncDisposableStack is disposed");if(v!=null){const a=v[Symbol.asyncDispose],s=v[Symbol.dispose];if(typeof a==="function")this._s.push(()=>a.call(v));else if(typeof s==="function")this._s.push(()=>s.call(v));else throw new TypeError("Object is not async disposable")}return v}adopt(v,f){if(this._d)throw new ReferenceError("AsyncDisposableStack is disposed");if(typeof f!=="function")throw new TypeError("onDispose is not a function");this._s.push(()=>f(v));return v}defer(f){if(this._d)throw new ReferenceError("AsyncDisposableStack is disposed");if(typeof f!=="function")throw new TypeError("onDispose is not a function");this._s.push(()=>f())}move(){if(this._d)throw new ReferenceError("AsyncDisposableStack is disposed");const n=new g.AsyncDisposableStack();n._s=this._s;this._s=[];this._d=true;return n}async disposeAsync(){if(this._d)return;this._d=true;let e,h=false;while(this._s.length){const fn=this._s.pop();try{await fn()}catch(err){e=h?new g.SuppressedError(err,e,"An error was suppressed during disposal"):err;h=true}}if(h)throw e}[Symbol.asyncDispose](){return this.disposeAsync()}}}})(globalThis);'
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  foreach ($extDir in @(Get-ChildItem -LiteralPath $ExtensionsRoot -Directory -Filter 'openai.chatgpt-*' -ErrorAction SilentlyContinue)) {
+    $extJs = Join-Path $extDir.FullName 'out\extension.js'
+    if (-not (Test-Path -LiteralPath $extJs -PathType Leaf)) { continue }
+    try {
+      $raw = [IO.File]::ReadAllText($extJs, [System.Text.Encoding]::UTF8)
+      $patched = $raw
+      if ($patched.Contains('if(i&&l===o){using p=n(u)}}')) {
+        $patched = $patched.Replace('if(i&&l===o){using p=n(u)}}', 'if(i&&l===o){let p=n(u);p?.[Symbol.dispose]?.()}}')
+      }
+      if (-not $patched.StartsWith($polyfillBanner) -and ($patched.Contains('DisposableStack') -or $patched.Contains('Symbol.dispose'))) {
+        $patched = $polyfillCode + $patched
+      }
+      if ($patched -cne $raw) {
+        [IO.File]::WriteAllText($extJs, $patched, $utf8NoBom)
+      }
+    } catch { }
+  }
+}
+
 function Test-TrustedOpenVsxUrl {
   param([string]$Url = '', [bool]$AllowLoopback = $false)
   if ([string]::IsNullOrWhiteSpace($Url)) { return $false }
@@ -398,53 +443,48 @@ function Resolve-LatestCodexExtensionTarget {
   param([bool]$AllowRemote = $true)
   $customMetaUrl = if ($env:EMTROLY_CODEX_OPENVSX_URL) { $env:EMTROLY_CODEX_OPENVSX_URL.Trim() } else { '' }
   $skipRemote = (-not $AllowRemote) -or ($env:EMTROLY_SKIP_REMOTE_VERSION_CHECK -eq '1')
-  if ($skipRemote -and -not $customMetaUrl) {
-    return [pscustomobject]@{
-      Version        = $extensionVersion
-      Url            = $extensionUrl
-      Hash           = $extensionHash
-      RemoteResolved = $false
-    }
-  }
-  $metaUrl = if ($customMetaUrl) { $customMetaUrl } else { 'https://open-vsx.org/api/openai/chatgpt/win32-x64/latest' }
-  $allowLoopback = ($customMetaUrl -match '^http://127\.0\.0\.1:\d+')
-  if (-not (Test-TrustedOpenVsxUrl -Url $metaUrl -AllowLoopback $allowLoopback)) {
-    return [pscustomobject]@{ Version = $extensionVersion; Url = $extensionUrl; Hash = $extensionHash; RemoteResolved = $false }
-  }
-  try {
-    try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]3072 -bor [Net.SecurityProtocolType]12288 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
-    $meta = Invoke-RestMethod -UseBasicParsing -Method Get -Uri $metaUrl -TimeoutSec 8 -MaximumRedirection 3
-    $remoteVer = if ($meta -and $meta.version) { ([string]$meta.version).Trim() } else { '' }
-    $dlUrl = if ($meta -and $meta.files -and $meta.files.download) { ([string]$meta.files.download).Trim() } else { '' }
-    $shaUrl = if ($meta -and $meta.files -and $meta.files.sha256) { ([string]$meta.files.sha256).Trim() } else { '' }
-    if ($remoteVer -match '^\d+\.\d+\.\d+$' -and
-        (Compare-EmTroLyVersion -Current $remoteVer -Target $extensionVersion) -ge 0 -and
-        (Test-TrustedOpenVsxUrl -Url $dlUrl -AllowLoopback $allowLoopback) -and
-        (Test-TrustedOpenVsxUrl -Url $shaUrl -AllowLoopback $allowLoopback)) {
-      $shaResp = Invoke-WebRequest -UseBasicParsing -Method Get -Uri $shaUrl -TimeoutSec 8 -MaximumRedirection 3
-      $shaTxt = if ($shaResp.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($shaResp.Content) } else { [string]$shaResp.Content }
-      $mSha = [regex]::Match($shaTxt, '(?i)\b([a-f0-9]{64})\b')
-      if ($mSha.Success) {
-        return [pscustomobject]@{
-          Version        = $remoteVer
-          Url            = $dlUrl
-          Hash           = $mSha.Groups[1].Value.ToLowerInvariant()
-          RemoteResolved = $true
+  if ($customMetaUrl) {
+    $allowLoopback = ($customMetaUrl -match '^http://127\.0\.0\.1:\d+')
+    if (Test-TrustedOpenVsxUrl -Url $customMetaUrl -AllowLoopback $allowLoopback) {
+      try {
+        try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]3072 -bor [Net.SecurityProtocolType]12288 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
+        $meta = Invoke-RestMethod -UseBasicParsing -Method Get -Uri $customMetaUrl -TimeoutSec 8 -MaximumRedirection 3
+        $remoteVer = if ($meta -and $meta.version) { ([string]$meta.version).Trim() } else { '' }
+        $dlUrl = if ($meta -and $meta.files -and $meta.files.download) { ([string]$meta.files.download).Trim() } else { '' }
+        $shaUrl = if ($meta -and $meta.files -and $meta.files.sha256) { ([string]$meta.files.sha256).Trim() } else { '' }
+        if ($remoteVer -match '^\d+\.\d+\.\d+$' -and
+            (Compare-CodexExtensionVersion -Current $remoteVer -Target $extensionVersion) -ge 0 -and
+            (Test-TrustedOpenVsxUrl -Url $dlUrl -AllowLoopback $allowLoopback) -and
+            (Test-TrustedOpenVsxUrl -Url $shaUrl -AllowLoopback $allowLoopback)) {
+          $shaResp = Invoke-WebRequest -UseBasicParsing -Method Get -Uri $shaUrl -TimeoutSec 8 -MaximumRedirection 3
+          $shaTxt = if ($shaResp.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($shaResp.Content) } else { [string]$shaResp.Content }
+          $mSha = [regex]::Match($shaTxt, '(?i)\b([a-f0-9]{64})\b')
+          if ($mSha.Success) {
+            return [pscustomobject]@{
+              Version        = $remoteVer
+              Url            = $dlUrl
+              Hash           = $mSha.Groups[1].Value.ToLowerInvariant()
+              RemoteResolved = $true
+            }
+          }
         }
-      }
+      } catch { }
     }
-  } catch { }
-  $assetUrl = if ($env:EMTROLY_CODEX_PREBUILT_VSIX_URL) { $env:EMTROLY_CODEX_PREBUILT_VSIX_URL.Trim() } else { $prebuiltExtensionUrl }
-  $assetShaUrl = if ($env:EMTROLY_CODEX_PREBUILT_VSIX_SHA256_URL) { $env:EMTROLY_CODEX_PREBUILT_VSIX_SHA256_URL.Trim() } else { $assetUrl + '.sha256' }
-  if ((Test-TrustedCodexAssetUrl -Url $assetUrl) -and (Test-TrustedCodexAssetUrl -Url $assetShaUrl)) {
-    try {
-      $shaResp = Invoke-WebRequest -UseBasicParsing -Method Get -Uri $assetShaUrl -TimeoutSec 8 -MaximumRedirection 5
-      $shaTxt = if ($shaResp.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($shaResp.Content) } else { [string]$shaResp.Content }
-      $mSha = [regex]::Match($shaTxt, '(?i)\b([a-f0-9]{64})\b')
-      if ($mSha.Success) {
-        return [pscustomobject]@{ Version = $extensionVersion; Url = $assetUrl; Hash = $mSha.Groups[1].Value.ToLowerInvariant(); RemoteResolved = $true }
-      }
-    } catch { }
+  }
+  if (-not $skipRemote) {
+    $assetUrl = if ($env:EMTROLY_CODEX_PREBUILT_VSIX_URL) { $env:EMTROLY_CODEX_PREBUILT_VSIX_URL.Trim() } else { $prebuiltExtensionUrl }
+    $assetShaUrl = if ($env:EMTROLY_CODEX_PREBUILT_VSIX_SHA256_URL) { $env:EMTROLY_CODEX_PREBUILT_VSIX_SHA256_URL.Trim() } else { $assetUrl + '.sha256' }
+    if ((Test-TrustedCodexAssetUrl -Url $assetUrl) -and (Test-TrustedCodexAssetUrl -Url $assetShaUrl)) {
+      try {
+        try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]3072 -bor [Net.SecurityProtocolType]12288 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
+        $shaResp = Invoke-WebRequest -UseBasicParsing -Method Get -Uri $assetShaUrl -TimeoutSec 8 -MaximumRedirection 5
+        $shaTxt = if ($shaResp.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($shaResp.Content) } else { [string]$shaResp.Content }
+        $mSha = [regex]::Match($shaTxt, '(?i)\b([a-f0-9]{64})\b')
+        if ($mSha.Success) {
+          return [pscustomobject]@{ Version = $extensionVersion; Url = $assetUrl; Hash = $mSha.Groups[1].Value.ToLowerInvariant(); RemoteResolved = $true }
+        }
+      } catch { }
+    }
   }
   return [pscustomobject]@{
     Version        = $extensionVersion
@@ -459,11 +499,12 @@ function Install-AntigravityCliRuntime {
     [Parameter(Mandatory=$true)][string]$StagingDir,
     [switch]$PassThru
   )
-  if (-not $env:USERPROFILE) {
+  $homeProfile = if ($env:EMTROLY_TEST_USERPROFILE) { $env:EMTROLY_TEST_USERPROFILE } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { '' }
+  if (-not $homeProfile) {
     if ($PassThru) { return [pscustomobject]@{ Ready = $false; Skipped = $false; Version = ''; TargetVersion = '' } }
     return
   }
-  $geminiBinDir = Join-Path $env:USERPROFILE '.gemini\bin'
+  $geminiBinDir = Join-Path $homeProfile '.gemini\bin'
   $agyExe = Join-Path $geminiBinDir 'agy.exe'
   $agySidecar = Join-Path $geminiBinDir 'agy.version.json'
   $defaultReleaseBase = 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app'
@@ -490,7 +531,6 @@ function Install-AntigravityCliRuntime {
     }
   } catch { }
 
-  # Remove abandoned temp/lock artifacts that Antigravity's stalled 30s self-downloader may have left behind
   if (Test-Path -LiteralPath $geminiBinDir -PathType Container) {
     Remove-Item -LiteralPath (Join-Path $geminiBinDir '.agy-install.lock') -Force -ErrorAction SilentlyContinue
     foreach ($tmpOld in @(Get-ChildItem -LiteralPath $geminiBinDir -Filter 'agy.tmp.*' -Force -ErrorAction SilentlyContinue)) {
@@ -532,10 +572,10 @@ function Install-AntigravityCliRuntime {
 
   if ($alreadyReady) {
     $dispCliVer = if ($resolvedInstalledVer) { $resolvedInstalledVer } else { $targetVer }
-    Write-EditorStatus "✓ Antigravity Runtime CLI (agy.exe) đã ở phiên bản mới nhất (v$dispCliVer) — không cần tải lại."
+    Write-EditorStatus "✓ Antigravity Runtime CLI (agy.exe) đã ở phiên bản v$dispCliVer — giữ nguyên không tải lại."
   } else {
     [void][IO.Directory]::CreateDirectory($geminiBinDir)
-    Write-EditorStatus "Đang tải Antigravity runtime CLI v$targetVer (~234 MB) để mở Antigravity IDE không bị lỗi mạng..."
+    Write-EditorStatus "Đang tải Antigravity runtime CLI v$targetVer (~234 MB) để mở Antigravity IDE ổn định..."
     $stagedCli = Join-Path $StagingDir 'cli_windows_x64.exe'
     Get-VerifiedDownload -Url $targetUrl -Path $stagedCli -Hash $targetSha512 -Algorithm 'SHA512'
     if (Test-Path -LiteralPath $agyExe -PathType Leaf) {
@@ -621,12 +661,6 @@ function Get-EditorRegistryDirectories($Entry) {
   return @($directories | Where-Object { $_ } | Select-Object -Unique)
 }
 
-function Get-PrivateEditorAppDirectories {
-  $programsRoot = Join-Path $env:LOCALAPPDATA 'Programs'
-  if (-not (Test-Path -LiteralPath $programsRoot -PathType Container)) { return @() }
-  return @(Get-ChildItem -LiteralPath $programsRoot -Directory -Filter 'EmTroLy-Antigravity-IDE-*' -ErrorAction SilentlyContinue)
-}
-
 function Resolve-EditorBundle([string]$Root, [bool]$RequirePinnedVersion = $false) {
   if ([string]::IsNullOrWhiteSpace($Root) -or -not (Test-Path -LiteralPath $Root -PathType Container)) { return $null }
   $productPath = Join-Path $Root 'resources\app\product.json'
@@ -652,95 +686,155 @@ function Resolve-EditorBundle([string]$Root, [bool]$RequirePinnedVersion = $fals
     if ($product.applicationName -notin @('antigravity-ide', 'antigravity')) { return $null }
     if ([string]::IsNullOrWhiteSpace([string]$product.version)) { return $null }
     $ideVer = if ($product.PSObject.Properties['ideVersion']) { ([string]$product.ideVersion).Trim() } else { '' }
+    $dataFolder = if ($product.PSObject.Properties['dataFolderName'] -and -not [string]::IsNullOrWhiteSpace([string]$product.dataFolderName)) {
+      ([string]$product.dataFolderName).Trim()
+    } else {
+      '.antigravity-ide'
+    }
     if ($RequirePinnedVersion) {
-      $prodOk = (Compare-EmTroLyVersion -Current ([string]$product.version) -Target $minIdeProductVersion) -ge 0
-      $ideOk = (-not [string]::IsNullOrWhiteSpace($ideVer)) -and ((Compare-EmTroLyVersion -Current $ideVer -Target $ideVersion) -ge 0)
-      if (-not $prodOk -and -not $ideOk) { return $null }
+      if (-not [string]::IsNullOrWhiteSpace($ideVer)) {
+        if ((Compare-EmTroLyVersion -Current $ideVer -Target $ideVersion) -lt 0) { return $null }
+      } else {
+        if ((Compare-EmTroLyVersion -Current ([string]$product.version) -Target $minIdeProductVersion) -lt 0) { return $null }
+      }
     }
     return [pscustomobject]@{
-      AppDir     = $Root
-      Editor     = $matchedExe
-      EditorCli  = $matchedCli
-      Version    = [string]$product.version
-      IdeVersion = $ideVer
+      AppDir         = $Root
+      Editor         = $matchedExe
+      EditorCli      = $matchedCli
+      Version        = [string]$product.version
+      IdeVersion     = $ideVer
+      DataFolderName = $dataFolder
     }
   } catch {
     return $null
   }
 }
 
-function Test-EditorApplicationComplete([string]$Root) {
-  return ($null -ne (Resolve-EditorBundle -Root $Root -RequirePinnedVersion $true))
+function Compare-InstalledBundleAgainstTarget($Bundle) {
+  if (-not $Bundle) { return -1 }
+  if (-not [string]::IsNullOrWhiteSpace([string]$Bundle.IdeVersion)) {
+    return (Compare-EmTroLyVersion -Current ([string]$Bundle.IdeVersion) -Target $ideVersion)
+  }
+  return (Compare-EmTroLyVersion -Current ([string]$Bundle.Version) -Target $minIdeProductVersion)
 }
 
-function Test-EditorShortcutComplete([string]$Root, [string]$AppRoot) {
-  $candidateShortcuts = @($shortcutPath)
-  if ($startMenuShortcutPath) { $candidateShortcuts += $startMenuShortcutPath }
-  $existingShortcut = @($candidateShortcuts | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1)
-  if ($existingShortcut.Count -eq 0) { return $false }
-  try {
-    $bundle = Resolve-EditorBundle -Root $AppRoot
-    if (-not $bundle) { return $false }
-    $launchPath = Join-Path $Root 'launch-antigravity.vbs'
-    $launch = [IO.File]::ReadAllText($launchPath, [Text.Encoding]::Unicode)
-    if ($launch -notmatch [regex]::Escape($bundle.Editor) -or
-        $launch -notmatch 'CODEX_HOME' -or
-        $launch -notmatch 'procEnv\.Remove' -or
-        $launch -match 'ELECTRON_RUN_AS_NODE"\)\s*=\s*""' -or
-        $launch -notmatch '--user-data-dir' -or
-        $launch -notmatch '--extensions-dir') { return $false }
-    $shell = New-Object -ComObject WScript.Shell
-    $saved = $shell.CreateShortcut($existingShortcut[0])
-    return $saved.TargetPath -ieq (Join-Path $env:SystemRoot 'System32\wscript.exe') -and
-      $saved.Arguments -match [regex]::Escape($launchPath) -and
-      $saved.WorkingDirectory -ieq $Root
-  } catch {
-    return $false
+function Sync-StandardUserCodexAndEditorSettings {
+  param(
+    [Parameter(Mandatory=$true)][string]$ApiKey,
+    [Parameter(Mandatory=$true)][string]$Model
+  )
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  foreach ($dirTarget in @($codexHome, $userCodexHome)) {
+    if (-not (Test-Path -LiteralPath $dirTarget -PathType Container)) {
+      Set-PrivateDirectoryAcl $dirTarget
+    }
   }
-}
 
-function Test-EditorDataComplete([string]$Root) {
-  foreach ($relative in @('installer-job.txt', 'Codex\config.toml', 'Codex\auth.json',
-                           'Antigravity\UserData\User\settings.json', 'launch-antigravity.vbs')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $Root $relative) -PathType Leaf)) { return $false }
+  # Write EmTroLy Codex mirror for internal CLI/Auto-Heal shims
+  $mirrorToml = @"
+model_provider = "router"
+model = "$Model"
+model_context_window = 272000
+model_auto_compact_token_limit = 200000
+cli_auth_credentials_store = "file"
+
+[model_providers.router]
+name = "router"
+base_url = "https://codex.anhlaptrinh.vn/v1"
+wire_api = "responses"
+requires_openai_auth = true
+"@
+  [IO.File]::WriteAllText((Join-Path $codexHome 'config.toml'), $mirrorToml, $utf8NoBom)
+  [IO.File]::WriteAllText((Join-Path $codexHome 'auth.json'), (@{ OPENAI_API_KEY = $ApiKey } | ConvertTo-Json -Compress), $utf8NoBom)
+
+  # Sync standard ~/.codex/config.toml & auth.json while preserving user's existing projects & MCP servers
+  $userCfgPath = Join-Path $userCodexHome 'config.toml'
+  $existingRaw = if (Test-Path -LiteralPath $userCfgPath -PathType Leaf) { [IO.File]::ReadAllText($userCfgPath, [System.Text.Encoding]::UTF8) } else { '' }
+  $lines = @($existingRaw -split "\r?\n")
+  $topLines = New-Object System.Collections.Generic.List[string]
+  $sectionLines = New-Object System.Collections.Generic.List[string]
+  $inSection = $false
+  $skipRouterSection = $false
+  foreach ($line in $lines) {
+    if ($line -match '^\s*\[([^\]]+)\]\s*(?:#.*)?$') {
+      $inSection = $true
+      $secName = $Matches[1].Trim()
+      if ($secName -ieq 'model_providers.router') {
+        $skipRouterSection = $true
+        continue
+      }
+      $skipRouterSection = $false
+      [void]$sectionLines.Add($line)
+      continue
+    }
+    if (-not $inSection) {
+      if ($line -match '^\s*(model_provider|model|model_context_window|model_auto_compact_token_limit|cli_auth_credentials_store)\s*=') { continue }
+      [void]$topLines.Add($line)
+    } elseif (-not $skipRouterSection) {
+      [void]$sectionLines.Add($line)
+    }
   }
-  try {
-    $savedJob = [IO.File]::ReadAllText((Join-Path $Root 'installer-job.txt')).Trim()
-    if ($savedJob -notmatch '^[a-f0-9]{32}$') { return $false }
-    $config = [IO.File]::ReadAllText((Join-Path $Root 'Codex\config.toml'))
-    if ($config -notmatch 'base_url = "https://codex\.anhlaptrinh\.vn/v1"' -or
-        $config -notmatch 'requires_openai_auth = true') { return $false }
-    $auth = [IO.File]::ReadAllText((Join-Path $Root 'Codex\auth.json')) | ConvertFrom-Json
-    if ([string]::IsNullOrWhiteSpace([string]$auth.OPENAI_API_KEY)) { return $false }
-    [void]([IO.File]::ReadAllText((Join-Path $Root 'Antigravity\UserData\User\settings.json')) | ConvertFrom-Json)
-  } catch {
-    return $false
+  $outLines = New-Object System.Collections.Generic.List[string]
+  foreach ($hLine in @(
+    'model_provider = "router"',
+    "model = `"$Model`"",
+    'model_context_window = 272000',
+    'model_auto_compact_token_limit = 200000',
+    'cli_auth_credentials_store = "file"'
+  )) { [void]$outLines.Add($hLine) }
+  foreach ($tLine in $topLines) {
+    if (-not [string]::IsNullOrWhiteSpace($tLine)) { [void]$outLines.Add($tLine) }
   }
-  $extensionsRoot = Join-Path $Root 'Antigravity\Extensions'
-  $installed = @(Get-ChildItem -LiteralPath $extensionsRoot -Directory -Filter 'openai.chatgpt-*' -ErrorAction SilentlyContinue | Where-Object {
-    $manifest = Join-Path $_.FullName 'package.json'
-    if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { return $false }
+  while ($sectionLines.Count -gt 0 -and [string]::IsNullOrWhiteSpace($sectionLines[$sectionLines.Count - 1])) {
+    $sectionLines.RemoveAt($sectionLines.Count - 1)
+  }
+  if ($sectionLines.Count -gt 0) { [void]$outLines.Add('') }
+  foreach ($sLine in $sectionLines) { [void]$outLines.Add($sLine) }
+  [void]$outLines.Add('')
+  [void]$outLines.Add('[model_providers.router]')
+  [void]$outLines.Add('name = "router"')
+  [void]$outLines.Add('base_url = "https://codex.anhlaptrinh.vn/v1"')
+  [void]$outLines.Add('wire_api = "responses"')
+  [void]$outLines.Add('requires_openai_auth = true')
+  [IO.File]::WriteAllText($userCfgPath, (($outLines -join "`r`n") + "`r`n"), $utf8NoBom)
+
+  $userAuthPath = Join-Path $userCodexHome 'auth.json'
+  $authObj = [ordered]@{}
+  if (Test-Path -LiteralPath $userAuthPath -PathType Leaf) {
     try {
-      $package = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
-      return $package.publisher -eq 'openai' -and $package.name -eq 'chatgpt' -and
-        (Compare-EmTroLyVersion -Current ([string]$package.version) -Target $extensionVersion) -ge 0 -and
-        (Test-Path -LiteralPath (Join-Path $_.FullName 'bin\windows-x86_64\codex.exe') -PathType Leaf)
-    } catch {
-      return $false
+      $prevAuth = [IO.File]::ReadAllText($userAuthPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+      if ($prevAuth) {
+        foreach ($prop in $prevAuth.PSObject.Properties) {
+          if ($prop.Name -notin @('OPENAI_API_KEY', 'auth_mode', 'tokens', 'last_refresh')) {
+            $authObj[$prop.Name] = $prop.Value
+          }
+        }
+      }
+    } catch { }
+  }
+  $authObj['OPENAI_API_KEY'] = $ApiKey
+  [IO.File]::WriteAllText($userAuthPath, ($authObj | ConvertTo-Json -Compress), $utf8NoBom)
+
+  # Gently ensure Windows Codex runs natively (never locking update.mode or autoUpdate in standard Antigravity IDE!)
+  if ($appDataRoaming) {
+    $userSettDir = Join-Path $appDataRoaming 'Antigravity IDE\User'
+    [void][IO.Directory]::CreateDirectory($userSettDir)
+    $userSettFile = Join-Path $userSettDir 'settings.json'
+    $sMap = [ordered]@{}
+    if (Test-Path -LiteralPath $userSettFile -PathType Leaf) {
+      try {
+        $oldSett = [IO.File]::ReadAllText($userSettFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        if ($oldSett) {
+          foreach ($sp in $oldSett.PSObject.Properties) { $sMap[$sp.Name] = $sp.Value }
+        }
+      } catch { }
     }
-  })
-  if ($installed.Count -lt 1) { return $false }
-  $recordedAppFile = Join-Path $Root 'editor-app-path.txt'
-  if (Test-Path -LiteralPath $recordedAppFile -PathType Leaf) {
-    $recordedApp = ([IO.File]::ReadAllText($recordedAppFile)).Trim()
-    if ($recordedApp -and ($null -ne (Resolve-EditorBundle -Root $recordedApp)) -and (Test-EditorShortcutComplete $Root $recordedApp)) {
-      return $true
+    if (-not $sMap.Contains('chatgpt.runCodexInWindowsSubsystemForLinux')) {
+      $sMap['chatgpt.runCodexInWindowsSubsystemForLinux'] = $false
+      [IO.File]::WriteAllText($userSettFile, ($sMap | ConvertTo-Json -Depth 10), $utf8NoBom)
     }
   }
-  foreach ($app in @(Get-PrivateEditorAppDirectories)) {
-    if (Test-EditorApplicationComplete $app.FullName -and Test-EditorShortcutComplete $Root $app.FullName) { return $true }
-  }
-  return $false
 }
 
 function Test-GoogleAuthenticodeSignature([string]$Path, [string]$ExpectedHash, [switch]$AllowUnknownWithGoogleSigner) {
@@ -748,8 +842,6 @@ function Test-GoogleAuthenticodeSignature([string]$Path, [string]$ExpectedHash, 
   $subject = [string]$signature.SignerCertificate.Subject
   if ([string]::IsNullOrWhiteSpace($subject) -or $subject -notmatch '(?i)Google LLC') { return $false }
   if ($signature.Status -eq 'Valid') { return $true }
-  # Some Windows installations cannot build Google's certificate chain offline.
-  # The pinned hash limits this fallback to the exact official binary.
   if ($signature.Status -eq 'Unknown') {
     if ($ExpectedHash) {
       return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ieq $ExpectedHash
@@ -759,29 +851,22 @@ function Test-GoogleAuthenticodeSignature([string]$Path, [string]$ExpectedHash, 
   return $false
 }
 
-function Get-EditorRecoveryBackupPath {
-  if ($script:recoveryBackup) { return $script:recoveryBackup }
-  do {
-    $candidate = Join-Path (Split-Path -Parent $base) ('EmTroLy.failed-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-  } while (Test-Path -LiteralPath $candidate)
-  $script:recoveryBackup = $candidate
-  return $candidate
+function Test-EditorInstallation([string]$Editor) {
+  $checkDir = Split-Path -Parent $Editor
+  $checkBundle = Resolve-EditorBundle -Root $checkDir -RequirePinnedVersion $false
+  if (-not $checkBundle) { throw 'editor-cli-missing' }
+  $prodOk = (Compare-EmTroLyVersion -Current ([string]$checkBundle.Version) -Target $minIdeProductVersion) -ge 0
+  $ideOk = (-not [string]::IsNullOrWhiteSpace([string]$checkBundle.IdeVersion)) -and ((Compare-EmTroLyVersion -Current ([string]$checkBundle.IdeVersion) -Target $ideVersion) -ge 0)
+  if (-not $prodOk -and -not $ideOk) { throw 'editor-version-unsupported' }
 }
 
-function Move-EditorRecoveryItem([string]$Path, [string]$RelativePath) {
-  if (-not (Test-Path -LiteralPath $Path)) { return }
-  if ($CheckOnly) { return }
-  $backup = Get-EditorRecoveryBackupPath
-  $destination = Join-Path $backup $RelativePath
-  try {
-    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $destination))
-    Move-Item -LiteralPath $Path -Destination $destination -ErrorAction Stop
-  } catch {
-    throw 'editor-data-recovery-failed'
-  }
+function Get-EditorRegistryEntries {
+  $uninstallKeys = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
+  $userAppId = '{AA73B3E3-C6C8-45C8-B1DC-4AE56C751432}_is1'
+  $sysAppId = '{BEE6BE00-C896-407F-9BF9-C566EB74E37C}_is1'
+  Get-ItemProperty $uninstallKeys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^Antigravity IDE' -or $_.PSChildName -in @($userAppId, $sysAppId) }
 }
 
-$isModularUpdate = ([bool]$AllowUpdateExisting -or $ComponentMode -ne 'all')
 if ($ComponentMode -eq 'cli-runtime-only') {
   if ($env:OS -ne 'Windows_NT') { throw 'editor-windows-required' }
   if ($CheckOnly) { return }
@@ -793,76 +878,11 @@ if ($ComponentMode -eq 'cli-runtime-only') {
   }
   return
 }
+
 if (Test-Path -LiteralPath $base -PathType Leaf) { throw 'editor-data-exists' }
-if (Test-Path -LiteralPath $base -PathType Container) {
-  $savedJob = if (Test-Path -LiteralPath $receipt -PathType Leaf) { [IO.File]::ReadAllText($receipt) } else { '' }
-  if ($isModularUpdate) {
-    $resuming = $true
-  } elseif ($savedJob -ceq $jobId) {
-    $resuming = $true
-  } elseif (Test-EditorDataComplete -Root $base) {
-    throw 'editor-data-exists'
-  } elseif ($CheckOnly) {
-    return
-  } else {
-    $recoveryBackup = Get-EditorRecoveryBackupPath
-    try {
-      Move-Item -LiteralPath $base -Destination $recoveryBackup -ErrorAction Stop
-    } catch {
-      # Legacy EmTroLy\UI may be locked if launched from an older Desktop shortcut; move all editor items safely
-      $children = @(Get-ChildItem -LiteralPath $base -Force -ErrorAction SilentlyContinue)
-      $nonUi = @($children | Where-Object { $_.Name -ine 'UI' })
-      if ($children.Count -gt 0 -and ($children.Count -gt $nonUi.Count)) {
-        try {
-          [void][IO.Directory]::CreateDirectory($recoveryBackup)
-          foreach ($ch in $nonUi) {
-            Move-Item -LiteralPath $ch.FullName -Destination (Join-Path $recoveryBackup $ch.Name) -ErrorAction Stop
-          }
-        } catch {
-          throw 'editor-data-recovery-failed'
-        }
-      } else {
-        throw 'editor-data-recovery-failed'
-      }
-    }
-  }
-}
-
-$existingPrivateValidApp = $null
-foreach ($privateApp in @(Get-PrivateEditorAppDirectories)) {
-  $isCurrentApp = $privateApp.FullName.TrimEnd('\') -ieq $appDir.TrimEnd('\')
-  if ($isModularUpdate -and (Test-EditorApplicationComplete $privateApp.FullName)) {
-    if (-not $existingPrivateValidApp) { $existingPrivateValidApp = $privateApp.FullName }
-    continue
-  }
-  if ($resuming -and $isCurrentApp -and (Test-EditorApplicationComplete $privateApp.FullName)) { continue }
-  Move-EditorRecoveryItem -Path $privateApp.FullName -RelativePath ('Programs\' + $privateApp.Name)
-}
-
-function Test-EditorInstallation([string]$Editor) {
-  $appDir = Split-Path -Parent $Editor
-  $editorCli = Join-Path $appDir 'bin\antigravity-ide.cmd'
-  if (-not (Test-Path -LiteralPath $editor -PathType Leaf) -or -not (Test-Path -LiteralPath $editorCli -PathType Leaf)) { throw 'editor-cli-missing' }
-  $productPath = Join-Path $appDir 'resources\app\product.json'
-  if (-not (Test-Path -LiteralPath $productPath -PathType Leaf)) { throw 'editor-version-unsupported' }
-  $product = Get-Content -LiteralPath $productPath -Raw | ConvertFrom-Json
-  if ($product.applicationName -ne 'antigravity-ide') { throw 'editor-version-unsupported' }
-  $ideVer = if ($product.PSObject.Properties['ideVersion']) { ([string]$product.ideVersion).Trim() } else { '' }
-  $prodOk = (Compare-EmTroLyVersion -Current ([string]$product.version) -Target $minIdeProductVersion) -ge 0
-  $ideOk = (-not [string]::IsNullOrWhiteSpace($ideVer)) -and ((Compare-EmTroLyVersion -Current $ideVer -Target $ideVersion) -ge 0)
-  if (-not $prodOk -and -not $ideOk) { throw 'editor-version-unsupported' }
-}
-
-function Get-EditorRegistryEntries {
-  $uninstallKeys = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
-  $appId = '{AA73B3E3-C6C8-45C8-B1DC-4AE56C751432}_is1'
-  Get-ItemProperty $uninstallKeys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^Antigravity IDE' -or $_.PSChildName -eq $appId }
-}
-
 if ($env:OS -ne 'Windows_NT') { throw 'editor-windows-required' }
 if (([string]$Settings.base_url).TrimEnd('/') -cne 'https://codex.anhlaptrinh.vn/v1') { throw 'editor-provider-unsupported' }
 if ([string]::IsNullOrWhiteSpace([string]$Settings.ai_api_key)) { throw 'editor-api-key-missing' }
-if (-not (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\wscript.exe') -PathType Leaf)) { throw 'editor-desktop-missing' }
 if (-not (Test-Path -LiteralPath (Split-Path -Parent $shortcutPath) -PathType Container)) {
   if ($startMenuShortcutPath -and $env:EMTROLY_DISABLE_STARTMENU_FALLBACK -ne '1' -and (Test-Path -LiteralPath (Split-Path -Parent $startMenuShortcutPath) -PathType Container)) {
     $shortcutPath = $startMenuShortcutPath
@@ -870,21 +890,13 @@ if (-not (Test-Path -LiteralPath (Split-Path -Parent $shortcutPath) -PathType Co
     throw 'editor-desktop-missing'
   }
 }
-foreach ($path in @($editor, $editorCli, $userData, $extensions, $codexHome, $downloadDir, $base, $activationProbe, $activationTest)) { [void](Quote-Cmd $path) }
+foreach ($path in @($editor, $editorCli, $extensions, $codexHome, $userCodexHome, $downloadDir, $base, $activationProbe, $activationTest)) { [void](Quote-Cmd $path) }
 foreach ($file in @('test.js', 'extension.js', 'package.json')) {
   if (-not (Test-Path -LiteralPath (Join-Path $activationProbe $file) -PathType Leaf)) { throw 'editor-activation-missing' }
 }
+
+# 1. Smart detection of existing standard Antigravity IDE installation on the machine
 $reusedBundle = $null
-if ($isModularUpdate) {
-  $recordedAppFileExisting = Join-Path $base 'editor-app-path.txt'
-  if (Test-Path -LiteralPath $recordedAppFileExisting -PathType Leaf) {
-    $recAppDir = ([IO.File]::ReadAllText($recordedAppFileExisting)).Trim()
-    if ($recAppDir) { $reusedBundle = Resolve-EditorBundle -Root $recAppDir }
-  }
-  if (-not $reusedBundle -and $existingPrivateValidApp) {
-    $reusedBundle = Resolve-EditorBundle -Root $existingPrivateValidApp
-  }
-}
 foreach ($programDirectory in @((Join-Path $env:LOCALAPPDATA 'Programs'), $env:ProgramFiles, ${env:ProgramFiles(x86)})) {
   if ($reusedBundle) { break }
   if (-not $programDirectory) { continue }
@@ -892,7 +904,7 @@ foreach ($programDirectory in @((Join-Path $env:LOCALAPPDATA 'Programs'), $env:P
     $candidateDir = Join-Path $programDirectory $folderName
     foreach ($exeName in @('Antigravity IDE.exe', 'Antigravity.exe')) {
       if (Test-Path -LiteralPath (Join-Path $candidateDir $exeName) -PathType Leaf) {
-        $bundle = Resolve-EditorBundle -Root $candidateDir
+        $bundle = Resolve-EditorBundle -Root $candidateDir -RequirePinnedVersion $false
         if (-not $bundle) { throw 'editor-version-unsupported' }
         $reusedBundle = $bundle
         break
@@ -902,18 +914,18 @@ foreach ($programDirectory in @((Join-Path $env:LOCALAPPDATA 'Programs'), $env:P
   }
   if ($reusedBundle) { break }
 }
+
 $existing = @(Get-EditorRegistryEntries)
 foreach ($entry in $existing) {
   $directories = @(Get-EditorRegistryDirectories $entry)
   if ($directories.Count -eq 0 -and -not $reusedBundle) { throw 'editor-registry-ambiguous' }
   foreach ($directory in $directories) {
     $privatePrefix = (Join-Path $env:LOCALAPPDATA 'Programs\EmTroLy-Antigravity-IDE-').TrimEnd('\')
-    if ($directory.TrimEnd('\') -ieq $appDir.TrimEnd('\') -or
-        $directory.TrimEnd('\') -like ($privatePrefix + '*')) { continue }
+    if ($directory.TrimEnd('\') -like ($privatePrefix + '*')) { continue }
     foreach ($name in @('Antigravity IDE.exe', 'Antigravity.exe')) {
       if (Test-Path -LiteralPath (Join-Path $directory $name) -PathType Leaf) {
         if (-not $reusedBundle) {
-          $bundle = Resolve-EditorBundle -Root $directory
+          $bundle = Resolve-EditorBundle -Root $directory -RequirePinnedVersion $false
           if (-not $bundle) { throw 'editor-version-unsupported' }
           $reusedBundle = $bundle
         }
@@ -922,15 +934,29 @@ foreach ($entry in $existing) {
     }
   }
 }
-$reusingExistingEditor = ($null -ne $reusedBundle)
-if ($reusingExistingEditor) {
-  $appDir = $reusedBundle.AppDir
-  $editor = $reusedBundle.Editor
-  $editorCli = $reusedBundle.EditorCli
-  foreach ($reusedPath in @($appDir, $editor, $editorCli)) { [void](Quote-Cmd $reusedPath) }
+
+$ideAction = 'install'
+$ideCmp = -1
+if ($null -ne $reusedBundle) {
+  $ideCmp = Compare-InstalledBundleAgainstTarget $reusedBundle
+  if ($ideCmp -lt 0) {
+    $ideAction = 'upgrade'
+    # Upgrade in-place if under LOCALAPPDATA or user-writable; otherwise install user-level standard copy
+    if ($env:LOCALAPPDATA -and $reusedBundle.AppDir.StartsWith($env:LOCALAPPDATA, [StringComparison]::OrdinalIgnoreCase)) {
+      $appDir = $reusedBundle.AppDir
+    }
+  } else {
+    $ideAction = 'skip'
+    $appDir = $reusedBundle.AppDir
+    $editor = $reusedBundle.Editor
+    $editorCli = $reusedBundle.EditorCli
+    $extensions = Join-Path $userProfileRoot ($reusedBundle.DataFolderName + '\extensions')
+    foreach ($reusedPath in @($appDir, $editor, $editorCli, $extensions)) { [void](Quote-Cmd $reusedPath) }
+  }
 } elseif ($ComponentMode -eq 'extension-only') {
   throw 'editor-ide-missing'
 }
+
 if ($CheckOnly) { return }
 
 $oldCodexHome = $env:CODEX_HOME
@@ -939,94 +965,74 @@ $oldIpcHook = $env:VSCODE_IPC_HOOK_CLI
 $oldElectronNode = $env:ELECTRON_RUN_AS_NODE
 $oldNodeOptions = $env:NODE_OPTIONS
 $oldActivationMarker = $env:EMTROLY_CODEX_ACTIVATION_MARKER
+$oldUserProfileEnv = $env:USERPROFILE
+$oldAppDataEnv = $env:APPDATA
 try {
-  if ($recoveryBackup) { Write-EditorStatus 'Đã lưu thư mục Em Trợ Lý cài dở; tiếp tục cài Codex trên dữ liệu mới...' }
-  if (-not $resuming) {
-    if (Test-Path -LiteralPath $base -PathType Container) {
-      Set-PrivateDirectoryAcl $base
-    } else {
-      New-PrivateDirectory $base
-    }
-    [IO.File]::WriteAllText($receipt, $jobId)
+  if (Test-Path -LiteralPath $base -PathType Container) {
+    Set-PrivateDirectoryAcl $base
   } else {
-    if (-not (Test-Path -LiteralPath $base -PathType Container)) {
-      New-PrivateDirectory $base
-    } else {
-      Set-PrivateDirectoryAcl $base
-    }
-    if (-not (Test-Path -LiteralPath $receipt -PathType Leaf)) {
-      [IO.File]::WriteAllText($receipt, $jobId)
-    }
+    New-PrivateDirectory $base
   }
+  [IO.File]::WriteAllText($receipt, $jobId)
   New-PrivateDirectory $downloadDir
-  if ($reusingExistingEditor) {
-    $dispIde = if ($reusedBundle.PSObject.Properties['IdeVersion'] -and $reusedBundle.IdeVersion) {
-      "v$($reusedBundle.IdeVersion) ($($reusedBundle.Version))"
-    } elseif ($reusedBundle.PSObject.Properties['Version'] -and $reusedBundle.Version) {
-      "v$($reusedBundle.Version)"
+
+  if ($ideAction -eq 'skip') {
+    $dispIde = if ($reusedBundle.IdeVersion) { "v$($reusedBundle.IdeVersion)" } else { "v$($reusedBundle.Version)" }
+    if ($ideCmp -gt 0) {
+      Write-EditorStatus "✓ Antigravity IDE trên máy ($dispIde) cao hơn bản trong Em Trợ Lý (v$ideVersion) — giữ nguyên không cần nâng cấp."
     } else {
-      $ideVersion
+      Write-EditorStatus "✓ Antigravity IDE đã cài sẵn trên máy ($dispIde) — giữ nguyên không cài lại."
     }
-    Write-EditorStatus "✓ Antigravity IDE đã có phiên bản $dispIde — không cần tải lại bộ cài; đang đồng bộ cấu hình..."
   } else {
-    if (-not (Test-Path -LiteralPath $editor -PathType Leaf)) {
-      Write-EditorStatus 'Đang tải Antigravity IDE chính thức (khoảng 190 MB)...'
-      $setup = Join-Path $downloadDir 'antigravity-ide-setup.exe'
-      Get-VerifiedDownload -Url $ideUrl -Path $setup -Hash $ideHash
-      if (-not (Test-GoogleAuthenticodeSignature -Path $setup -ExpectedHash $ideHash)) { throw 'editor-installer-signature-invalid' }
-      Write-EditorStatus 'Đang cài Antigravity IDE...'
-      $setupArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /SP- /MERGETASKS="!runcode" /DIR=' + (Quote-Cmd $appDir)
-      if ((Invoke-HiddenProcess $setup $setupArgs 1200) -ne 0) { throw 'editor-install-failed' }
+    if ($ideAction -eq 'upgrade') {
+      $oldDisp = if ($reusedBundle.IdeVersion) { "v$($reusedBundle.IdeVersion)" } else { "v$($reusedBundle.Version)" }
+      Write-EditorStatus "Phát hiện Antigravity IDE $oldDisp cũ hơn bản v$ideVersion — đang tải bản nâng cấp chuẩn hệ điều hành..."
+    } else {
+      Write-EditorStatus "Đang tải Antigravity IDE v$ideVersion chuẩn chính thức (~190 MB)..."
     }
+    $setup = Join-Path $downloadDir 'antigravity-ide-setup.exe'
+    Get-VerifiedDownload -Url $ideUrl -Path $setup -Hash $ideHash
+    if (-not (Test-GoogleAuthenticodeSignature -Path $setup -ExpectedHash $ideHash)) { throw 'editor-installer-signature-invalid' }
+    $installMsg = if ($ideAction -eq 'upgrade') { "Đang nâng cấp Antigravity IDE lên v$ideVersion..." } else { "Đang cài đặt Antigravity IDE v$ideVersion (chuẩn như cài tay trên máy)..." }
+    Write-EditorStatus $installMsg
+    $setupArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /SP- /MERGETASKS="!runcode" /DIR=' + (Quote-Cmd $appDir)
+    if ((Invoke-HiddenProcess $setup $setupArgs 1200) -ne 0) { throw 'editor-install-failed' }
+    $installedBundle = Resolve-EditorBundle -Root $appDir -RequirePinnedVersion $false
+    if (-not $installedBundle) { throw 'editor-cli-missing' }
+    $editor = $installedBundle.Editor
+    $editorCli = $installedBundle.EditorCli
+    $extensions = Join-Path $userProfileRoot ($installedBundle.DataFolderName + '\extensions')
     Test-EditorInstallation $editor
   }
   [IO.File]::WriteAllText((Join-Path $base 'editor-app-path.txt'), $appDir, (New-Object Text.UTF8Encoding($false)))
 
-  # Pre-stage Antigravity runtime CLI (~/.gemini/bin/agy.exe) so opening Antigravity never stalls for 30s on storage.googleapis.com
+  # Clean up any legacy isolated EmTroLy shortcut/launcher so users always open standard Antigravity IDE
+  foreach ($legacySc in @($legacyIsolatedShortcutPath, $legacyStartMenuShortcutPath, (Join-Path $base 'launch-antigravity.vbs'))) {
+    if ($legacySc -and (Test-Path -LiteralPath $legacySc -PathType Leaf)) {
+      Remove-Item -LiteralPath $legacySc -Force -ErrorAction SilentlyContinue
+    }
+  }
+
+  # Pre-stage Antigravity runtime CLI (~/.gemini/bin/agy.exe)
   $spTestCmd = Get-Command Start-Process -ErrorAction SilentlyContinue
   $iwrTestCmd = Get-Command Invoke-WebRequest -ErrorAction SilentlyContinue
   $isMockedFixtureRun = ($spTestCmd -and $spTestCmd.CommandType -eq 'Function') -or ($iwrTestCmd -and $iwrTestCmd.CommandType -eq 'Function')
-  $agyExeCheck = if ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.gemini\bin\agy.exe' } else { '' }
+  $agyExeCheck = if ($userProfileRoot) { Join-Path $userProfileRoot '.gemini\bin\agy.exe' } else { '' }
   $skipAgyForExtOnly = ($ComponentMode -eq 'extension-only' -and $agyExeCheck -and (Test-Path -LiteralPath $agyExeCheck -PathType Leaf))
   $ideNeedsRuntimeCli = ($ComponentMode -eq 'all' -or $ComponentMode -eq 'ide-only')
   if (($ideNeedsRuntimeCli -or $env:EMTROLY_SKIP_AGY_CLI_PREFETCH -ne '1') -and -not $isMockedFixtureRun -and -not $skipAgyForExtOnly) {
     Install-AntigravityCliRuntime -StagingDir $downloadDir
   }
 
-  Write-EditorStatus 'Đang cấu hình khóa API cho Codex trong thư mục riêng của Em Trợ Lý…'
-  foreach ($folder in @($userData, $extensions, $codexHome)) { [void][IO.Directory]::CreateDirectory($folder) }
+  Write-EditorStatus 'Đang đồng bộ cấu hình Codex chuẩn hệ điều hành (~/.codex)...'
   $model = [string]$Settings.model
   if ($model -notmatch '^[A-Za-z0-9._-]+$') { throw 'editor-invalid-model' }
-  $config = @"
-model_provider = "router"
-model = "$model"
-model_context_window = 272000
-model_auto_compact_token_limit = 200000
-cli_auth_credentials_store = "file"
-
-[model_providers.router]
-name = "router"
-base_url = "https://codex.anhlaptrinh.vn/v1"
-wire_api = "responses"
-requires_openai_auth = true
-"@
-  [IO.File]::WriteAllText((Join-Path $codexHome 'config.toml'), $config, (New-Object Text.UTF8Encoding($false)))
-  $auth = @{ OPENAI_API_KEY = [string]$Settings.ai_api_key } | ConvertTo-Json -Compress
-  [IO.File]::WriteAllText((Join-Path $codexHome 'auth.json'), $auth, (New-Object Text.UTF8Encoding($false)))
-  $editorSettingsDir = Join-Path $userData 'User'
-  [void][IO.Directory]::CreateDirectory($editorSettingsDir)
-  $editorSettings = @{
-    'extensions.autoUpdate' = $false
-    'extensions.autoCheckUpdates' = $false
-    'extensions.ignoreRecommendations' = $true
-    'update.mode' = 'none'
-    'chatgpt.runCodexInWindowsSubsystemForLinux' = $false
-  } | ConvertTo-Json
-  [IO.File]::WriteAllText((Join-Path $editorSettingsDir 'settings.json'), $editorSettings, (New-Object Text.UTF8Encoding($false)))
+  Sync-StandardUserCodexAndEditorSettings -ApiKey ([string]$Settings.ai_api_key) -Model $model
+  [void][IO.Directory]::CreateDirectory($extensions)
 
   $vsix = ''
   if ($ComponentMode -ne 'ide-only') {
-    Write-EditorStatus 'Đang kiểm tra phiên bản mới nhất của Codex Extension...'
+    Write-EditorStatus 'Đang kiểm tra phiên bản Codex Extension trên máy...'
     $extTarget = Resolve-LatestCodexExtensionTarget -AllowRemote:(-not $isMockedFixtureRun)
     $targetExtVer = $extTarget.Version
     $targetExtUrl = $extTarget.Url
@@ -1047,21 +1053,22 @@ requires_openai_auth = true
           }
         } catch { }
       }
-    } | Where-Object { $null -ne $_ -and (Compare-EmTroLyVersion -Current $_.Version -Target $targetExtVer) -ge 0 })
+    } | Where-Object { $null -ne $_ -and (Compare-CodexExtensionVersion -Current $_.Version -Target $targetExtVer) -ge 0 })
 
     if ($existingExtMatches.Count -gt 0) {
       $newestMatch = $existingExtMatches[0]
       foreach ($mItem in $existingExtMatches) {
-        if ((Compare-EmTroLyVersion -Current $mItem.Version -Target $newestMatch.Version) -gt 0) {
+        if ((Compare-CodexExtensionVersion -Current $mItem.Version -Target $newestMatch.Version) -gt 0) {
           $newestMatch = $mItem
         }
       }
-      foreach ($otherExt in @(Get-ChildItem -LiteralPath $extensions -Directory -Filter 'openai.chatgpt-*' -ErrorAction SilentlyContinue)) {
-        if ($otherExt.FullName -cne $newestMatch.Dir) {
-          Remove-Item -LiteralPath $otherExt.FullName -Recurse -Force -ErrorAction SilentlyContinue
-        }
+      Repair-CodexExtensionCompatibility -ExtensionsRoot $extensions
+      $extCmp = Compare-CodexExtensionVersion -Current $newestMatch.Version -Target $targetExtVer
+      if ($extCmp -gt 0) {
+        Write-EditorStatus "✓ Codex Extension trên máy (v$($newestMatch.Version)) cao hơn bản trong Em Trợ Lý (v$targetExtVer) — giữ nguyên không nâng cấp."
+      } else {
+        Write-EditorStatus "✓ Codex Extension đã cài sẵn phiên bản v$($newestMatch.Version) — giữ nguyên không cài lại."
       }
-      Write-EditorStatus "✓ Codex Extension đã ở phiên bản mới nhất (v$($newestMatch.Version)) — không cần tải lại."
     } else {
       $vsix = Join-Path $base ('codex-' + $targetExtVer + '.vsix')
       if (-not (Test-Path -LiteralPath $vsix -PathType Leaf) -or (Get-FileHash -LiteralPath $vsix -Algorithm SHA256).Hash -ine $targetExtHash) {
@@ -1070,15 +1077,17 @@ requires_openai_auth = true
         Get-VerifiedDownload -Url $targetExtUrl -Path $part -Hash $targetExtHash
         Move-Item -LiteralPath $part -Destination $vsix -Force
       }
-      $env:CODEX_HOME = $codexHome
+      $env:USERPROFILE = $userProfileRoot
+      $env:APPDATA = $appDataRoaming
+      $env:CODEX_HOME = $userCodexHome
       $env:OPENAI_API_KEY = $null
       $env:VSCODE_IPC_HOOK_CLI = $null
       $env:ELECTRON_RUN_AS_NODE = $null
       $env:NODE_OPTIONS = $null
-      Write-EditorStatus "Đang cài Codex Extension v$targetExtVer vào thư mục riêng..."
+      Write-EditorStatus "Đang cài Codex Extension v$targetExtVer vào Antigravity IDE chuẩn..."
       $cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
       $extLog = Join-Path $downloadDir 'ext-install.log'
-      $cliArgs = '/d /v:off /s /c "chcp 65001 >nul && ' + (Quote-Cmd $editorCli) + ' --user-data-dir ' + (Quote-Cmd $userData) + ' --extensions-dir ' + (Quote-Cmd $extensions) + ' --install-extension ' + (Quote-Cmd $vsix) + ' --force --do-not-include-pack-dependencies > ' + (Quote-Cmd $extLog) + ' 2>&1"'
+      $cliArgs = '/d /v:off /s /c "chcp 65001 >nul && ' + (Quote-Cmd $editorCli) + ' --install-extension ' + (Quote-Cmd $vsix) + ' --force --do-not-include-pack-dependencies > ' + (Quote-Cmd $extLog) + ' 2>&1"'
       $extInstalledOk = $false
       for ($extAttempt = 1; $extAttempt -le 3; $extAttempt++) {
         if ((Invoke-HiddenProcess $cmd $cliArgs 900) -eq 0) {
@@ -1090,13 +1099,13 @@ requires_openai_auth = true
         }
       }
       if (-not $extInstalledOk) { throw 'editor-extension-install-failed' }
-      $installed = @(Get-ChildItem -LiteralPath $extensions -Directory -Filter 'openai.chatgpt-*' | Where-Object {
+      $installed = @(Get-ChildItem -LiteralPath $extensions -Directory -Filter 'openai.chatgpt-*' -ErrorAction SilentlyContinue | Where-Object {
         $manifest = Join-Path $_.FullName 'package.json'
         if (-not (Test-Path -LiteralPath $manifest)) { return $false }
         try {
           $package = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
           return $package.publisher -eq 'openai' -and $package.name -eq 'chatgpt' -and
-            (Compare-EmTroLyVersion -Current ([string]$package.version) -Target $targetExtVer) -ge 0
+            (Compare-CodexExtensionVersion -Current ([string]$package.version) -Target $targetExtVer) -ge 0
         } catch { return $false }
       })
       if ($installed.Count -lt 1) { throw 'editor-extension-verification-failed' }
@@ -1106,6 +1115,7 @@ requires_openai_auth = true
           Remove-Item -LiteralPath $allExtDir.FullName -Recurse -Force -ErrorAction SilentlyContinue
         }
       }
+      Repair-CodexExtensionCompatibility -ExtensionsRoot $extensions
       $codex = Join-Path $keepExt.FullName 'bin\windows-x86_64\codex.exe'
       if (-not (Test-Path -LiteralPath $codex -PathType Leaf)) { throw 'editor-codex-missing' }
 
@@ -1122,8 +1132,10 @@ requires_openai_auth = true
       }
       if (-not $codexProbeOk) { throw 'editor-codex-probe-failed' }
 
-      Write-EditorStatus 'Đang kiểm tra Codex Extension trong Antigravity IDE...'
+      Write-EditorStatus 'Đang kiểm tra kích hoạt Codex Extension trong Antigravity IDE...'
       $activationMarker = Join-Path $downloadDir 'activation.ok'
+      $probeUserData = Join-Path $downloadDir 'probe-userdata'
+      [void][IO.Directory]::CreateDirectory($probeUserData)
       $env:EMTROLY_CODEX_ACTIVATION_MARKER = $activationMarker
       $activationOk = $false
       $gpuFlagsList = @('--disable-gpu', '--disable-gpu --disable-software-rasterizer')
@@ -1131,7 +1143,7 @@ requires_openai_auth = true
         if (Test-Path -LiteralPath $activationMarker -PathType Leaf) {
           Remove-Item -LiteralPath $activationMarker -Force -ErrorAction SilentlyContinue
         }
-        $activationArgs = $gpuFlagsList[$actAttempt] + ' --skip-welcome --disable-workspace-trust --user-data-dir ' + (Quote-Cmd $userData) +
+        $activationArgs = $gpuFlagsList[$actAttempt] + ' --skip-welcome --disable-workspace-trust --user-data-dir ' + (Quote-Cmd $probeUserData) +
           ' --extensions-dir ' + (Quote-Cmd $extensions) + ' --extensionDevelopmentPath ' + (Quote-Cmd $activationProbe) +
           ' --extensionTestsPath ' + (Quote-Cmd $activationTest) + ' ' + (Quote-Cmd $downloadDir)
         if ((Invoke-HiddenProcess $editor $activationArgs 180) -eq 0 -and
@@ -1146,38 +1158,25 @@ requires_openai_auth = true
     }
   }
 
-  $hasInstalledCodexExt = @(Get-ChildItem -LiteralPath $extensions -Directory -Filter 'openai.chatgpt-*' -ErrorAction SilentlyContinue).Count -gt 0
-  if ($ComponentMode -ne 'ide-only' -or $hasInstalledCodexExt) {
-    $launchPath = Join-Path $base 'launch-antigravity.vbs'
-    $script = @"
-Option Explicit
-Dim shell, procEnv, name, command
-Set shell = CreateObject("WScript.Shell")
-Set procEnv = shell.Environment("PROCESS")
-procEnv("CODEX_HOME") = "$($codexHome.Replace('"','""'))"
-On Error Resume Next
-For Each name In Array("OPENAI_API_KEY", "VSCODE_IPC_HOOK_CLI", "ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "VSCODE_DEV")
-  procEnv.Remove name
-Next
-On Error GoTo 0
-shell.CurrentDirectory = "$($appDir.Replace('"','""'))"
-command = Chr(34) & "$($editor.Replace('"','""'))" & Chr(34) & _
-  " --user-data-dir " & Chr(34) & "$($userData.Replace('"','""'))" & Chr(34) & _
-  " --extensions-dir " & Chr(34) & "$($extensions.Replace('"','""'))" & Chr(34) & _
-  " --new-window"
-shell.Run command, 1, False
-Set procEnv = Nothing
-Set shell = Nothing
-"@
-    [IO.File]::WriteAllText($launchPath, $script, [Text.Encoding]::Unicode)
-    $shell = New-Object -ComObject WScript.Shell
-    $temporaryShortcut = Join-Path $downloadDir 'antigravity.lnk'
+  # Ensure standard OS Desktop shortcut 'Antigravity IDE.lnk' points directly to Antigravity IDE.exe (just like manual install)
+  $shell = New-Object -ComObject WScript.Shell
+  $shortcutValid = $false
+  if (Test-Path -LiteralPath $shortcutPath -PathType Leaf) {
+    try {
+      $existingSc = $shell.CreateShortcut($shortcutPath)
+      if ($existingSc.TargetPath -ieq $editor -and [string]::IsNullOrWhiteSpace([string]$existingSc.Arguments)) {
+        $shortcutValid = $true
+      }
+    } catch { }
+  }
+  if (-not $shortcutValid) {
+    $temporaryShortcut = Join-Path $downloadDir 'antigravity-ide.lnk'
     $shortcut = $shell.CreateShortcut($temporaryShortcut)
-    $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
-    $shortcut.Arguments = '//B //Nologo ' + (Quote-Cmd $launchPath)
-    $shortcut.WorkingDirectory = $base
+    $shortcut.TargetPath = $editor
+    $shortcut.Arguments = ''
+    $shortcut.WorkingDirectory = $appDir
     $shortcut.IconLocation = $editor + ',0'
-    $shortcut.Description = 'Em Trợ Lý - Antigravity IDE và Codex riêng'
+    $shortcut.Description = 'Antigravity IDE'
     $shortcut.Save()
     $shortcutMoved = $false
     for ($scTry = 1; $scTry -le 3; $scTry++) {
@@ -1200,10 +1199,13 @@ Set shell = Nothing
     }
     if (-not $shortcutMoved) { throw 'editor-shortcut-failed' }
     $saved = $shell.CreateShortcut($shortcutPath)
-    if ($saved.TargetPath -ine (Join-Path $env:SystemRoot 'System32\wscript.exe') -or
-        $saved.Arguments -cne ('//B //Nologo ' + (Quote-Cmd $launchPath)) -or
-        $saved.WorkingDirectory -ine $base) { throw 'editor-shortcut-failed' }
+    $savedTargetNorm = if ($saved.TargetPath -and (Test-Path -LiteralPath $saved.TargetPath)) { (Get-Item -LiteralPath $saved.TargetPath).FullName } else { [string]$saved.TargetPath }
+    $editorNorm = (Get-Item -LiteralPath $editor).FullName
+    $savedWorkNorm = if ($saved.WorkingDirectory -and (Test-Path -LiteralPath $saved.WorkingDirectory)) { (Get-Item -LiteralPath $saved.WorkingDirectory).FullName.TrimEnd('\') } else { ([string]$saved.WorkingDirectory).TrimEnd('\') }
+    $appDirNorm = (Get-Item -LiteralPath $appDir).FullName.TrimEnd('\')
+    if ($savedTargetNorm -ine $editorNorm -or $savedWorkNorm -ine $appDirNorm) { throw 'editor-shortcut-failed' }
   }
+
   if ($ComponentMode -ne 'ide-only' -and $vsix -and (Test-Path -LiteralPath $vsix -PathType Leaf)) {
     Remove-Item -LiteralPath $vsix -Force -ErrorAction SilentlyContinue
   }
@@ -1214,5 +1216,7 @@ Set shell = Nothing
   $env:ELECTRON_RUN_AS_NODE = $oldElectronNode
   $env:NODE_OPTIONS = $oldNodeOptions
   $env:EMTROLY_CODEX_ACTIVATION_MARKER = $oldActivationMarker
+  $env:USERPROFILE = $oldUserProfileEnv
+  $env:APPDATA = $oldAppDataEnv
   if (Test-Path -LiteralPath $downloadDir) { Remove-Item -LiteralPath $downloadDir -Recurse -Force -ErrorAction SilentlyContinue }
 }

@@ -1190,9 +1190,9 @@ requires_openai_auth = true
 
       $codexState = Find-EmTroLyCodexCli
       $repairScript = Join-Path $PayloadDir 'windows-installer\repair-antigravity-shortcut.ps1'
-      $shortcutPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'EmTroLy - Antigravity.lnk'
-      if ($codexState.Available -and $codexState.Source -eq 'emtroly' -and $env:LOCALAPPDATA -and (Test-Path -LiteralPath $repairScript -PathType Leaf)) {
-        Write-ManageStatus $StatusPath 'Đang đồng bộ khóa API, mô hình cho Codex CLI và kiểm tra Antigravity IDE...'
+      $shortcutPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Antigravity IDE.lnk'
+      if ($codexState.Available -and $codexState.Source -in @('emtroly', 'extension') -and $env:LOCALAPPDATA -and (Test-Path -LiteralPath $repairScript -PathType Leaf)) {
+        Write-ManageStatus $StatusPath 'Đang đồng bộ khóa API, mô hình cho Codex và kiểm tra Antigravity IDE chuẩn trên máy...'
         $emCodex = Join-Path $env:LOCALAPPDATA 'EmTroLy\Codex'
         [void][IO.Directory]::CreateDirectory($emCodex)
         $cfgToml = @"
@@ -1217,7 +1217,7 @@ requires_openai_auth = true
         $repRes = Invoke-SafeSubProcess -FilePath $psExe -ArgumentList @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $repairScript) -TimeoutSeconds 120
         $modVerifyQuick = if (Get-Command Get-EmTroLyModularStatus -ErrorAction SilentlyContinue) { Get-EmTroLyModularStatus } else { $null }
         $hasAgyRuntimeCli = $env:USERPROFILE -and (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.gemini\bin\agy.exe') -PathType Leaf) -and ((Get-Item -LiteralPath (Join-Path $env:USERPROFILE '.gemini\bin\agy.exe')).Length -gt 0)
-        $quickVerified = if ($modVerifyQuick) { ($modVerifyQuick.AntigravityInstalled -and $modVerifyQuick.CodexExtensionInstalled -and $hasAgyRuntimeCli) } else { ((Test-Path -LiteralPath $shortcutPath -PathType Leaf) -and $hasAgyRuntimeCli) }
+        $quickVerified = if ($modVerifyQuick) { ($modVerifyQuick.AntigravityInstalled -and (-not $modVerifyQuick.AntigravityNeedsUpgrade) -and $modVerifyQuick.CodexExtensionInstalled -and (-not $modVerifyQuick.CodexExtensionNeedsUpgrade) -and $hasAgyRuntimeCli) } else { ((Test-Path -LiteralPath $shortcutPath -PathType Leaf) -and $hasAgyRuntimeCli) }
         if ($repRes.ExitCode -eq 0 -and $quickVerified) {
           [void](Register-EmTroLyCodexCli -PayloadRoot $PayloadDir)
           if (Get-Command -Name 'Sync-EmTroLyAntigravityDefaultExtension' -ErrorAction Ignore) {
@@ -1226,12 +1226,12 @@ requires_openai_auth = true
           if (Get-Command Install-EmTroLyAppShortcut -ErrorAction SilentlyContinue) {
             try { [void](Install-EmTroLyAppShortcut -PayloadRoot $PayloadDir) } catch { }
           }
-          Write-ManageStatus $StatusPath 'Hoàn tất: Đã cập nhật cấu hình Codex CLI, đăng ký lệnh codex và khôi phục lối tắt Antigravity IDE!'
+          Write-ManageStatus $StatusPath 'Hoàn tất: Antigravity IDE, Codex Extension và Codex CLI đã sẵn sàng đúng chuẩn hệ điều hành!'
           exit 0
         }
       }
 
-      Write-ManageStatus $StatusPath 'Đang tải và cài đặt Antigravity IDE + Codex Extension riêng cho Em Trợ Lý...'
+      Write-ManageStatus $StatusPath 'Đang kiểm tra và cài đặt/nâng cấp Antigravity IDE + Codex Extension chuẩn trên máy...'
       $jobFile = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'EmTroLy\installer-job.txt' } else { '' }
       $jobId = if ($jobFile -and (Test-Path -LiteralPath $jobFile -PathType Leaf)) {
         ([IO.File]::ReadAllText($jobFile)).Trim()
@@ -1292,7 +1292,7 @@ try {
       if (Get-Command Install-EmTroLyAppShortcut -ErrorAction SilentlyContinue) {
         try { [void](Install-EmTroLyAppShortcut -PayloadRoot $PayloadDir) } catch { }
       }
-      Write-ManageStatus $StatusPath 'Hoàn tất: Đã cài đặt xong Antigravity IDE, Codex Extension và lệnh Codex CLI (lối tắt EmTroLy - Antigravity đã có trên Desktop)!'
+      Write-ManageStatus $StatusPath 'Hoàn tất: Đã cài đặt xong Antigravity IDE, Codex Extension và lệnh Codex CLI chuẩn hệ điều hành!'
       exit 0
     }
 
@@ -1398,15 +1398,31 @@ try {
     }
 
     if ($action -eq 'upgrade-openclaw') {
-      $state = Get-EmTroLyInstalledState
-      if (-not $state.OpenClawInstalled) { throw 'openclaw-not-installed' }
       $verInfo = if (Get-Command Get-EmTroLyOpenClawVersionInfo -ErrorAction SilentlyContinue) {
         Get-EmTroLyOpenClawVersionInfo -PayloadRoot $PayloadDir -OpenClawRoot $root
       } else { $null }
+      $state = Get-EmTroLyInstalledState
+      if (-not $state.OpenClawInstalled -and (-not $verInfo -or -not $verInfo.Installed)) { throw 'openclaw-not-installed' }
       $targetVer = if ($verInfo -and $verInfo.TargetVersion) { [string]$verInfo.TargetVersion } else { '2026.12.1' }
       $curVer = if ($verInfo -and $verInfo.InstalledVersion) { [string]$verInfo.InstalledVersion } else { '' }
+      if ($verInfo -and $verInfo.PSObject.Properties['IsHigherVersion'] -and $verInfo.IsHigherVersion) {
+        Write-ManageStatus $StatusPath "Hoàn tất: Phiên bản OpenClaw trên máy (v$curVer) cao hơn bản trong Em Trợ Lý (v$targetVer) — giữ nguyên không cần nâng cấp."
+        exit 0
+      }
       if ($verInfo -and $verInfo.IsUpToDate) {
-        Write-ManageStatus $StatusPath "Hoàn tất: Em Trợ Lý (OpenClaw) đã ở phiên bản mới nhất (v$curVer) — không cần nâng cấp."
+        Write-ManageStatus $StatusPath "Hoàn tất: Em Trợ Lý (OpenClaw) đã ở phiên bản v$curVer — giữ nguyên không cần nâng cấp."
+        exit 0
+      }
+      if (-not $state.OpenClawInstalled -and $verInfo -and $verInfo.PSObject.Properties['ExternalInstalled'] -and $verInfo.ExternalInstalled) {
+        Write-ManageStatus $StatusPath "Đang nâng cấp OpenClaw cài sẵn trên máy từ v$curVer lên v$targetVer..."
+        $npmUpCmd = ''
+        foreach ($npCand in @(Get-Command npm.cmd, npm -CommandType Application -ErrorAction SilentlyContinue)) {
+          if ($npCand.Source -and (Test-Path -LiteralPath $npCand.Source -PathType Leaf)) { $npmUpCmd = $npCand.Source; break }
+        }
+        if (-not $npmUpCmd) { throw 'npm-not-found' }
+        $gRes = Invoke-SafeSubProcess -FilePath $npmUpCmd -ArgumentList @('install', '-g', "openclaw@$targetVer", '--no-audit', '--no-fund') -TimeoutSeconds 600 -CloseStdin
+        if ($gRes.ExitCode -ne 0) { throw 'openclaw-upgrade-install-failed' }
+        Write-ManageStatus $StatusPath "Hoàn tất: Đã nâng cấp OpenClaw trên máy lên v$targetVer thành công (giữ nguyên dữ liệu sẵn có)!"
         exit 0
       }
 
