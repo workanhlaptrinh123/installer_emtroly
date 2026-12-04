@@ -1144,38 +1144,94 @@ def hyperframes_bin() -> list:
     return [find_bin("npx"), "--yes", "hyperframes@0.9.106"]
 
 
-_MOJIBAKE_RE = re.compile(r"(?:\u00e1\u00ba|\u00e1\u00bb|\u00c4\u2018|\u00c4\u0192|\u00c6\u00b0|\u00c6\u00a1|\u00c3\u0192|\u00c3\u201a|\u00c4\x90)")
+_MOJIBAKE_CONT = (
+    r"\u0080-\u00bf\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192"
+    r"\u02c6\u02dc\u2013\u2014\u2018-\u201e\u2020-\u2022\u2026\u2030\u2039\u203a\u20ac\u2122"
+)
+_MOJIBAKE_RE = re.compile(
+    rf"(?:[\u00c2-\u00cf][{_MOJIBAKE_CONT}]|[\u00e0-\u00ef][{_MOJIBAKE_CONT}]{{2}}|\u00f0[{_MOJIBAKE_CONT}]{{3}})"
+)
+
+
+def _char_to_cp1252_byte(ch: str) -> int | None:
+    code = ord(ch)
+    if code <= 0x7F:
+        return code
+    try:
+        return ch.encode("cp1252")[0]
+    except UnicodeEncodeError:
+        return code if code <= 0xFF else None
+
+
+def _is_valid_healed_codepoint(cp: int) -> bool:
+    if 0x0080 <= cp <= 0x02FF:
+        return True
+    if 0x1E00 <= cp <= 0x1EFF:
+        return True
+    if 0x2010 <= cp <= 0x27BF:
+        return True
+    if 0x1F300 <= cp <= 0x1FAFF:
+        return True
+    return False
+
+
+def _repair_mojibake_str(text: str) -> str:
+    """Heal single, double, or mixed CP1252/Latin-1 UTF-8 mojibake (including 2-byte '20 phÃºt')."""
+    if not text or not isinstance(text, str):
+        return text
+    cur = text
+    for _ in range(3):
+        if not _MOJIBAKE_RE.search(cur):
+            break
+        out: list[str] = []
+        n = len(cur)
+        i = 0
+        changed = False
+        while i < n:
+            b0 = _char_to_cp1252_byte(cur[i])
+            if b0 is None or b0 < 0xC2 or b0 > 0xF4:
+                out.append(cur[i])
+                i += 1
+                continue
+            seq_len = 2 if b0 <= 0xDF else (3 if b0 <= 0xEF else 4)
+            if i + seq_len <= n:
+                raw_bytes = [b0]
+                ok = True
+                for k in range(1, seq_len):
+                    bk = _char_to_cp1252_byte(cur[i + k])
+                    if bk is None or not (0x80 <= bk <= 0xBF):
+                        ok = False
+                        break
+                    raw_bytes.append(bk)
+                if ok:
+                    try:
+                        dec = bytes(raw_bytes).decode("utf-8")
+                        if len(dec) == 1 and _is_valid_healed_codepoint(ord(dec)):
+                            if cur[i : i + 2] in ("\u00c3\u201d", "\u00c2\u201d") and (
+                                i + 2 == n or not cur[i + 2].isalpha()
+                            ):
+                                if not _MOJIBAKE_RE.search(cur[:i] + cur[i + 2 :]):
+                                    out.append(cur[i])
+                                    i += 1
+                                    continue
+                            out.append(dec)
+                            i += seq_len
+                            changed = True
+                            continue
+                    except UnicodeDecodeError:
+                        pass
+            out.append(cur[i])
+            i += 1
+        if not changed:
+            break
+        cur = "".join(out)
+    return cur
 
 
 def _repair_mojibake_tree(obj):
     """Automatically heal Windows PowerShell CP1252/Latin-1 UTF-8 mojibake in script JSON strings."""
     if isinstance(obj, str):
-        cur = obj
-        for _ in range(2):
-            if not _MOJIBAKE_RE.search(cur):
-                break
-            buf = bytearray()
-            ok = True
-            for ch in cur:
-                try:
-                    buf.extend(ch.encode("cp1252"))
-                except UnicodeEncodeError:
-                    code = ord(ch)
-                    if code <= 0xFF:
-                        buf.append(code)
-                    else:
-                        ok = False
-                        break
-            if not ok:
-                break
-            try:
-                decoded = buf.decode("utf-8")
-            except UnicodeDecodeError:
-                break
-            if decoded == cur:
-                break
-            cur = decoded
-        return cur
+        return _repair_mojibake_str(obj)
     if isinstance(obj, list):
         return [_repair_mojibake_tree(x) for x in obj]
     if isinstance(obj, dict):
@@ -1183,9 +1239,40 @@ def _repair_mojibake_tree(obj):
     return obj
 
 
+def _find_encoding_defects(obj, prefix: str = "") -> list[str]:
+    """Detect replacement chars (\ufffd), C1 control chars, or unhealed mojibake before rendering."""
+    issues: list[str] = []
+    if isinstance(obj, str):
+        if "\ufffd" in obj or any(0x80 <= ord(c) <= 0x9F for c in obj):
+            issues.append(f"{prefix or 'text'}: chứa ký tự lỗi mã hóa ({obj[:48]!r})")
+        elif _MOJIBAKE_RE.search(obj) and not (
+            ("\u00c3\u201d" in obj or "\u00c2\u201d" in obj)
+            and not _MOJIBAKE_RE.search(obj.replace("\u00c3\u201d", "").replace("\u00c2\u201d", ""))
+        ):
+            issues.append(f"{prefix or 'text'}: nghi ngờ lỗi font/UTF-8 ({obj[:48]!r})")
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            issues.extend(_find_encoding_defects(item, f"{prefix}[{idx}]"))
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in ("image_prompt", "video", "local_video", "image", "pixabay_query", "pexels_query"):
+                continue
+            issues.extend(_find_encoding_defects(v, f"{prefix}.{k}" if prefix else str(k)))
+    return issues
+
+
 def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
     t0 = time.perf_counter()
-    script = _repair_mojibake_tree(json.loads(script_path.read_text(encoding="utf-8-sig")))
+    raw_loaded = json.loads(script_path.read_text(encoding="utf-8-sig"))
+    script = _repair_mojibake_tree(raw_loaded)
+    if script != raw_loaded:
+        try:
+            script_path.write_text(json.dumps(script, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+    enc_defects = _find_encoding_defects(script)
+    if enc_defects and not review_only:
+        raise ValueError("Phát hiện lỗi mã hóa chữ tiếng Việt trong kịch bản: " + "; ".join(enc_defects[:3]))
     job_id = re.sub(r"[^a-z0-9-]+", "-", str(script.get("job_id") or f"reel-{int(time.time())}").lower()).strip("-")
     version = str(script.get("version") or "v1").strip()
     title = str(script.get("title") or job_id).strip()
@@ -1399,10 +1486,10 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
         (ws / "index.html").write_text(rendered_html, encoding="utf-8")
 
     if review_only:
-        lint_ok = True
-        lint_detail = ""
+        lint_ok = not bool(enc_defects)
+        lint_detail = "; ".join(enc_defects[:3]) if enc_defects else ""
         review_frames = []
-        warnings = []
+        warnings = [f"Lỗi mã hóa chữ tiếng Việt: {d}" for d in enc_defects]
         word_count = len([w_tok for w_tok in full_text.split() if w_tok.strip()])
         wps = round(word_count / max(0.5, audio_dur), 2)
         target_dur = float(script.get("target_duration") or 0.0)
@@ -1419,7 +1506,7 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
             try:
                 hf = hyperframes_bin()
                 r_lint = subprocess.run(hf + ["lint"], cwd=str(ws), capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
-                lint_ok = r_lint.returncode == 0
+                lint_ok = lint_ok and (r_lint.returncode == 0)
                 if not lint_ok:
                     lint_detail = (r_lint.stderr or r_lint.stdout or "")[-400:].strip()
                     warnings.append(f"HyperFrames lint cảnh báo: {lint_detail}")

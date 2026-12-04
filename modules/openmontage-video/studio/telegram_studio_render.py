@@ -57,6 +57,79 @@ PRONUNCIATION_MAP = [
     (r"\bAPI\b", "ây pi ai"),
 ]
 
+_MOJIBAKE_CONT = (
+    r"\u0080-\u00bf\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192"
+    r"\u02c6\u02dc\u2013\u2014\u2018-\u201e\u2020-\u2022\u2026\u2030\u2039\u203a\u20ac\u2122"
+)
+_MOJIBAKE_RE = re.compile(
+    rf"(?:[\u00c2-\u00cf][{_MOJIBAKE_CONT}]|[\u00e0-\u00ef][{_MOJIBAKE_CONT}]{{2}}|\u00f0[{_MOJIBAKE_CONT}]{{3}})"
+)
+
+
+def _char_to_cp1252_byte(ch: str) -> int | None:
+    code = ord(ch)
+    if code <= 0x7F:
+        return code
+    try:
+        return ch.encode("cp1252")[0]
+    except UnicodeEncodeError:
+        return code if code <= 0xFF else None
+
+
+def _is_valid_healed_cp(cp: int) -> bool:
+    return (0x0080 <= cp <= 0x02FF) or (0x1E00 <= cp <= 0x1EFF) or (0x2010 <= cp <= 0x27BF) or (0x1F300 <= cp <= 0x1FAFF)
+
+
+def repair_mojibake_tree(obj):
+    if isinstance(obj, str):
+        cur = obj
+        for _ in range(3):
+            if not _MOJIBAKE_RE.search(cur):
+                break
+            out, n, i, changed = [], len(cur), 0, False
+            while i < n:
+                b0 = _char_to_cp1252_byte(cur[i])
+                if b0 is None or b0 < 0xC2 or b0 > 0xF4:
+                    out.append(cur[i])
+                    i += 1
+                    continue
+                seq_len = 2 if b0 <= 0xDF else (3 if b0 <= 0xEF else 4)
+                if i + seq_len <= n:
+                    raw = [b0]
+                    ok = True
+                    for k in range(1, seq_len):
+                        bk = _char_to_cp1252_byte(cur[i + k])
+                        if bk is None or not (0x80 <= bk <= 0xBF):
+                            ok = False
+                            break
+                        raw.append(bk)
+                    if ok:
+                        try:
+                            dec = bytes(raw).decode("utf-8")
+                            if len(dec) == 1 and _is_valid_healed_cp(ord(dec)):
+                                if cur[i : i + 2] in ("\u00c3\u201d", "\u00c2\u201d") and (i + 2 == n or not cur[i + 2].isalpha()):
+                                    if not _MOJIBAKE_RE.search(cur[:i] + cur[i + 2 :]):
+                                        out.append(cur[i])
+                                        i += 1
+                                        continue
+                                out.append(dec)
+                                i += seq_len
+                                changed = True
+                                continue
+                        except UnicodeDecodeError:
+                            pass
+                out.append(cur[i])
+                i += 1
+            if not changed:
+                break
+            cur = "".join(out)
+        return cur
+    if isinstance(obj, list):
+        return [repair_mojibake_tree(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: repair_mojibake_tree(v) for k, v in obj.items()}
+    return obj
+
 
 def default_om_root() -> Path:
     local_app = os.environ.get("LOCALAPPDATA", "").strip()
@@ -691,6 +764,7 @@ def run_studio_job(
         os.replace(tmp, status_file)
 
     write_status("running", stage="planning")
+    prompt = repair_mojibake_tree(prompt)
     clean_topic, requested_dur, aspect = parse_brief_options(prompt)
     resolution = "1080x1920" if aspect == "9:16" else "1920x1080"
 
@@ -715,7 +789,7 @@ def run_studio_job(
     audio_dir.mkdir(parents=True, exist_ok=True)
 
     # AI Storyboard + parallel Hero Visual + Per-Scene Piper Quang Huy TTS
-    plan_data = plan_studio_storyboard(om_root, clean_topic, requested_dur, aspect)
+    plan_data = repair_mojibake_tree(plan_studio_storyboard(om_root, clean_topic, requested_dur, aspect))
     narrations = plan_data["narrations"]
 
     write_status("running", stage="assets")

@@ -13,6 +13,12 @@ from typing import Any
 
 from runtime import RuntimePaths, runtime_from_env
 
+try:
+    from make_reel import _repair_mojibake_tree
+except Exception:
+    def _repair_mojibake_tree(obj):  # type: ignore[misc]
+        return obj
+
 
 STATUSES = ("QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED")
 
@@ -61,6 +67,7 @@ class JobQueue:
             con.execute("CREATE INDEX IF NOT EXISTS jobs_status_idx ON jobs(status, created_at)")
 
     def submit(self, payload: dict[str, Any], job_key: str | None = None) -> dict[str, Any]:
+        payload = _repair_mojibake_tree(payload)
         now = time.time()
         key = job_key or str(payload.get("job_id") or "").strip() or str(uuid.uuid4())
         job_id = str(uuid.uuid4())
@@ -151,7 +158,13 @@ def main() -> int:
     if args.command == "submit":
         if not args.payload:
             parser.error("submit requires --payload JSON")
-        payload = json.loads(args.payload.read_text(encoding="utf-8-sig"))
+        raw_payload = json.loads(args.payload.read_text(encoding="utf-8-sig"))
+        payload = _repair_mojibake_tree(raw_payload)
+        if payload != raw_payload:
+            try:
+                args.payload.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            except OSError:
+                pass
         result = queue.submit(payload, args.value)
     elif args.command == "status":
         result = queue.get(args.value or "")
