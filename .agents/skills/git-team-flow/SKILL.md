@@ -74,9 +74,17 @@ python .agents/skills/git-team-flow/scripts/team_git.py pr -m "<commit & PR titl
      - Pushes the feature branch to `origin`.
      - Re-verifies zero conflicts with `origin/main`.
      - Attempts clean merge into `main`, pushes `origin main`, and deletes the merged temporary branch locally & remotely.
+     - Automatically checks if `modules/mc-video/overlays/` (or `modules/mc-video/skills/mc-video/SKILL.md`) changed since the last sync; if changed, mirrors those files to `https://github.com/workanhlaptrinh123/videoai` (`main`), triggering `videoai`'s automatic daily release workflow.
      - If `main` has GitHub Branch Protection enabled (direct push rejected), leaves the pushed branch intact and prints the exact 1-click GitHub Pull Request link so the user/boss can approve and merge on GitHub.
 
-### 4. Quy tắc an toàn bắt buộc của dự án
+### 4b. Đồng bộ riêng `overlays` của Video Người Dẫn AI sang repo `videoai`
+```bash
+python .agents/skills/git-team-flow/scripts/team_git.py sync-videoai
+```
+- Compares SHA-256 digest of `modules/mc-video/overlays/` + `SKILL.md` against the last synced state (pass `--force` to force a remote diff check against `workanhlaptrinh123/videoai`).
+- Pushes only when actual file diffs exist on `videoai/main`.
+
+### 5. Quy tắc an toàn bắt buộc của dự án
 - Never use `git push --force` on `main`.
 - Never delete or overwrite existing release tags (`v2026.*`).
 - Never modify `windows-installer/bootstrap-stub/EmTroLy-Setup.exe` unless explicitly asked (its fixed SHA-256 preserves Microsoft SmartScreen reputation).

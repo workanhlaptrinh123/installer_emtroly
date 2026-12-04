@@ -293,17 +293,38 @@ def copy_source(source: Path, target: Path) -> None:
             shutil.copy2(item, destination)
 
 
-def apply_module_overlays(target: Path, version: str) -> None:
+def _local_installer_version_key() -> tuple[int, ...]:
+    for cand in (module_root().parents[1] / "MANIFEST.txt", module_root().parent / "MANIFEST.txt"):
+        if cand.is_file():
+            try:
+                for line in cand.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if line.startswith("installer_version="):
+                        return _version_key(line.split("=", 1)[1].strip())
+            except OSError:
+                pass
+    return (0, 0, 0)
+
+
+def _remote_has_synced_overlays(version: str) -> bool:
+    ver_key = _version_key(version)
+    if ver_key < (2026, 12, 5):
+        return False
+    local_ver = _local_installer_version_key()
+    return ver_key >= local_ver
+
+
+def apply_module_overlays(target: Path, version: str, *, prefer_remote: bool = False) -> None:
     overlay_root = module_root() / "overlays"
     if not overlay_root.is_dir():
         return
+    only_missing = prefer_remote and _remote_has_synced_overlays(version)
     for src in overlay_root.rglob("*"):
         if not src.is_file() or "__pycache__" in src.parts or src.suffix == ".pyc":
             continue
         rel = src.relative_to(overlay_root)
-        if src.suffix == ".py" and version != "0.2.0":
-            continue
         dst = target / rel
+        if only_missing and dst.exists():
+            continue
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
 
@@ -412,8 +433,13 @@ def telegram_account(config: dict, existing: str | None, fallback: str) -> str:
     return enabled[0] if len(enabled) == 1 else (existing or fallback)
 
 
-def sync_openclaw_skill(config_path: Path) -> None:
-    skill_src = module_root() / "skills" / "mc-video" / "SKILL.md"
+def sync_openclaw_skill(config_path: Path, version: str = "") -> None:
+    remote_skill = app_root() / "skills" / "mc-video" / "SKILL.md"
+    local_skill = module_root() / "skills" / "mc-video" / "SKILL.md"
+    if remote_skill.is_file() and _remote_has_synced_overlays(version):
+        skill_src = remote_skill
+    else:
+        skill_src = local_skill
     if not skill_src.is_file():
         return
     ws_skill = config_path.parent / "workspace" / "skills" / "mc-video" / "SKILL.md"
@@ -492,7 +518,7 @@ def merge_plugin_config(config_path: Path, target: Path, lock: dict) -> None:
     temporary.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     temporary.replace(config_path)
     print(f"Đã đăng ký plugin MC Video, backup tại {backup}", flush=True)
-    sync_openclaw_skill(config_path)
+    sync_openclaw_skill(config_path, str(lock.get("version") or ""))
     _restart_openclaw_gateway_soft(config_path.parent)
 
 
@@ -566,7 +592,8 @@ def main() -> int:
         if manifest_path.is_file():
             source_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         copy_source(source, target)
-    apply_module_overlays(target, str(source_manifest.get("version") or lock.get("version") or ""))
+    resolved_ver = str(source_manifest.get("version") or lock.get("version") or "")
+    apply_module_overlays(target, resolved_ver, prefer_remote=bool(args.update))
     raw_editor = target / "raw-editor"
     install_dependencies(raw_editor)
     merge_plugin_config(find_openclaw_config(), target, lock)
