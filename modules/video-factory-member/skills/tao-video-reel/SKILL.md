@@ -42,8 +42,8 @@ Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, v
        - `pixabay_query`: từ khóa tiếng Anh tìm video/ảnh nền miễn phí từ Pixabay (khi `.env` có `PIXABAY_API_KEY`).
 
 2. **Báo tiến độ ngắn & chờ lệnh hoàn tất trọn vẹn**:
-   - Gửi đúng 1 tin nhắn tiến độ bằng công cụ `message` trước khi chạy lệnh duyệt/render (luôn truyền tường minh `channel: "telegram"` và `target` là ID số của người nhận/nhóm, tuyệt đối không dùng `target: "current"`).
-   - Khi gọi `exec` chạy `--review-only` hoặc `worker.py`, luôn đặt `timeout: 300` (hoặc `timeoutMs: 300000`) và chờ lệnh kết thúc trọn vẹn trong cùng lượt chạy (tuyệt đối không gọi `sessions_yield` khi lệnh đang chạy dở).
+   - Gửi đúng 1 tin nhắn tiến độ bằng công cụ `message` trước khi chạy lệnh duyệt/render (luôn truyền tường minh `channel: "telegram"` và `target` là ID số của người nhận/nhóm, tuyệt đối không dùng `target: "current"`). Không lặp lại lời báo tiến độ ở phần text trả về của lượt để tránh gửi trùng 2 tin nhắn.
+   - Khi gọi `exec` chạy `--review-only` hoặc `worker.py`, luôn đặt **`background: false, awaitResults: true, yieldMs: 120000, timeoutSeconds: 900`** (tuyệt đối không đặt `background: true` và không gọi `sessions_yield`) để lệnh chạy đồng bộ đến lúc xong rồi gửi video ngay trong lượt.
 
 3. **Tiền kiểm bắt buộc trước khi render (`--review-only`) rồi đưa vào hàng đợi SQLite**:
    - Chạy bước tiền kiểm để sinh song song ảnh AI, thu giọng đọc, kiểm tra `hyperframes lint`, xuất ảnh chụp khung hình mẫu (`review_frames`) và đo `duration` thực tế trước khi render MP4:

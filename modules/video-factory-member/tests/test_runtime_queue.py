@@ -31,6 +31,14 @@ class RuntimeQueueTests(unittest.TestCase):
             self.assertIsNone(queue.claim_next())
             done = queue.finish(claimed["id"], "SUCCEEDED", {"ok": True})
             self.assertEqual(done["result"], {"ok": True})
+            # Bumping version (v2) creates a new queued job; modifying payload on v1 re-queues cleanly
+            v2 = queue.submit({"job_id": "demo-job", "version": "v2", "scenes": [{"voice": "Xin chao v2"}]})
+            self.assertNotEqual(first["id"], v2["id"])
+            self.assertEqual(v2["status"], "QUEUED")
+            requeued = queue.submit({"job_id": "demo-job", "version": "v1", "scenes": [{"voice": "Da chinh sua"}]})
+            self.assertEqual(requeued["id"], first["id"])
+            self.assertEqual(requeued["status"], "QUEUED")
+            self.assertIsNone(requeued["result"])
 
     def test_runtime_writes_default_config_without_secrets(self):
         with tempfile.TemporaryDirectory() as temp:

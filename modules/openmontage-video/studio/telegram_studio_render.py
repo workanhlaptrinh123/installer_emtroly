@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 import wave
@@ -299,19 +300,58 @@ def build_minimal_plan(raw_prompt: str, duration: int, aspect: str) -> tuple[dic
     return plan, sections
 
 
+_RESET_AFTER_RE = re.compile(r"reset\s+after\s+(\d+(?:\.\d+)?)\s*s", re.IGNORECASE)
+
+
 def _post_json(url: str, api_key: str, payload: dict, timeout: int = 120) -> dict:
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "User-Agent": "EmTroLy-OpenMontageStudio/2.0",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    body = json.dumps(payload).encode("utf-8")
+    last_exc: Exception | None = None
+    for attempt in range(4):
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+                "User-Agent": "EmTroLy-OpenMontageStudio/2.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="replace")[:400]
+            except Exception:
+                pass
+            last_exc = RuntimeError(f"HTTP {exc.code}: {err_body or exc.reason}")
+            if exc.code in (400, 401, 403) or attempt >= 3:
+                raise
+            parsed = 0.0
+            m = _RESET_AFTER_RE.search(err_body)
+            if m:
+                try:
+                    parsed = float(m.group(1))
+                except ValueError:
+                    parsed = 0.0
+            if getattr(exc, "headers", None) is not None:
+                ra = exc.headers.get("Retry-After")
+                if ra:
+                    try:
+                        parsed = max(parsed, float(ra))
+                    except ValueError:
+                        pass
+            time.sleep(min(40.0, max(4.0 + 4.0 * attempt, parsed + 2.5 if parsed > 0 else 0.0)))
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            last_exc = exc
+            if attempt >= 3:
+                raise
+            time.sleep(4.0 + 4.0 * attempt)
+    if last_exc:
+        raise last_exc
+    raise RuntimeError("Upstream request failed")
 
 
 def _clamp_str(val: object, max_len: int, default: str = "") -> str:
@@ -328,7 +368,7 @@ def plan_studio_storyboard(om_root: Path, topic: str, target_duration: int, aspe
     """Generate a tailored 4-scene Vietnamese studio storyboard via Codex LLM (with SHA-256 cache)."""
     cache_dir = om_root / ".cache" / "storyboards"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_key = _sha256_bytes(json.dumps(["om-studio-v2", topic, target_duration, aspect], ensure_ascii=False).encode("utf-8"))
+    cache_key = _sha256_bytes(json.dumps(["om-studio-v3", topic, target_duration, aspect], ensure_ascii=False).encode("utf-8"))
     cache_file = cache_dir / f"{cache_key}.json"
     if cache_file.is_file():
         try:
@@ -336,7 +376,7 @@ def plan_studio_storyboard(om_root: Path, topic: str, target_duration: int, aspe
         except Exception:
             pass
 
-    target_words_total = max(36, min(180, round((target_duration - 1.2) * 4.4)))
+    target_words_total = max(36, min(195, round((target_duration - 1.0) * 5.0)))
     words_per_scene = max(9, round(target_words_total / 4))
 
     api_key, base_url = resolve_codex_credentials(om_root)
@@ -503,7 +543,7 @@ def generate_hero_image(om_root: Path, prompt: str, aspect: str, dest_jpg: Path)
             f"{base_url}/images/generations",
             api_key,
             {"model": IMAGE_MODEL, "prompt": full_prompt, "size": size, "n": 1},
-            timeout=150,
+            timeout=300,
         )
         item = (resp.get("data") or [{}])[0]
         raw_bytes: bytes | None = None
@@ -561,6 +601,7 @@ def synthesize_per_scene_quang_huy(
     narrations: list[str],
     audio_dir: Path,
     length_scale: float = 1.0,
+    target_duration: float = 0.0,
 ) -> tuple[Path, list[float], list[dict], float]:
     """Synthesize each of the 4 scenes separately with Piper Quang Huy (speaker=2) for exact frame-to-voice sync."""
     from tools.audio.piper_tts import PiperTTS
@@ -596,6 +637,16 @@ def synthesize_per_scene_quang_huy(
         shutil.copy2(cached_wav, dst_wav)
         scene_wavs.append(dst_wav)
         raw_durs.append(probe_duration(dst_wav))
+
+    if target_duration > 0 and scene_wavs:
+        base_total = sum(raw_durs) + lead_in + tail_pad + inter_gap * max(0, len(scene_wavs) - 1)
+        deficit = target_duration - base_total
+        if 0.25 < deficit <= 2.4:
+            add_tail = min(0.55, deficit * 0.35)
+            rem = deficit - add_tail
+            tail_pad += add_tail
+            if len(scene_wavs) > 1 and rem > 0:
+                inter_gap += min(0.55, rem / (len(scene_wavs) - 1))
 
     # Build exact timeline & concatenate with precise silence pads via FFmpeg filter_complex
     scene_durations: list[float] = []
@@ -796,18 +847,18 @@ def run_studio_job(
     hero_jpg = public_dir / "hero.jpg"
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         img_fut = pool.submit(generate_hero_image, om_root, plan_data["heroImagePrompt"], aspect, hero_jpg)
-        tts_fut = pool.submit(synthesize_per_scene_quang_huy, om_root, narrations, audio_dir, 1.0)
+        tts_fut = pool.submit(synthesize_per_scene_quang_huy, om_root, narrations, audio_dir, 1.0, float(requested_dur))
         has_hero = img_fut.result()
         vo_wav, scene_durations, captions, actual_total_dur = tts_fut.result()
 
     # Auto-calibrate speaking speed gently if duration drifts noticeably from user target
-    if abs(actual_total_dur - requested_dur) > 3.2:
-        speech_only = max(2.0, actual_total_dur - (0.20 + 0.24 * 2 + 0.36))
-        desired_speech = max(4.0, requested_dur - (0.20 + 0.24 * 2 + 0.36))
+    if abs(actual_total_dur - requested_dur) > 1.8:
+        speech_only = max(2.0, actual_total_dur - (0.20 + 0.24 * 3 + 0.36))
+        desired_speech = max(4.0, requested_dur - (0.20 + 0.24 * 3 + 0.36))
         adj_scale = max(0.84, min(1.16, desired_speech / speech_only))
-        if abs(adj_scale - 1.0) >= 0.05:
+        if abs(adj_scale - 1.0) >= 0.04:
             vo_wav, scene_durations, captions, actual_total_dur = synthesize_per_scene_quang_huy(
-                om_root, narrations, audio_dir, adj_scale
+                om_root, narrations, audio_dir, adj_scale, float(requested_dur)
             )
 
     cut_points = [0.05]
@@ -1044,6 +1095,16 @@ def run_studio_job(
     (project_dir / "artifacts" / "final_review.json").write_text(json.dumps(final_review, ensure_ascii=False, indent=2), encoding="utf-8")
 
     actual_dur = probe_duration(rendered_mp4)
+    if rendered_mp4.is_file() and rendered_mp4.stat().st_size > 8 * 1024 * 1024:
+        opt_mp4 = rendered_mp4.with_suffix(".tg.mp4")
+        subprocess.run(
+            ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(rendered_mp4),
+             "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+             "-maxrate", "3000k", "-bufsize", "6000k", "-pix_fmt", "yuv420p",
+             "-c:a", "copy", "-movflags", "+faststart", str(opt_mp4)],
+            check=True, timeout=240, stdin=subprocess.DEVNULL,
+        )
+        opt_mp4.replace(rendered_mp4)
     render_report = {
         "version": "1.0",
         "outputs": [{"path": f"renders/{job_id}.mp4", "format": "mp4", "resolution": resolution, "duration_seconds": actual_dur}],

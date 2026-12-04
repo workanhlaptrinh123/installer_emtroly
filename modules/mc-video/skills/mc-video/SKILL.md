@@ -40,5 +40,5 @@ Khi điều phối trực tiếp từ OpenClaw Agent (bắt buộc chạy tiền
 
 3. **Bước 3 — Kiểm định hậu kỳ & Giao file Telegram**:
    - Đảm bảo file `$outbound` tồn tại, kích thước `< 49 MB`, độ phân giải `1080x1920` 30fps có tiếng rõ ràng.
-   - Khi chạy `exec`, đặt `timeout` đủ rộng (`600` giây) và chờ hoàn tất trong cùng lượt chạy (không gọi `sessions_yield`).
-   - Gửi file `$outbound` bằng công cụ `message` (truyền tường minh `channel: "telegram"` và `target` là ID số thực của người nhận, tuyệt đối không dùng `target: "current"`), xác nhận có `messageId` rồi kết thúc bằng `NO_REPLY`.
+   - Khi chạy `exec`, luôn đặt **`background: false, awaitResults: true, yieldMs: 120000, timeoutSeconds: 900`** để chờ lệnh hoàn tất đồng bộ (tuyệt đối không đặt `background: true` và không gọi `sessions_yield`).
+   - Gửi file `$outbound` bằng công cụ `message` (truyền tường minh `channel: "telegram"` và `target` là ID số thực của người nhận, tuyệt đối không dùng `target: "current"`), xác nhận có `messageId` rồi kết thúc bằng đúng `NO_REPLY` (không viết thêm text trùng lặp).

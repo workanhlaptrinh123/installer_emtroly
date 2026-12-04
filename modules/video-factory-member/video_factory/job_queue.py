@@ -69,17 +69,33 @@ class JobQueue:
     def submit(self, payload: dict[str, Any], job_key: str | None = None) -> dict[str, Any]:
         payload = _repair_mojibake_tree(payload)
         now = time.time()
-        key = job_key or str(payload.get("job_id") or "").strip() or str(uuid.uuid4())
+        base_id = str(payload.get("job_id") or "").strip()
+        ver = str(payload.get("version") or "").strip()
+        default_key = f"{base_id}-{ver}" if (base_id and ver and not base_id.endswith(f"-{ver}")) else base_id
+        key = job_key or default_key or str(uuid.uuid4())
         job_id = str(uuid.uuid4())
+        payload_json = json.dumps(payload, ensure_ascii=False)
+        requeued_id: str | None = None
         with self._connection() as con:
             existing = con.execute("SELECT * FROM jobs WHERE job_key=?", (key,)).fetchone()
             if existing:
-                return self._decode(existing)
-            con.execute(
-                "INSERT INTO jobs(id, job_key, status, payload, created_at, updated_at) VALUES(?,?,?,?,?,?)",
-                (job_id, key, "QUEUED", json.dumps(payload, ensure_ascii=False), now, now),
-            )
-        return self.get(job_id)
+                decoded = self._decode(existing)
+                if decoded["status"] != "RUNNING" and (
+                    decoded["status"] in ("FAILED", "CANCELLED") or decoded.get("payload") != payload
+                ):
+                    con.execute(
+                        "UPDATE jobs SET status='QUEUED', payload=?, result=NULL, error=NULL, started_at=NULL, finished_at=NULL, updated_at=? WHERE id=?",
+                        (payload_json, now, decoded["id"]),
+                    )
+                    requeued_id = str(decoded["id"])
+                else:
+                    return decoded
+            else:
+                con.execute(
+                    "INSERT INTO jobs(id, job_key, status, payload, created_at, updated_at) VALUES(?,?,?,?,?,?)",
+                    (job_id, key, "QUEUED", payload_json, now, now),
+                )
+        return self.get(requeued_id or job_id)
 
     def get(self, job_id: str) -> dict[str, Any]:
         with self._connection() as con:

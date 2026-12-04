@@ -434,7 +434,7 @@ $config = @{
   gateway=@{ mode='local'; bind='loopback'; port=$GatewayPort; auth=@{ mode='token'; token=$gatewayToken } }
   secrets=@{ providers=@{ customer=@{ source='file'; path=(Join-Path $root 'member-provider.secret'); mode='singleValue' } } }
   models=@{ providers=@{ customer=@{ baseUrl=$BaseUrl; apiKey=@{ source='file'; provider='customer'; id='value' }; api='openai-completions'; models=@(@{ id=$Model; name=$Model }) }; openai=@{ baseUrl=$BaseUrl; apiKey=@{ source='file'; provider='customer'; id='value' }; auth='api-key'; api='openai-completions'; models=@(@{ id='cx/gpt-image-2'; name='Member image API' }) } } }
-  agents=@{ defaults=@{ workspace=$workspace; model=@{ primary="customer/$Model" }; mediaModels=@{ image=@{ primary='openai/cx/gpt-image-2'; timeoutMs=240000 } } }; entries=@{ main=@{ name=$AssistantName; tools=@{ exec=@{ host='gateway'; mode='full'; strictInlineEval=$false }; toolsBySender=@{ '*'=@{ alsoAllow=@('exec','process','group:fs') } } } } } }
+  agents=@{ defaults=@{ workspace=$workspace; timeoutSeconds=1200; model=@{ primary="customer/$Model" }; mediaModels=@{ image=@{ primary='openai/cx/gpt-image-2'; timeoutMs=300000 } } }; entries=@{ main=@{ name=$AssistantName; tools=@{ exec=@{ host='gateway'; mode='full'; strictInlineEval=$false }; toolsBySender=@{ '*'=@{ alsoAllow=@('exec','process','group:fs') } } } } } }
   channels=@{ telegram=@{ enabled=$true; groupPolicy='allowlist'; defaultAccount=$Name; commands=@{ native=$true; nativeSkills=$false }; accounts=@{ $Name=$account } } }
   bindings=@(@{ agentId='main'; match=@{ channel='telegram'; accountId=$Name } })
   commands=@{ ownerAllowFrom=@($owners | ForEach-Object { "telegram:$_" }) }
