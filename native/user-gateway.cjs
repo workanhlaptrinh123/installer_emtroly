@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const {spawn} = require('node:child_process');
 
@@ -6,12 +7,13 @@ const root = __dirname;
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'installer-instance.json'), 'utf8'));
 const pidFile = path.join(root, 'user-gateway.pid.json');
 const stopFile = path.join(root, 'user-gateway.stop');
+const manualStopFile = path.join(root, 'user-gateway.manual-stop');
 const logPath = path.join(root, 'user-gateway.log');
 const prevLogPath = path.join(root, 'user-gateway.prev.log');
 const MAX_LOG_BYTES = 5 * 1024 * 1024;
 const action = process.argv[2];
 
-if (action !== 'start' && action !== 'supervise') {
+if (action !== 'start' && action !== 'supervise' && action !== 'ensure') {
   throw new Error('Only the validated instance helper may manage the gateway.');
 }
 
@@ -103,7 +105,35 @@ function buildGatewayEnvironment() {
   return environment;
 }
 
-if (action === 'start') {
+function isProcessAlive(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    process.kill(n, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === 'EPERM');
+  }
+}
+
+function isTcpPortListening(port, host = '127.0.0.1', timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      try { sock.destroy(); } catch {}
+      resolve(ok);
+    };
+    const sock = net.createConnection({port: Number(port), host});
+    sock.setTimeout(timeoutMs);
+    sock.once('connect', () => finish(true));
+    sock.once('timeout', () => finish(false));
+    sock.once('error', () => finish(false));
+  });
+}
+
+function spawnDetachedSupervisor() {
   try {
     if (fs.existsSync(stopFile)) fs.unlinkSync(stopFile);
   } catch {}
@@ -142,6 +172,39 @@ if (action === 'start') {
     poll();
   });
   fs.closeSync(log);
+}
+
+if (action === 'start') {
+  try {
+    if (fs.existsSync(manualStopFile)) fs.unlinkSync(manualStopFile);
+  } catch {}
+  spawnDetachedSupervisor();
+} else if (action === 'ensure') {
+  (async () => {
+    if (fs.existsSync(manualStopFile)) return;
+    if (await isTcpPortListening(manifest.port)) return;
+    if (fs.existsSync(pidFile)) {
+      try {
+        const rec = JSON.parse(fs.readFileSync(pidFile, 'utf8'));
+        const ageMs = Date.now() - Number(rec?.startedAt || 0);
+        if (ageMs >= 0 && ageMs < 45000 && (isProcessAlive(rec?.pid) || isProcessAlive(rec?.supervisorPid))) {
+          return;
+        }
+        if (isProcessAlive(rec?.supervisorPid)) {
+          return;
+        }
+      } catch {}
+      try { fs.unlinkSync(pidFile); } catch {}
+    }
+    try {
+      fs.appendFileSync(
+        logPath,
+        `[emtroly-watchdog] gateway port ${manifest.port} unreachable; reviving supervisor...\n`,
+        {mode: 0o600},
+      );
+    } catch {}
+    spawnDetachedSupervisor();
+  })();
 } else if (action === 'supervise') {
   const environment = buildGatewayEnvironment();
   const customBackoff = Number(process.env.EMTROLY_SUPERVISOR_BACKOFF_MS || '0');

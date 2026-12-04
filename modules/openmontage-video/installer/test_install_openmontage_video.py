@@ -117,6 +117,33 @@ class OpenMontageVideoModuleTests(unittest.TestCase):
             extracted = om_studio.extract_clips_from_prompt(prompt)
             self.assertEqual(len(extracted), 2)
 
+            img1 = Path(td) / "ban be 3 nguoi.jpg"
+            img1.write_bytes(b"\xff\xd8\xff\xe0" + b"0" * 600)
+            img_prompt = f'Tạo video nói về tình bạn giữa 3 người nhé. dùng ảnh này "{img1}"'
+            extracted_imgs = om_studio.extract_images_from_prompt(img_prompt)
+            self.assertEqual(len(extracted_imgs), 1)
+            clean_t, _, _ = om_studio.parse_brief_options("tạo video nói về tình bạn giữ 3 người nhé. dùng ảnh này")
+            self.assertIn("tình bạn", clean_t)
+            self.assertNotIn("dùng ảnh này", clean_t.lower())
+
+            plan_sample = om_studio.build_fallback_pro_storyboard(clean_t, 20, "16:9", "cinematic_broll")
+            formatted_txt = om_studio.format_studio_plan_for_approval(clean_t, 20, "16:9", plan_sample, image_count=1)
+            self.assertIn("Đã gắn 1 ảnh đính kèm", formatted_txt)
+
+            import media_harvester
+            pub = Path(td) / "pub_imgs"
+            enriched = media_harvester.harvest_scene_visuals(
+                plan_sample["scenes"],
+                [4.0] * len(plan_sample["scenes"]),
+                "16:9",
+                pub,
+                ai_cfg=None,
+                env_vars={},
+                user_images=[img1],
+            )
+            self.assertEqual(enriched[0].get("imageFile"), "user_photo_1.jpg")
+            self.assertEqual(enriched[-1].get("imageFile"), "user_photo_1.jpg")
+
     def test_bgm_and_sfx_audio_synthesis(self):
         if not shutil.which("ffmpeg"):
             self.skipTest("ffmpeg not installed")
@@ -194,6 +221,148 @@ class OpenMontageVideoModuleTests(unittest.TestCase):
             self.assertNotIn("allowPromptInjection", oc_cfg["plugins"]["entries"]["openmontage-video"].get("hooks", {}))
             self.assertFalse(oc_cfg["plugins"]["entries"]["openmontage-video"]["hooks"]["allowPromptModification"])
             self.assertEqual(oc_cfg["plugins"]["entries"]["openmontage-video"]["config"]["accountId"], "emtroly")
+            self.assertTrue((target / "openclaw-plugin/ai-context-router.mjs").is_file())
+
+    def test_ai_context_router_unified_session_and_llm_intents(self):
+        import subprocess
+
+        om_router = ROOT / "modules/openmontage-video/openclaw-plugin/ai-context-router.mjs"
+        mc_router = ROOT / "modules/mc-video/overlays/openclaw-video/ai-context-router.mjs"
+        self.assertTrue(om_router.is_file())
+        self.assertTrue(mc_router.is_file())
+        self.assertEqual(om_router.read_bytes(), mc_router.read_bytes(), "Shared AI Context Router must stay identical across plugins")
+
+        node_bin = shutil.which("node.exe" if os.name == "nt" else "node") or shutil.which("node")
+        if not node_bin:
+            self.skipTest("node not installed")
+
+        with tempfile.TemporaryDirectory(prefix="om-ai-router-") as td:
+            state_dir = Path(td)
+            (state_dir / "member-provider.secret").write_text("sk-fake-test-secret", encoding="utf-8")
+            (state_dir / "openclaw.json").write_text(
+                json.dumps(
+                    {
+                        "models": {
+                            "providers": {
+                                "customer": {
+                                    "baseUrl": "https://mock.ai.local/v1",
+                                    "apiKey": "${MEMBER_SECRET}",
+                                    "models": [{"id": "gpt-6.2-astra"}],
+                                }
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            router_url = om_router.resolve().as_uri()
+            js_test = f"""
+import assert from "node:assert/strict";
+import {{
+  classifyContextualIntent,
+  readUnifiedSession,
+  recordInboundTurn,
+  shouldConsultAiRouter,
+  stripReplyAndMediaTags,
+  updateUnifiedSession,
+}} from {json.dumps(router_url)};
+
+const stateRoot = {json.dumps(str(state_dir))};
+assert.equal(stripReplyAndMediaTags("[Replying to bot]\\n> 📝 KỊCH BẢN...\\nA DUYỆT NHÉ"), "A DUYỆT NHÉ");
+
+// 1. Multi-plugin inbound media deduplication
+await recordInboundTurn(stateRoot, "emtroly", "1001", {{ text: "tạo video tình bạn 3 người", images: ["a.jpg"] }});
+await recordInboundTurn(stateRoot, "emtroly", "1001", {{ text: "tạo video tình bạn 3 người", images: ["a.jpg"] }});
+await recordInboundTurn(stateRoot, "emtroly", "1001", {{ text: "dùng ảnh này" }});
+let sess = await readUnifiedSession(stateRoot, "emtroly", "1001");
+assert.equal(sess.images.length, 1);
+assert.equal(sess.recentMessages.length, 2);
+
+// 2. Idle unrelated message does NOT invoke AI router (0ms overhead)
+const idleSess = await readUnifiedSession(stateRoot, "emtroly", "2002");
+assert.equal(shouldConsultAiRouter("Hôm nay giá vàng bao nhiêu em?", idleSess), false);
+
+// 3. Active awaiting_approval + natural slang + compound edit_and_approve + cross-plugin single-call cache
+sess = await updateUnifiedSession(stateRoot, "emtroly", "1001", {{
+  activeApp: "mc-video",
+  stage: "awaiting_approval",
+  storyboardId: "abcdef0123456789abcdef0123456789",
+  topic: "tình bạn giữa 3 người",
+  draftSummary: "Câu 1: Tình bạn... Câu 2: Lắng nghe...",
+}});
+
+let apiCalls = 0;
+globalThis.__EMTROLY_AI_FETCH = async (_url, init) => {{
+  apiCalls += 1;
+  const body = JSON.parse(init.body);
+  const usr = body.messages[1].content;
+  let replyObj;
+  if (usr.includes("A DUYỆT NHÉ")) {{
+    replyObj = {{ intent: "approve", target_app: "mc-video" }};
+  }} else if (usr.includes("rút gọn câu 2 rồi làm luôn")) {{
+    replyObj = {{ intent: "edit_and_approve", target_app: "mc-video", edit_instructions: "Rút gọn câu 2 ngắn hơn" }};
+  }} else if (usr.includes("chuyển qua làm Video Đồ Họa")) {{
+    replyObj = {{ intent: "switch_app", target_app: "openmontage-video", merged_topic: "tình bạn giữa 3 người" }};
+  }} else {{
+    replyObj = {{ intent: "general_chat", target_app: "other" }};
+  }}
+  return {{
+    ok: true,
+    async json() {{
+      return {{ choices: [{{ message: {{ content: JSON.stringify(replyObj) }} }}] }};
+    }},
+  }};
+}};
+
+const d1 = await classifyContextualIntent({{
+  stateRoot,
+  accountId: "emtroly",
+  sender: "1001",
+  userMessage: "> 📝 KỊCH BẢN\\nA DUYỆT NHÉ",
+  unifiedSession: sess,
+}});
+// Second call simulating the 2nd plugin inspecting the exact same message in before_dispatch!
+const d1Cached = await classifyContextualIntent({{
+  stateRoot,
+  accountId: "emtroly",
+  sender: "1001",
+  userMessage: "> 📝 KỊCH BẢN\\nA DUYỆT NHÉ",
+  unifiedSession: sess,
+}});
+assert.equal(d1.intent, "approve");
+assert.equal(d1Cached.intent, "approve");
+assert.equal(apiCalls, 1, "Both plugins must share 1 single AI call per message");
+
+const d2 = await classifyContextualIntent({{
+  stateRoot,
+  accountId: "emtroly",
+  sender: "1001",
+  userMessage: "Câu 2 hơi dài, rút gọn câu 2 rồi làm luôn cho anh nhé",
+  unifiedSession: sess,
+}});
+assert.equal(d2.intent, "edit_and_approve");
+assert.equal(d2.edit_instructions, "Rút gọn câu 2 ngắn hơn");
+
+const d3 = await classifyContextualIntent({{
+  stateRoot,
+  accountId: "emtroly",
+  sender: "1001",
+  userMessage: "Thôi đừng làm MC nữa, chuyển qua làm Video Đồ Họa đi em",
+  unifiedSession: sess,
+}});
+assert.equal(d3.intent, "switch_app");
+assert.equal(d3.target_app, "openmontage-video");
+console.log("AI_ROUTER_SUITE_OK");
+"""
+            res = subprocess.run(
+                [node_bin, "--input-type=module", "-e", js_test],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=20,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("AI_ROUTER_SUITE_OK", res.stdout)
 
 
 if __name__ == "__main__":

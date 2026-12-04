@@ -70,6 +70,23 @@ exit $LASTEXITCODE
     $cmdBody = "@echo off`r`nchcp 65001 >nul`r`nstart `"`" /min $command`r`n"
     [IO.File]::WriteAllText($startupCmdFile, $cmdBody, [Text.UTF8Encoding]::new($false))
   }
+  $ensureVbs = Join-Path $Root 'user-gateway-ensure.vbs'
+  $ensureCmd = '"' + $resolvedNode + '" "' + (Join-Path $Root 'user-gateway.cjs') + '" ensure'
+  $ensureBody = 'CreateObject("WScript.Shell").Run "' + $ensureCmd.Replace('"','""') + '", 0, False'
+  [IO.File]::WriteAllText($ensureVbs, $ensureBody, [Text.Encoding]::Unicode)
+  $tempPrefix = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+  $rootFull = [IO.Path]::GetFullPath($Root)
+  if ($env:EMTROLY_SKIP_WATCHDOG_TASK -ne '1' -and -not $rootFull.StartsWith($tempPrefix, [StringComparison]::OrdinalIgnoreCase) -and -not (Test-UserGatewayWshDisabled)) {
+    try {
+      $taskName = "OpenClaw-Watchdog-$($manifest.profile)"
+      $wscriptExe = Join-Path $env:SystemRoot 'System32\wscript.exe'
+      $schtasksExe = Join-Path $env:SystemRoot 'System32\schtasks.exe'
+      if ((Test-Path -LiteralPath $wscriptExe -PathType Leaf) -and (Test-Path -LiteralPath $schtasksExe -PathType Leaf)) {
+        $tr = "`"$wscriptExe`" //B //NoLogo `"$ensureVbs`""
+        & $schtasksExe /Create /F /SC MINUTE /MO 2 /TN $taskName /TR $tr *> $null
+      }
+    } catch { }
+  }
 }
 
 function Test-StaleGatewayPidRecord {
@@ -115,6 +132,7 @@ function Invoke-InstanceCli {
   }
   $pidPath = Join-Path $Root 'user-gateway.pid.json'
   $stopSentinel = Join-Path $Root 'user-gateway.stop'
+  $manualStopSentinel = Join-Path $Root 'user-gateway.manual-stop'
   $target = $null
   $supervisorProc = $null
   if (Test-Path $pidPath) {
@@ -174,6 +192,9 @@ function Invoke-InstanceCli {
     }
   }
   if ($action -in @('stop','restart') -and ($target -or $supervisorProc)) {
+    if ($action -eq 'stop') {
+      [IO.File]::WriteAllText($manualStopSentinel, 'manual-stop', [Text.UTF8Encoding]::new($false))
+    }
     [IO.File]::WriteAllText($stopSentinel, 'stop', [Text.UTF8Encoding]::new($false))
     if ($supervisorProc) {
       Stop-Process -Id ([int]$record.supervisorPid) -Force -ErrorAction SilentlyContinue
@@ -187,10 +208,32 @@ function Invoke-InstanceCli {
     Remove-Item -LiteralPath $stopSentinel -Force -ErrorAction SilentlyContinue
     $target = $null
     $supervisorProc = $null
+  } elseif ($action -eq 'stop') {
+    [IO.File]::WriteAllText($manualStopSentinel, 'manual-stop', [Text.UTF8Encoding]::new($false))
   }
   if ($action -in @('start','restart') -and -not $target) {
-    & $nodeExe (Join-Path $Root 'user-gateway.cjs') start
-    if ($LASTEXITCODE -ne 0) { throw 'User gateway start failed.' }
+    Remove-Item -LiteralPath $manualStopSentinel -Force -ErrorAction SilentlyContinue
+    $cjsPath = Join-Path $Root 'user-gateway.cjs'
+    $spawnedDetached = $false
+    $tempPrefix = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+    $rootFull = [IO.Path]::GetFullPath($Root)
+    if ($env:EMTROLY_INPROC_SPAWN -ne '1' -and -not $env:EMTROLY_SUPERVISOR_BACKOFF_MS -and -not $rootFull.StartsWith($tempPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+      try {
+        $startupCfg = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 } -ErrorAction Stop
+        $wmiRes = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+          CommandLine = "`"$nodeExe`" `"$cjsPath`" start"
+          CurrentDirectory = $Root
+          ProcessStartupInformation = $startupCfg
+        } -ErrorAction Stop
+        if ($null -ne $wmiRes -and [int]$wmiRes.ReturnValue -eq 0) {
+          $spawnedDetached = $true
+        }
+      } catch { }
+    }
+    if (-not $spawnedDetached) {
+      & $nodeExe $cjsPath start
+      if ($LASTEXITCODE -ne 0) { throw 'User gateway start failed.' }
+    }
     for ($attempt = 0; $attempt -lt 30; $attempt++) {
       Start-Sleep -Seconds 2
       $prevHealthEap = $ErrorActionPreference
