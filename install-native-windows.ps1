@@ -500,6 +500,15 @@ if ($LASTEXITCODE -ne 0 -or $approvalState.file.agents.main.security -ne 'full' 
 $customerProfile = "# Ho so tro ly`n`nTen tro ly: $AssistantName`n`nDoi tuong phuc vu: $Audience`n`nCach xung ho: $Addressing`n`nPhong cach tra loi: $Style`n"
 [IO.File]::WriteAllText((Join-Path $workspace 'CUSTOMER_PROFILE.md'), $customerProfile, [Text.UTF8Encoding]::new($false))
 $agentInstructions = Join-Path $workspace 'AGENTS.md'
+$videoApprovalBlock = @"
+<!-- emtroly-video-script-approval:start -->
+## Quy tắc bắt buộc khi tạo video (Duyệt kịch bản đúng 1 lần trước khi dựng)
+- Với MỌI yêu cầu tạo video mới (Xưởng Video AI, MC Video, OpenMontageInc Video):
+  1. **Lượt 1**: Chỉ lên kịch bản nháp (`--draft-only` / `--draft` / `--plan-only`) và gửi kịch bản tóm tắt cho người dùng duyệt **đúng 1 lần** trước. Tuyệt đối chưa sinh ảnh AI, chưa thu âm, chưa render video khi người dùng chưa duyệt kịch bản.
+  2. **Lượt 2**: Ngay khi người dùng nhắn **“Duyệt”** / **“OK”** / **“Làm đi”** / **“Đồng ý”**, truyền `--approved` và chạy liền mạch từ tiền kiểm nội bộ đến kết xuất và gửi file MP4 hoàn chỉnh qua Telegram mà **không hỏi duyệt lần thứ 2**.
+<!-- emtroly-video-script-approval:end -->
+"@
+if (-not (Test-Path $agentInstructions) -or -not (Select-String -Path $agentInstructions -SimpleMatch 'emtroly-video-script-approval:start' -Quiet)) { Add-Content -Path $agentInstructions -Value "`n$videoApprovalBlock" -Encoding UTF8 }
 $reference = 'Read CUSTOMER_PROFILE.md and follow the assistant name, audience, addressing and response style.'
 if (-not (Test-Path $agentInstructions) -or -not (Select-String -Path $agentInstructions -SimpleMatch $reference -Quiet)) { Add-Content -Path $agentInstructions -Value "`n$reference" -Encoding UTF8 }
 Invoke-OpenClaw config validate --json

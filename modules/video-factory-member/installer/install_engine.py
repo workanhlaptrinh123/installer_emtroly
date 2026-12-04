@@ -694,6 +694,22 @@ def run_install(
                 dst_file.write_text(txt, encoding="utf-8")
 
             render_tpl(src_skill / "SKILL.md", sd / "workspace" / "skills" / "tao-video-reel" / "SKILL.md")
+            main_agents = sd / "workspace" / "AGENTS.md"
+            _approval_rule = (
+                "\n<!-- emtroly-video-script-approval:start -->\n"
+                "## Quy tắc bắt buộc khi tạo video (Duyệt kịch bản đúng 1 lần trước khi dựng)\n"
+                "- Với MỌI yêu cầu tạo video mới (Xưởng Video AI, MC Video, OpenMontageInc Video): "
+                "Lượt 1 chỉ lên kịch bản nháp (`--draft-only` / `--draft` / `--plan-only`) để gửi người dùng duyệt đúng 1 lần trước (chưa sinh ảnh/render). "
+                "Lượt 2 khi người dùng nhắn “Duyệt” / “OK” / “Làm đi”, truyền `--approved` và chạy trọn gói đến khi gửi xong MP4 mà không hỏi lần 2.\n"
+                "<!-- emtroly-video-script-approval:end -->\n"
+            )
+            try:
+                existing_ag = main_agents.read_text(encoding="utf-8") if main_agents.is_file() else ""
+                if "emtroly-video-script-approval:start" not in existing_ag:
+                    main_agents.parent.mkdir(parents=True, exist_ok=True)
+                    main_agents.write_text(existing_ag.rstrip() + "\n" + _approval_rule, encoding="utf-8")
+            except OSError:
+                pass
             ws_vid = sd / "workspace-video"
             if opts.mode == "separate_bot" or ws_vid.is_dir():
                 render_tpl(src_skill / "SKILL.md", ws_vid / "skills" / "tao-video-reel" / "SKILL.md")

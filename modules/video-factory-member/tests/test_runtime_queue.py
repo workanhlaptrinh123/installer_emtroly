@@ -166,6 +166,72 @@ class RuntimeQueueTests(unittest.TestCase):
         for clean_edge in ("CHỌN “NHẬP MÃ” NGAY", "PHƯƠNG ÁN “CÓ”", "1080×1920 · ±2.0s · 100°C · café"):
             self.assertEqual(make_reel._repair_mojibake_tree(clean_edge), clean_edge)
 
+    def test_one_time_script_approval_gate_blocks_unapproved_and_unlocks_on_approved(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as temp:
+            tmp_dir = Path(temp)
+            state_dir = tmp_dir / "openclaw"
+            paths = RuntimePaths.from_state_dir(state_dir).ensure()
+            script_path = paths.scripts_in / "gate-demo-v1.json"
+            script_path.write_text(
+                json.dumps(
+                    {
+                        "job_id": "gate-demo",
+                        "version": "v1",
+                        "title": "3 bước làm việc sâu",
+                        "target_duration": 15,
+                        "scenes": [
+                            {"voice": "Bước một: chọn việc quan trọng nhất trong ngày.", "text": "CHỌN 1 VIỆC"},
+                            {"voice": "Bước hai: tắt thông báo trong hai mươi lăm phút.", "stat": {"value": "25 phút", "label": "Tập trung"}},
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            make_reel_py = MODULE_DIR / "video_factory" / "make_reel.py"
+            job_queue_py = MODULE_DIR / "video_factory" / "job_queue.py"
+            env = {**os.environ, "PYTHONUTF8": "1"}
+            env.pop("VIDEO_FACTORY_AUTO_APPROVE", None)
+
+            # 1) --draft-only returns formatted script immediately with exit 0
+            r_draft = subprocess.run(
+                [sys.executable, "-X", "utf8", str(make_reel_py), "--script", str(script_path), "--draft-only"],
+                capture_output=True, text=True, encoding="utf-8", env=env, check=False,
+            )
+            self.assertEqual(r_draft.returncode, 0, r_draft.stderr)
+            draft_out = json.loads(r_draft.stdout)
+            self.assertTrue(draft_out["ok"])
+            self.assertEqual(draft_out["stage"], "draft-ready")
+            self.assertIn("KỊCH BẢN XƯỞNG VIDEO AI", draft_out["formatted_script"])
+            self.assertIn("25 phút", draft_out["formatted_script"])
+
+            # 2) Calling --review-only WITHOUT approval is blocked (exit 2, awaiting-script-approval)
+            r_blocked = subprocess.run(
+                [sys.executable, "-X", "utf8", str(make_reel_py), "--script", str(script_path), "--review-only"],
+                capture_output=True, text=True, encoding="utf-8", env=env, check=False,
+            )
+            self.assertEqual(r_blocked.returncode, 2)
+            blocked_out = json.loads(r_blocked.stdout)
+            self.assertFalse(blocked_out["ok"])
+            self.assertEqual(blocked_out["stage"], "awaiting-script-approval")
+
+            # 3) Calling job_queue.py submit WITHOUT approval is also blocked (exit 2)
+            q_blocked = subprocess.run(
+                [sys.executable, "-X", "utf8", str(job_queue_py), "submit", "--state-dir", str(state_dir), "--payload", str(script_path)],
+                capture_output=True, text=True, encoding="utf-8", env=env, check=False,
+            )
+            self.assertEqual(q_blocked.returncode, 2)
+
+            # 4) Passing --approved persists approved=true and unlocks queue submission cleanly
+            q_ok = subprocess.run(
+                [sys.executable, "-X", "utf8", str(job_queue_py), "submit", "--approved", "--state-dir", str(state_dir), "--payload", str(script_path)],
+                capture_output=True, text=True, encoding="utf-8", env=env, check=False,
+            )
+            self.assertEqual(q_ok.returncode, 0, q_ok.stderr)
+            saved_doc = json.loads(script_path.read_text(encoding="utf-8"))
+            self.assertIs(saved_doc.get("approved"), True)
+
 
 if __name__ == "__main__":
     unittest.main()

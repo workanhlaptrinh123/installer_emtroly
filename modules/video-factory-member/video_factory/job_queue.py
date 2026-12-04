@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 import json
+import os
 import sqlite3
 import time
 import uuid
@@ -168,6 +169,7 @@ def main() -> int:
     parser.add_argument("value", nargs="?")
     parser.add_argument("--payload", type=Path)
     parser.add_argument("--state-dir")
+    parser.add_argument("--approved", action="store_true", help="Confirm user approved script")
     args = parser.parse_args()
     paths = RuntimePaths.from_state_dir(args.state_dir).ensure() if args.state_dir else runtime_from_env()
     queue = JobQueue(paths.queue_db)
@@ -176,11 +178,29 @@ def main() -> int:
             parser.error("submit requires --payload JSON")
         raw_payload = json.loads(args.payload.read_text(encoding="utf-8-sig"))
         payload = _repair_mojibake_tree(raw_payload)
-        if payload != raw_payload:
+        if args.approved and payload.get("approved") is not True:
+            payload["approved"] = True
+        if payload != raw_payload or args.approved:
             try:
                 args.payload.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             except OSError:
                 pass
+        if payload.get("approved") is not True and os.environ.get("VIDEO_FACTORY_AUTO_APPROVE") != "1":
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "stage": "awaiting-script-approval",
+                        "error": (
+                            "BẮT BUỘC DUYỆT KỊCH BẢN TRƯỚC KHI SUBMIT HÀNG ĐỢI: "
+                            "Hãy gửi kịch bản cho anh chủ duyệt 1 lần trước. Sau khi anh chủ đồng ý mới đặt \"approved\": true (hoặc truyền --approved)."
+                        ),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 2
         result = queue.submit(payload, args.value)
     elif args.command == "status":
         result = queue.get(args.value or "")

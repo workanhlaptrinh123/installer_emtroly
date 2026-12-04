@@ -10,6 +10,7 @@ const MIB = 1024 ** 2;
 const FILE_LIMIT = 49 * MIB;
 const ATTACH_TTL = 30 * 60 * 1000;
 const DELIVERY_TTL = 2 * 60 * 60 * 1000;
+const APPROVAL_TTL = 2 * 60 * 60 * 1000;
 const ID = /^[0-9a-f]{32}$/;
 const PENDING = /^([0-9a-f]{64})\.([0-9a-f]{32})(\.storyboard)?\.pending$/;
 const tgId = v => /^(?:telegram:)?(?:user:|direct:)?([1-9]\d*)$/.exec(String(v ?? "").trim())?.[1];
@@ -25,11 +26,13 @@ const RESEND = /^(?:gui|gui lai|cho anh xin lai) (?:anh |toi )?(?:video\s+mc|mc[
 const CLEAR = /^(?:bo|xoa) (?:tep dinh kem|tep da gui|anh va video da gui)(?:\s+mc(?:\s+video)?)?[?.!\s]*$/;
 const DRAFT = /^(?:(?:hay|em oi|em|giup anh)[,\s]+)*(?:viet|tao|lap|soan|len) (?:cho anh |giup anh |mot )?(?:kich ban(?: dung)?|ke hoach dung)\s+(?:mc[\s-]*video|video\s+mc|nguoi\s+dan)\b/;
 const USE_DRAFT = /^(?:(?:hay|em oi|em)[,\s]+)*(?:dung|tao|lam) (?:mc[\s-]*video|video\s+mc) (?:theo|tu|dung) (?:ban )?kich ban (?:nay|vua viet|vua gui|do)[?.!\s]*$/;
+const APPROVE_DRAFT = /^(?:(?:anh|toi|minh|uh|uk|u|da|vang)[,\s]+)*(?:duyet|ok|oke|okay|dong y|chot|lam di|dung di|lam luon|dung luon|bat dau(?: lam| dung)?|trien khai|tien hanh)(?:\s+(?:kich ban|video|mc(?:\s*video)?|ngay|luon|di|em|nhe|nha))*[!.?\s]*$/;
+const EDIT_DRAFT = /\b(?:sua|doi|thay|rut gon|ngan hon|dai hon|them|bo|chinh|cau\s*[1-9]|buoc\s*[1-9])\b/;
 const help =
   "🎙️ MC Video (Người dẫn AI khẩu hình · 1080×1920 Full HD · Giọng Quang Huy)\n" +
   "• Nhắn nhanh: /mcvideo 20s chia sẻ 3 mẹo làm việc hiệu quả với AI\n" +
   "• Hoặc nhắn tự nhiên: Tạo video MC 20 giây có người dẫn chia sẻ 3 mẹo tự học\n" +
-  "• Muốn duyệt trước: “Viết kịch bản MC Video 20 giây về [chủ đề]” → “Dựng MC Video theo kịch bản này”.\n" +
+  "• Quy trình chuẩn: Em sẽ gửi kịch bản để anh duyệt 1 lần trước → anh nhắn “Duyệt” là em dựng MP4 ngay.\n" +
   "• Có thể gửi ảnh chú thích “Ảnh người dẫn”, hoặc clip chú thích “Video thô” rồi nhắn “Dựng clip này, giữ giọng gốc”.\n" +
   "• Hỏi “Tiến độ MC Video” hoặc “Gửi lại MC Video” bất kỳ lúc nào.";
 
@@ -199,7 +202,37 @@ export default {
     const active = new Set();
     const key = sender => createHash("sha256").update(`${accountId}:${sender}`).digest("hex");
     const deliveryDir = path.join(state, "phongbanai-video");
+    const sharedApprovalFile = path.join(state, "pending-video-approval.json");
+    const awaitingFile = sender => path.join(deliveryDir, `${key(sender)}.awaiting.json`);
     const pendingFile = (sender, job, storyboard=false) => path.join(deliveryDir, `${key(sender)}.${job}${storyboard ? ".storyboard" : ""}.pending`);
+
+    async function readJsonSafe(file) {
+      try {
+        return JSON.parse(await readFile(file, "utf8"));
+      } catch {
+        return null;
+      }
+    }
+
+    async function isActiveMcApproval(sender) {
+      const [shared, local] = await Promise.all([readJsonSafe(sharedApprovalFile), readJsonSafe(awaitingFile(sender))]);
+      if (!local || Date.now() - (local.createdAt ?? 0) > APPROVAL_TTL) return null;
+      if (shared && shared.app && shared.app !== "mc-video" && (shared.updatedAt ?? 0) > (local.createdAt ?? 0)) return null;
+      return local;
+    }
+
+    async function setMcApproval(sender, info) {
+      await mkdir(deliveryDir, {recursive: true});
+      const now = Date.now();
+      await writeFile(awaitingFile(sender), JSON.stringify({...info, createdAt: now}, null, 2), {mode: 0o600});
+      await writeFile(sharedApprovalFile, JSON.stringify({app: "mc-video", sender, updatedAt: now}, null, 2), {mode: 0o600}).catch(() => {});
+    }
+
+    async function clearMcApproval(sender) {
+      await rm(awaitingFile(sender), {force: true}).catch(() => {});
+      const shared = await readJsonSafe(sharedApprovalFile);
+      if (shared?.app === "mc-video") await rm(sharedApprovalFile, {force: true}).catch(() => {});
+    }
 
     function currentConfig() {
       const config = api.runtime.config.current();
@@ -259,7 +292,7 @@ export default {
         String(current.error ?? "").split("\n", 1)[0].slice(0, 200) : failure(current);
       else if (current.state === "missing") text = "Trình dựng MC Video đã khởi động lại giữa chừng. Anh gửi lại yêu cầu nhé.";
       else if (current.state !== "done") return false;
-      else if (storyboard) text = current.text + '\nKhi ưng ý, nhắn “Dựng MC Video theo kịch bản này”.';
+      else if (storyboard) text = "📝 KỊCH BẢN MC VIDEO (Chờ anh duyệt 1 lần trước khi dựng):\n\n" + current.text + '\n\n👉 Anh nhắn “Duyệt” (hoặc “OK” / “Làm đi”) để em bắt đầu dựng video ngay, hoặc nhắn nội dung muốn chỉnh sửa nhé!';
       else {
         text = "✅ Video MC AI (1080×1920 Full HD · Giọng Piper Quang Huy) của anh đã xong.";
         try { asset = await saveVideo(job, guard); }
@@ -346,9 +379,10 @@ export default {
           const draft = await submit("/api/storyboards", {brief: args});
           if (!ID.test(draft.storyboardId)) throw new Error("Không nhận được mã kịch bản.");
           await remember(draftLocation, draft.storyboardId);
+          await setMcApproval(sender, {storyboardId: draft.storyboardId, brief: args, script: ""});
           guard();
           await queueDelivery(sender, draft.storyboardId, true);
-          return {text: "Em đang viết lời thoại MC Video và chọn thẻ minh họa theo chủ đề. Xong em gửi kịch bản vào đây."};
+          return {text: "📝 Em đang soạn kịch bản MC Video và chọn thẻ minh họa để anh duyệt 1 lần trước khi dựng..."};
         }
         if (mode || intent === "xem" || intent === "trang thai") {
           const job = await latest(location);
@@ -372,25 +406,57 @@ export default {
           guard();
           return {text: "✅ Video MC AI của anh đã xong.", mediaUrl: asset.path};
         }
-        const reuse = USE_DRAFT.test(intent);
-        const storyboardId = reuse ? await latest(draftLocation) : null;
-        if (reuse && !storyboardId) return {text: "Chưa có kịch bản MC Video để dựng. Anh nhắn: Viết kịch bản MC Video 20 giây về [chủ đề]."};
-        const {brief, script} = splitGenerationRequest(args);
+        const awaiting = await isActiveMcApproval(sender);
+        const isApproveCmd = USE_DRAFT.test(intent) || (!!awaiting && APPROVE_DRAFT.test(intent));
+        if (!isApproveCmd && awaiting && EDIT_DRAFT.test(intent) && !OTHER_VIDEO_APPS.test(intent) && !explicitMcVideoRequest(args)) {
+          const updatedBrief = `${awaiting.brief}\nChỉnh sửa kịch bản theo yêu cầu của anh: ${args}`.slice(0, MAX_BRIEF);
+          await ensureEditor();
+          guard();
+          const draft = await submit("/api/storyboards", {brief: updatedBrief});
+          if (!ID.test(draft.storyboardId)) throw new Error("Không nhận được mã kịch bản.");
+          await remember(draftLocation, draft.storyboardId);
+          await setMcApproval(sender, {storyboardId: draft.storyboardId, brief: updatedBrief, script: ""});
+          guard();
+          await queueDelivery(sender, draft.storyboardId, true);
+          return {text: "📝 Em đang cập nhật lại kịch bản MC Video theo ý anh để anh duyệt..."};
+        }
+        const reuse = isApproveCmd;
+        const storyboardId = reuse ? (awaiting?.storyboardId ?? await latest(draftLocation)) : null;
+        if (reuse && !storyboardId) return {text: "Chưa có kịch bản MC Video chờ duyệt. Anh gửi chủ đề MC Video trước để em lên kịch bản nhé."};
+        const parsedReq = reuse && awaiting ? {brief: awaiting.brief ?? "", script: awaiting.script ?? ""} : splitGenerationRequest(args);
+        const {brief, script} = parsedReq;
         if (!brief && !script) return {text: "Anh nhập chủ đề hoặc lời thoại muốn dùng cho MC Video nhé."};
         if (brief.length > MAX_BRIEF) return {text: "Mô tả và chỉ dẫn dựng tối đa 4.096 ký tự."};
         if (script.length > MAX_SCRIPT) return {text: "Lời thoại tối đa 3.500 ký tự. Anh rút ngắn lời thoại rồi gửi lại nhé."};
         await ensureEditor();
-        if (storyboardId) {
-          const draft = await get(`/api/storyboards/${storyboardId}`);
-          if (draft.state === "failed") return {text: "Kịch bản chưa tạo được. Anh gửi lại chủ đề để em viết lại."};
-          if (draft.state !== "done") return {text: "Em vẫn đang viết kịch bản. Khi nhận được bản nháp, anh nhắn dựng lại nhé."};
+        const use = kind => staged[kind]?.expires > Date.now() ? staged[kind].path : null;
+        const keepOrig = Boolean(use("video") && KEEP_ORIGINAL.test(plain(brief)));
+        if (!reuse && !keepOrig) {
+          const fullBrief = script ? `${brief}\nLời thoại đề xuất: ${script}`.slice(0, MAX_BRIEF) : brief;
+          guard();
+          const draft = await submit("/api/storyboards", {brief: fullBrief});
+          if (!ID.test(draft.storyboardId)) throw new Error("Không nhận được mã kịch bản.");
+          await remember(draftLocation, draft.storyboardId);
+          await setMcApproval(sender, {storyboardId: draft.storyboardId, brief, script});
+          guard();
+          await queueDelivery(sender, draft.storyboardId, true);
+          return {text: "📝 Em đang lên kịch bản lời thoại & thẻ minh họa MC Video để gửi anh duyệt 1 lần trước khi dựng..."};
         }
+        if (storyboardId) {
+          let draft = await get(`/api/storyboards/${storyboardId}`);
+          for (let w = 0; w < 15 && draft.state === "running"; w++) {
+            await wait(1000);
+            draft = await get(`/api/storyboards/${storyboardId}`);
+          }
+          if (draft.state === "failed") return {text: "Kịch bản chưa tạo được. Anh gửi lại chủ đề để em viết lại."};
+          if (draft.state !== "done") return {text: "Em vẫn đang hoàn tất bản nháp kịch bản. Khi nhận được kịch bản trên chat, anh nhắn “Duyệt” nhé."};
+        }
+        await clearMcApproval(sender);
         const last = await latest(location);
         if (last) {
           const current = await get(`/api/generations/${last}`).catch(() => null);
           if (["queued", "running"].includes(current?.state)) return {text: "⏳ Video MC trước vẫn đang dựng. Anh có thể hỏi “Tiến độ MC Video”."};
         }
-        const use = kind => staged[kind]?.expires > Date.now() ? staged[kind].path : null;
         const payload = {brief, script};
         if (storyboardId) payload.storyboardId = storyboardId;
         const photo = use("image"), video = use("video");
@@ -413,7 +479,7 @@ export default {
         await queueDelivery(sender, result.generationId);
         return {text: !reuse && KEEP_ORIGINAL.test(plain(brief))
           ? "🎙️ Em đang dựng clip với người nói và giọng gốc qua MC Video."
-          : "🎙️ Em đang dựng video với người dẫn ảo (MC Video · Giọng Quang Huy · 1080×1920). Xong em gửi MP4 thẳng vào đây nhé."};
+          : "🎙️ Đã nhận lệnh duyệt! Em bắt đầu dựng video người dẫn AI (MC Video · Giọng Quang Huy · 1080×1920), xong em gửi MP4 thẳng vào đây nhé."};
       } catch (error) {
         api.logger.warn("MC Video: Telegram video request did not complete");
         const message = error instanceof Error ? error.message.split("\n", 1)[0].slice(0, 260) : "";
@@ -453,7 +519,9 @@ export default {
       const hasStagedMedia = Object.values(staged).some(f => f && f.expires > Date.now());
       const mode = STATUS.test(intent) ? "status" : RESEND.test(intent) ? "resend" : undefined;
       const clear = CLEAR.test(intent);
-      if (!mode && !clear && !DRAFT.test(intent) && !USE_DRAFT.test(intent) && !explicitMcVideoRequest(event.content, hasStagedMedia)) return;
+      const awaiting = await isActiveMcApproval(sender);
+      const awaitingFollowUp = !!awaiting && !OTHER_VIDEO_APPS.test(intent) && (APPROVE_DRAFT.test(intent) || EDIT_DRAFT.test(intent));
+      if (!mode && !clear && !DRAFT.test(intent) && !USE_DRAFT.test(intent) && !awaitingFollowUp && !explicitMcVideoRequest(event.content, hasStagedMedia)) return;
       const guard = () => {
         if (currentOwner() !== sender) throw new Error("Lệnh này dùng trong chat riêng của chủ bot Telegram.");
       };

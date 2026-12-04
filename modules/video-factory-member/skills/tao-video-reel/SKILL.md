@@ -41,21 +41,27 @@ Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, v
        - `image_prompt` (mặc định khi khách không gửi ảnh/video): mô tả chi tiết bằng tiếng Anh cho `cx/gpt-image-2`. **Bắt buộc giữ đồng nhất cùng 1 nhân vật Việt Nam + cùng trang phục + cùng bảng màu ánh sáng** (ví dụ nắng ấm tự nhiên qua cửa kính văn phòng hiện đại kết hợp ánh màn hình xanh teal) xuyên suốt mọi cảnh; chỉ thay đổi cỡ cảnh và góc máy giữa các cảnh (`Medium close-up` → `Over-the-shoulder` → `Wide medium shot` → `Medium two-shot` → `Hero portrait golden hour`). Tuyệt đối không yêu cầu chữ, biển hiệu hay watermark trong ảnh.
        - `pixabay_query`: từ khóa tiếng Anh tìm video/ảnh nền miễn phí từ Pixabay (khi `.env` có `PIXABAY_API_KEY`).
 
-2. **Báo tiến độ ngắn & chờ lệnh hoàn tất trọn vẹn**:
-   - Gửi đúng 1 tin nhắn tiến độ bằng công cụ `message` trước khi chạy lệnh duyệt/render (luôn truyền tường minh `channel: "telegram"` và `target` là ID số của người nhận/nhóm, tuyệt đối không dùng `target: "current"`). Không lặp lại lời báo tiến độ ở phần text trả về của lượt để tránh gửi trùng 2 tin nhắn.
-   - Khi gọi `exec` chạy `--review-only` hoặc `worker.py`, luôn đặt **`background: false, awaitResults: true, yieldMs: 120000, timeoutSeconds: 900`** (tuyệt đối không đặt `background: true` và không gọi `sessions_yield`) để lệnh chạy đồng bộ đến lúc xong rồi gửi video ngay trong lượt.
+   - **Quy tắc BẮT BUỘC: Duyệt kịch bản đúng 1 lần trước khi dựng video**:
+     - **Lượt 1 (Lên kịch bản & Xin duyệt 1 lần)**: Lưu file JSON kịch bản (`"approved": false`) rồi chạy `--draft-only` (chỉ mất < 1 giây, **TUYỆT ĐỐI CHƯA sinh ảnh AI, chưa thu âm, chưa render video**):
+       ```powershell
+       & "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 "{{VIDEO_FACTORY_DIR}}\make_reel.py" --script "{{VIDEO_FACTORY_DIR}}\scripts_in\<job_id>-<version>.json" --draft-only
+       ```
+       Gửi nội dung `formatted_script` trả về cho người dùng qua Telegram (hoặc trả lời trực tiếp trên phiên chat) để người dùng xem tiêu đề, thời lượng dự kiến và lời thoại từng cảnh, kèm lời mời nhắn **“Duyệt”** (hoặc nhắn điểm muốn chỉnh sửa). Kết thúc Lượt 1 tại đây để chờ phản hồi.
+     - **Lượt 2 (Sau khi người dùng nhắn “Duyệt” / “OK” / “Làm đi” — Duyệt 1 lần là chạy trọn gói đến khi giao MP4)**:
+       - Báo đúng 1 tin nhắn tiến độ ngắn bằng công cụ `message` (truyền tường minh `channel: "telegram"` và `target` là ID số của người nhận/nhóm, tuyệt đối không dùng `target: "current"`). Không lặp lại lời báo tiến độ ở text trả về.
+       - Khi gọi `exec` chạy `--review-only` hoặc `worker.py`, luôn đặt **`background: false, awaitResults: true, yieldMs: 120000, timeoutSeconds: 900`** (tuyệt đối không đặt `background: true` và không gọi `sessions_yield`) để lệnh chạy đồng bộ đến lúc xong rồi gửi video ngay trong lượt mà **KHÔNG hỏi duyệt thêm lần thứ 2**.
 
-3. **Tiền kiểm bắt buộc trước khi render (`--review-only`) rồi đưa vào hàng đợi SQLite**:
-   - Chạy bước tiền kiểm để sinh song song ảnh AI, thu giọng đọc, kiểm tra `hyperframes lint`, xuất ảnh chụp khung hình mẫu (`review_frames`) và đo `duration` thực tế trước khi render MP4:
+3. **Tiền kiểm nội bộ (`--approved --review-only`) rồi đưa vào hàng đợi SQLite (chỉ chạy ở Lượt 2 sau khi đã duyệt kịch bản)**:
+   - Chạy bước tiền kiểm với cờ `--approved` để đánh dấu kịch bản đã duyệt, sinh song song ảnh AI, thu giọng đọc, kiểm tra `hyperframes lint`, xuất ảnh chụp khung hình mẫu (`review_frames`) và đo `duration` thực tế trước khi render MP4:
      ```powershell
-     & "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 "{{VIDEO_FACTORY_DIR}}\make_reel.py" --script "{{VIDEO_FACTORY_DIR}}\scripts_in\<job_id>-<version>.json" --review-only
+     & "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 "{{VIDEO_FACTORY_DIR}}\make_reel.py" --script "{{VIDEO_FACTORY_DIR}}\scripts_in\<job_id>-<version>.json" --approved --review-only
      ```
    - Kiểm tra kỹ JSON trả về trước khi render:
-     - `lint_ok == true` và mảng `warnings` trống (nếu có cảnh báo thời lượng lệch mục tiêu quá `±2.0s`, nhịp đọc quá nhanh hoặc cảnh quá ngắn `< 2.2s`, phải tạo bản `v2` điều chỉnh độ dài câu `voice` hoặc `rate` ngay, nhưng **giữ nguyên 100% các chuỗi `image_prompt`** để ăn ngay ảnh đã cache trong `.cache/images/`).
+     - `lint_ok == true` và mảng `warnings` trống (nếu có cảnh báo thời lượng lệch mục tiêu quá `±2.0s`, nhịp đọc quá nhanh hoặc cảnh quá ngắn `< 2.2s`, tự tạo bản `v2` giữ `"approved": true` điều chỉnh độ dài câu `voice` hoặc `rate` ngay, nhưng **giữ nguyên 100% các chuỗi `image_prompt`** để ăn ngay ảnh đã cache trong `.cache/images/`).
      - Kiểm tra `review_frames` đảm bảo chữ tiếng Việt không tràn lề, không đè mặt nhân vật, khoảng cách từ trên phụ đề thoáng rõ.
-   - Khi tiền kiểm đạt 100%, đưa job vào hàng đợi bền vững và kích hoạt worker xử lý ngay (truyền tường minh `--state-dir "{{OPENCLAW_STATE_DIR}}"`):
+   - Khi tiền kiểm đạt 100%, đưa job vào hàng đợi bền vững và kích hoạt worker xử lý ngay (truyền tường minh `--approved --state-dir "{{OPENCLAW_STATE_DIR}}"`):
      ```powershell
-     & "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 "{{VIDEO_FACTORY_DIR}}\job_queue.py" submit --state-dir "{{OPENCLAW_STATE_DIR}}" --payload "{{VIDEO_FACTORY_DIR}}\scripts_in\<job_id>-<version>.json"
+     & "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 "{{VIDEO_FACTORY_DIR}}\job_queue.py" submit --approved --state-dir "{{OPENCLAW_STATE_DIR}}" --payload "{{VIDEO_FACTORY_DIR}}\scripts_in\<job_id>-<version>.json"
      & "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 "{{VIDEO_FACTORY_DIR}}\worker.py" --state-dir "{{OPENCLAW_STATE_DIR}}" --once
      ```
 
