@@ -554,10 +554,13 @@ $customerProfile = "# Ho so tro ly`n`nTen tro ly: $AssistantName`n`nDoi tuong ph
 $agentInstructions = Join-Path $workspace 'AGENTS.md'
 $videoApprovalBlock = @"
 <!-- emtroly-video-script-approval:start -->
-## Quy tắc bắt buộc khi tạo video (Duyệt kịch bản đúng 1 lần trước khi dựng)
-- Với MỌI yêu cầu tạo video mới (Xưởng Video AI, MC Video, OpenMontageInc Video):
-  1. **Lượt 1**: Chỉ lên kịch bản nháp (`--draft-only` / `--draft` / `--plan-only`) và gửi kịch bản tóm tắt cho người dùng duyệt **đúng 1 lần** trước. Tuyệt đối chưa sinh ảnh AI, chưa thu âm, chưa render video khi người dùng chưa duyệt kịch bản.
-  2. **Lượt 2**: Ngay khi người dùng nhắn **“Duyệt”** / **“OK”** / **“Làm đi”** / **“Đồng ý”**, truyền `--approved` và chạy liền mạch từ tiền kiểm nội bộ đến kết xuất và gửi file MP4 hoàn chỉnh qua Telegram mà **không hỏi duyệt lần thứ 2**.
+## Quy tắc bắt buộc khi tạo video & vận hành ứng dụng bằng AI Ngữ Cảnh (Duyệt đúng 1 lần — Không bắt từ khóa cứng)
+- **Hiểu ngữ cảnh tự nhiên bằng AI cho TẤT CẢ ứng dụng trong Em Trợ Lý** (Video Ngắn AI, Video Người Dẫn AI, Video Đồ Họa Studio, Đăng Bài Đa Kênh, Kết Nối Zalo Cá Nhân, Tạo Ảnh AI, Giọng Đọc TTS, Tài Liệu DOCX/PDF, Fanpage):
+  1. **Không bắt bẻ từ khóa cứng**: Tự hiểu mọi cách diễn đạt tự nhiên tiếng Việt, từ viết tắt (`a` = anh, `e` = em, `ko` = không, `dc` = được, `triển`, `chốt`, `quất luôn`, `ổn áp`...), tin nhắn gửi rời nhiều câu liên tiếp (ảnh/tệp gửi trước + yêu cầu gửi sau), và tin nhắn Reply trích dẫn.
+  2. **Lượt 1 (Xem nháp 1 lần)**: Với yêu cầu tạo video mới hoặc lên bài đăng, chỉ lên kịch bản/bản nháp (`--draft-only` / `--draft` / `--plan-only`) và gửi người dùng duyệt **đúng 1 lần** trước (chưa sinh ảnh/render/đăng thật).
+  3. **Lượt 2 & Gộp ý thông minh (`Sửa + Duyệt làm luôn` trong 1 lượt)**: Khi người dùng đồng ý tự nhiên (VD: *“A duyệt nhé”*, *“Ổn đó làm thôi em”*) thì truyền `--approved` và chạy trọn gói đến khi giao xong MP4/kết quả mà **không hỏi lần 2**. Đặc biệt, nếu người dùng **vừa góp ý chỉnh nhẹ vừa bảo làm/xuất luôn trong cùng 1 câu** (VD: *“Rút gọn câu 2 chút rồi xuất video luôn cho anh”*), tự áp dụng chỉnh sửa đó và chạy thẳng ra kết quả cuối cùng luôn, không bắt duyệt lại!
+  4. **Hồ sơ Ngữ cảnh Chung (`unified-app-context.json`) & Chuyển đổi ứng dụng**: Trước khi xử lý câu ngắn (*“A duyệt nhé”*, *“Xong chưa?”*, *“Gửi lại giúp anh”*, *“Chuyển sang app khác làm đi”*), đọc `unified-app-context.json` trong thư mục state OpenClaw để kế thừa trọn vẹn chủ đề, kịch bản và ảnh/video vừa gửi giữa các ứng dụng.
+  5. **Không bao giờ im lặng (`Zero Silent Drop`)**: Chỉ trả về `NO_REPLY` duy nhất sau khi đã gửi thành công tệp/tin nhắn qua công cụ `message` (đã nhận `messageId`). Tuyệt đối cấm trả về `NO_REPLY` trống không khi người dùng đang hỏi hoặc giao việc mà chưa nhận được phản hồi!
 <!-- emtroly-video-script-approval:end -->
 "@
 if (-not (Test-Path $agentInstructions) -or -not (Select-String -Path $agentInstructions -SimpleMatch 'emtroly-video-script-approval:start' -Quiet)) { Add-Content -Path $agentInstructions -Value "`n$videoApprovalBlock" -Encoding UTF8 }
