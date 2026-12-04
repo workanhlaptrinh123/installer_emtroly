@@ -22,8 +22,14 @@ if ($task -and -not (Test-OpenClawTaskTarget -Task $task -Root $root)) { throw '
 $backup = Join-Path (Split-Path -Parent $root) ('openclaw-upgrade-backups\' + $leaf + '-' + (Get-Date -Format yyyyMMddHHmmss) + '-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $backup -Force | Out-Null
 $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-& icacls $backup /inheritance:r /grant:r "${currentUser}:(OI)(CI)(F)" '*S-1-5-18:(OI)(CI)(F)' *> $null
-if ($LASTEXITCODE -ne 0) { throw 'Cannot protect upgrade backup.' }
+$prevAclEap = $ErrorActionPreference
+$aclExit = 1
+try {
+  $ErrorActionPreference = 'Continue'
+  & icacls $backup /inheritance:r /grant:r "${currentUser}:(OI)(CI)(F)" '*S-1-5-18:(OI)(CI)(F)' *> $null
+  $aclExit = $LASTEXITCODE
+} finally { $ErrorActionPreference = $prevAclEap }
+if ($aclExit -ne 0) { throw 'Cannot protect upgrade backup.' }
 Write-Host "Backing up existing state (excluding runtime/backups): $backup"
 & robocopy $root (Join-Path $backup 'state') /E /XJ /XD (Join-Path $root 'runtime') (Join-Path $root 'backups') /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -gt 7) { throw 'State backup failed. Upgrade was not started.' }
@@ -123,24 +129,30 @@ $configChanged = $false
 try {
   $configChanged = $true
   Copy-Item -LiteralPath $candidatePath -Destination $configPath -Force
-  if ($task) {
+  $prevUpgEap = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = 'Continue'
+    if ($task) {
+      $serviceChanged = $true
+      & $nodeExe $cliEntry gateway stop
+      if ($LASTEXITCODE -ne 0) { throw 'Could not stop the selected gateway.' }
+    }
+    & $nodeExe $cliEntry doctor --fix --non-interactive --yes
+    if ($LASTEXITCODE -ne 0) { throw 'OpenClaw state database migration failed. The gateway was not upgraded.' }
+    if ($task) {
+      & $nodeExe $cliEntry gateway stop
+      if ($LASTEXITCODE -ne 0) { throw 'Could not stop the gateway after state database migration.' }
+    }
     $serviceChanged = $true
-    & $nodeExe $cliEntry gateway stop
-    if ($LASTEXITCODE -ne 0) { throw 'Could not stop the selected gateway.' }
+    & $nodeExe $cliEntry gateway install --port $port --force
+    if ($LASTEXITCODE -ne 0) { throw 'Gateway service upgrade failed.' }
+    & $nodeExe $cliEntry gateway restart
+    if ($LASTEXITCODE -ne 0) { throw 'Upgraded gateway failed to restart.' }
+    & $nodeExe $cliEntry gateway status --require-rpc
+    if ($LASTEXITCODE -ne 0) { throw 'Upgraded gateway status failed.' }
+  } finally {
+    $ErrorActionPreference = $prevUpgEap
   }
-  & $nodeExe $cliEntry doctor --fix --non-interactive --yes
-  if ($LASTEXITCODE -ne 0) { throw 'OpenClaw state database migration failed. The gateway was not upgraded.' }
-  if ($task) {
-    & $nodeExe $cliEntry gateway stop
-    if ($LASTEXITCODE -ne 0) { throw 'Could not stop the gateway after state database migration.' }
-  }
-  $serviceChanged = $true
-  & $nodeExe $cliEntry gateway install --port $port --force
-  if ($LASTEXITCODE -ne 0) { throw 'Gateway service upgrade failed.' }
-  & $nodeExe $cliEntry gateway restart
-  if ($LASTEXITCODE -ne 0) { throw 'Upgraded gateway failed to restart.' }
-  & $nodeExe $cliEntry gateway status --require-rpc
-  if ($LASTEXITCODE -ne 0) { throw 'Upgraded gateway status failed.' }
   Save-OpenClawInstanceLauncher -Root $root -InstanceProfile $instanceProfile -CliEntry $cliEntry -Port $port -Node $nodeExe
 } catch {
   $failure = $_

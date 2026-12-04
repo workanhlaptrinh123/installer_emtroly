@@ -498,6 +498,143 @@ exit $LASTEXITCODE
             self.assertEqual(res_state.returncode, 0, res_state.stdout + res_state.stderr)
             self.assertEqual(json.loads(state_json.read_text(encoding="utf-8-sig"))["GroupId"], "-100111222,-100333444")
 
+    def test_upgrade_openclaw_handles_doctor_stderr_and_recovers_gateway_on_genuine_migration_failure(self):
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("Requires Node.js")
+        with tempfile.TemporaryDirectory(prefix="emtroly-manage-upg-mig-") as temporary:
+            import base64
+
+            temp = Path(temporary)
+            home = temp / "home"
+            local_app = temp / "local"
+            oc, _ = self._create_fixture_instance(home, local_app)
+
+            # Downgrade fixture to 2026.11.13 so upgrade-openclaw runs against target 2026.12.1
+            shutil.rmtree(oc / "runtime")
+            rt_old = oc / "runtime/2026.11.13/node_modules/openclaw"
+            rt_old.mkdir(parents=True)
+            (rt_old / "package.json").write_text(json.dumps({"name": "openclaw", "version": "2026.11.13"}), encoding="utf-8")
+            (rt_old / "openclaw.mjs").write_text("console.log('OpenClaw 2026.11.13');\n", encoding="utf-8")
+            (oc / "user-gateway.cjs").write_text("// user gateway\n", encoding="utf-8")
+            (oc / "installer-instance.json").write_text(
+                json.dumps({"root": str(oc), "profile": "member-emtroly", "cli_entry": str(rt_old / "openclaw.mjs"), "port": 19789, "mode": "user"}),
+                encoding="utf-8",
+            )
+            gw_events = temp / "gw-events.log"
+            (oc / "openclaw-instance.ps1").write_text(
+                f"Add-Content -LiteralPath '{gw_events}' -Value ($args -join ' ')\nexit 0\n",
+                encoding="utf-8-sig",
+            )
+
+            payload = temp / "payload"
+            (payload / "windows-installer").mkdir(parents=True)
+            (payload / "native").mkdir(parents=True)
+            shutil.copy2(ROOT / "MANIFEST.txt", payload / "MANIFEST.txt")
+            for name in ("validation.ps1", "codex-cli.ps1", "auto-heal-codex.ps1", "wizard-helpers.ps1", "manage-instance.ps1"):
+                shutil.copy2(ROOT / "windows-installer" / name, payload / "windows-installer" / name)
+
+            fail_flag = temp / "force-doctor-fail.flag"
+            fail_flag.write_text("1", encoding="utf-8")
+            new_cli_js = (
+                "import fs from 'fs';\n"
+                "const args = process.argv.slice(2);\n"
+                "if (args[0] === 'doctor') {\n"
+                "  process.stderr.write('Doctor: startup\\nDoctor: database migrations\\n');\n"
+                f"  if (fs.existsSync({json.dumps(str(fail_flag))})) {{\n"
+                "    fs.writeFileSync(process.env.OPENCLAW_CONFIG_PATH, '{\"corrupted\":true}');\n"
+                "    process.stderr.write('Doctor blocked; required repairs remain incomplete. token=111111:OLD_SECRET_TELEGRAM_TOKEN_123456789 key=sk-old-provider-key-999\\n');\n"
+                "    process.exit(1);\n"
+                "  }\n"
+                "  console.log('Upgraded agent database schema v42 -> v43.\\nDoctor complete.');\n"
+                "  process.exit(0);\n"
+                "}\n"
+                "process.exit(0);\n"
+            )
+            b64_js = base64.b64encode(new_cli_js.encode("utf-8")).decode("ascii")
+            (payload / "native/openclaw-npm.ps1").write_text(
+                f"function Invoke-OpenClawNpmInstall {{ param([string]$RuntimeDir,[string]$OpenClawRoot,[string]$OpenClawVersion,[string]$LogsDir,[string]$NpmCacheRoot,[string]$PayloadRoot,[scriptblock]$StatusCallback,[scriptblock]$LogCallback)\n"
+                f"  $modDir = Join-Path $RuntimeDir 'node_modules\\openclaw'\n"
+                f"  $binDir = Join-Path $RuntimeDir 'node_modules\\.bin'\n"
+                f"  New-Item -ItemType Directory -Force -Path $modDir, $binDir | Out-Null\n"
+                f"  [IO.File]::WriteAllText((Join-Path $modDir 'package.json'), '{{\"name\":\"openclaw\",\"version\":\"2026.12.1\"}}')\n"
+                f"  [IO.File]::WriteAllText((Join-Path $modDir 'openclaw.mjs'), [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{b64_js}')))\n"
+                f"  [IO.File]::WriteAllText((Join-Path $binDir 'openclaw.cmd'), '@echo off')\n"
+                f"  return [pscustomobject]@{{ UsedNodeExe = '{node_bin}' }}\n"
+                f"}}\n",
+                encoding="utf-8-sig",
+            )
+
+            env = {
+                **os.environ,
+                "USERPROFILE": str(home),
+                "LOCALAPPDATA": str(local_app),
+                "EMTROLY_SKIP_PROCESS_SWEEP": "1",
+            }
+
+            # Case 1: Genuine doctor --fix failure restores config, clears stop sentinel, restarts old gateway, and redacts secrets in .diag.json
+            req_file = temp / "req1.json"
+            status_file = temp / "status1.txt"
+            req_file.write_text(json.dumps({"action": "upgrade-openclaw"}), encoding="utf-8")
+            res_fail = subprocess.run(
+                [
+                    SHELL, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                    "-File", str(payload / "windows-installer/manage-instance.ps1"),
+                    "-RunManageWorker",
+                    "-WorkerRequestFile", str(req_file),
+                    "-WorkerPayloadRoot", str(payload),
+                    "-WorkerLogFile", str(status_file),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(res_fail.returncode, 1)
+            self.assertFalse((oc / "user-gateway.stop").exists())
+            restored_cfg = json.loads((oc / "openclaw.json").read_text(encoding="utf-8"))
+            self.assertIn("channels", restored_cfg)
+            self.assertNotIn("corrupted", restored_cfg)
+            events_txt = gw_events.read_text(encoding="utf-8")
+            self.assertIn("gateway stop", events_txt)
+            self.assertIn("gateway restart", events_txt)
+            diag = json.loads(Path(f"{status_file}.diag.json").read_text(encoding="utf-8"))
+            self.assertEqual(diag["code"], "openclaw-state-migration-failed")
+            self.assertIn("Doctor blocked", diag["technicalDetail"])
+            self.assertNotIn("OLD_SECRET_TELEGRAM_TOKEN", diag["technicalDetail"])
+            self.assertNotIn("sk-old-provider-key-999", diag["technicalDetail"])
+
+            # Case 2: Doctor writes progress lines to stderr and exits 0 -> upgrade succeeds cleanly!
+            fail_flag.unlink()
+            req_file2 = temp / "req2.json"
+            status_file2 = temp / "status2.txt"
+            req_file2.write_text(json.dumps({"action": "upgrade-openclaw"}), encoding="utf-8")
+            res_ok = subprocess.run(
+                [
+                    SHELL, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                    "-File", str(payload / "windows-installer/manage-instance.ps1"),
+                    "-RunManageWorker",
+                    "-WorkerRequestFile", str(req_file2),
+                    "-WorkerPayloadRoot", str(payload),
+                    "-WorkerLogFile", str(status_file2),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            status2_txt = status_file2.read_text(encoding="utf-8") if status_file2.exists() else ""
+            self.assertEqual(res_ok.returncode, 0, status2_txt + res_ok.stdout + res_ok.stderr)
+            self.assertIn("Hoàn tất:", status2_txt)
+            self.assertFalse((oc / "user-gateway.stop").exists())
+            self.assertTrue((oc / "logs/upgrade-doctor-latest.log").is_file())
+            inst_after = json.loads((oc / "installer-instance.json").read_text(encoding="utf-8"))
+            self.assertIn("2026.12.1", inst_after["cli_entry"])
+
 
 if __name__ == "__main__":
     unittest.main()

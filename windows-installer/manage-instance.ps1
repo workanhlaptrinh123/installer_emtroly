@@ -39,10 +39,14 @@ function Resolve-EmTroLyPythonExe {
   }
   foreach ($exe in @($candidates | Where-Object { $_ } | Select-Object -Unique)) {
     if ($exe -notlike '*\WindowsApps\*' -and (Test-Path -LiteralPath $exe -PathType Leaf)) {
+      $prevPyEap = $ErrorActionPreference
       try {
+        $ErrorActionPreference = 'Continue'
         & $exe -c 'import sys; sys.exit(0)' *> $null
         if ($LASTEXITCODE -eq 0) { return $exe }
-      } catch { }
+      } catch { } finally {
+        $ErrorActionPreference = $prevPyEap
+      }
     }
   }
   return 'python'
@@ -203,8 +207,16 @@ function Write-ManageStatus([string]$Path, [string]$Text) {
 
 function Protect-EmTroLySecretFile([string]$FilePath) {
   $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-  & icacls $FilePath /inheritance:r /grant:r "${currentUser}:(F)" '*S-1-5-18:(F)' *> $null
-  if ($LASTEXITCODE -ne 0) { throw 'secret-acl-failed' }
+  $prevAclEap = $ErrorActionPreference
+  $aclExit = 1
+  try {
+    $ErrorActionPreference = 'Continue'
+    & icacls $FilePath /inheritance:r /grant:r "${currentUser}:(F)" '*S-1-5-18:(F)' *> $null
+    $aclExit = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prevAclEap
+  }
+  if ($aclExit -ne 0) { throw 'secret-acl-failed' }
 }
 
 function Sync-EmTroLyTelegramMenu([string]$Token) {
@@ -235,11 +247,17 @@ function Invoke-SafeSubProcess {
     [Parameter(Mandatory=$true)][string]$FilePath,
     [Parameter(Mandatory=$true)][string[]]$ArgumentList,
     [int]$TimeoutSeconds = 300,
-    [switch]$CaptureStdout
+    [switch]$CaptureStdout,
+    [switch]$CloseStdin
   )
   $quoted = (@($ArgumentList | ForEach-Object {
     $s = [string]$_
-    if ($s -match '[\s"]') { '"' + $s.Replace('"', '\"') + '"' } else { $s }
+    if ($s.Length -eq 0) { '""' }
+    elseif ($s -match '[\s"]') {
+      $escaped = [regex]::Replace($s, '(\\*)"', '$1$1\"')
+      $escaped = [regex]::Replace($escaped, '(\\*)$', '$1$1')
+      '"' + $escaped + '"'
+    } else { $s }
   }) -join ' ')
   if ($CaptureStdout) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -247,11 +265,15 @@ function Invoke-SafeSubProcess {
     $psi.Arguments = $quoted
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
+    if ($CloseStdin) { $psi.RedirectStandardInput = $true }
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
     $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
     $p = [Diagnostics.Process]::Start($psi)
+    if ($CloseStdin) {
+      try { $p.StandardInput.Close() } catch { }
+    }
     $outTask = $p.StandardOutput.ReadToEndAsync()
     $errTask = $p.StandardError.ReadToEndAsync()
     if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
@@ -259,10 +281,12 @@ function Invoke-SafeSubProcess {
       $p.Dispose()
       throw 'subprocess-timeout'
     }
+    try { $p.WaitForExit() } catch { }
     $rc = $p.ExitCode
     $stdout = if ($outTask.Wait(3000)) { $outTask.Result } else { '' }
+    $stderr = if ($errTask.Wait(3000)) { $errTask.Result } else { '' }
     $p.Dispose()
-    return [pscustomobject]@{ ExitCode = $rc; Stdout = $stdout }
+    return [pscustomobject]@{ ExitCode = $rc; Stdout = $stdout; Stderr = $stderr }
   }
   # No stdout/stderr pipes: prevents long-lived detached daemons (gateway run) from deadlocking WaitForExit
   $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -271,7 +295,11 @@ function Invoke-SafeSubProcess {
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true
   $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+  if ($CloseStdin) { $psi.RedirectStandardInput = $true }
   $proc = [Diagnostics.Process]::Start($psi)
+  if ($CloseStdin) {
+    try { $proc.StandardInput.Close() } catch { }
+  }
   if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
     try { $proc.Kill() } catch { }
     $proc.Dispose()
@@ -279,7 +307,36 @@ function Invoke-SafeSubProcess {
   }
   $code = $proc.ExitCode
   $proc.Dispose()
-  return [pscustomobject]@{ ExitCode = $code; Stdout = '' }
+  return [pscustomobject]@{ ExitCode = $code; Stdout = ''; Stderr = '' }
+}
+
+function Invoke-EmTroLyNativeQuiet {
+  param(
+    [Parameter(Mandatory=$true)][string]$FilePath,
+    [string[]]$ArgumentList = @(),
+    [int]$TimeoutSeconds = 300,
+    [AllowNull()]$StdinText = $null
+  )
+  if ($PSBoundParameters.ContainsKey('StdinText') -and $null -ne $StdinText) {
+    $prevEap = $ErrorActionPreference
+    try {
+      $ErrorActionPreference = 'Continue'
+      $outItems = @($StdinText | & $FilePath @ArgumentList 2>&1 | ForEach-Object {
+        if ($_ -is [System.Management.Automation.ErrorRecord]) { [string]$_.Exception.Message } else { [string]$_ }
+      })
+      $rc = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
+      return [pscustomobject]@{ ExitCode = $rc; Stdout = ($outItems -join "`r`n"); Stderr = '' }
+    } catch {
+      return [pscustomobject]@{ ExitCode = 1; Stdout = ''; Stderr = [string]$_.Exception.Message }
+    } finally {
+      $ErrorActionPreference = $prevEap
+    }
+  }
+  try {
+    return (Invoke-SafeSubProcess -FilePath $FilePath -ArgumentList $ArgumentList -TimeoutSeconds $TimeoutSeconds -CaptureStdout -CloseStdin)
+  } catch {
+    return [pscustomobject]@{ ExitCode = 1; Stdout = ''; Stderr = [string]$_.Exception.Message }
+  }
 }
 
 function Invoke-EmTroLyGatewayInstance([string]$Root, [string[]]$CliArgs) {
@@ -945,30 +1002,33 @@ print(account_name)
       $ensurePy = Join-Path $PayloadDir 'native\skills\tao-tro-ly-openclaw-windows-macos-linux\scripts\ensure_default_telegram_owner.py'
       $finalizePy = Join-Path $PayloadDir 'native\finalize_permissions.py'
       if (Test-Path -LiteralPath $ensurePy -PathType Leaf) {
-        $ownerArgs = @('--openclaw-root', $root, '--account-id', $accountName, '--agent-id', 'main', '--apply', '--backup-dir', (Join-Path $backupDir 'owner'))
+        $ownerArgs = @($ensurePy, '--openclaw-root', $root, '--account-id', $accountName, '--agent-id', 'main', '--apply', '--backup-dir', (Join-Path $backupDir 'owner'))
         foreach ($o in $owners) { $ownerArgs += @('--owner-id', $o) }
-        & $pyExeManage $ensurePy @ownerArgs *> $null
-        if ($LASTEXITCODE -ne 0) { throw 'owner-sync-failed' }
+        $ownerRes = Invoke-EmTroLyNativeQuiet -FilePath $pyExeManage -ArgumentList $ownerArgs -TimeoutSeconds 120
+        if ($ownerRes.ExitCode -ne 0) { throw 'owner-sync-failed' }
       }
       if (Test-Path -LiteralPath $finalizePy -PathType Leaf) {
-        & $pyExeManage $finalizePy --config $configPath --owners ($owners -join ',') *> $null
-        if ($LASTEXITCODE -ne 0) { throw 'permission-sync-failed' }
+        $finRes = Invoke-EmTroLyNativeQuiet -FilePath $pyExeManage -ArgumentList @($finalizePy, '--config', $configPath, '--owners', ($owners -join ',')) -TimeoutSeconds 120
+        if ($finRes.ExitCode -ne 0) { throw 'permission-sync-failed' }
       }
 
       if (Test-Path -LiteralPath $cliEntry -PathType Leaf) {
+        $nodeUpdateExe = Resolve-EmTroLyNodeBinary -OpenClawRoot $root
+        if (-not $nodeUpdateExe) { $nodeUpdateExe = 'node' }
         $approvalsJson = @{
           version = 1
           defaults = @{ security='allowlist'; ask='on-miss'; askFallback='deny'; autoAllowSkills=$false }
           agents = @{ main=@{ security='full'; ask='off'; askFallback='full'; autoAllowSkills=$true; allowlist=@() } }
         } | ConvertTo-Json -Depth 8 -Compress
-        $approvalsJson | & node $cliEntry approvals set --stdin --json *> $null
-        if ($LASTEXITCODE -ne 0) { throw 'approval-check-failed' }
-        & node $cliEntry config validate --json *> $null
-        if ($LASTEXITCODE -ne 0) {
+        $appSetRes = Invoke-EmTroLyNativeQuiet -FilePath $nodeUpdateExe -ArgumentList @($cliEntry, 'approvals', 'set', '--stdin', '--json') -StdinText $approvalsJson -TimeoutSeconds 90
+        if ($appSetRes.ExitCode -ne 0) { throw 'approval-check-failed' }
+        $cfgValRes = Invoke-EmTroLyNativeQuiet -FilePath $nodeUpdateExe -ArgumentList @($cliEntry, 'config', 'validate', '--json') -TimeoutSeconds 90
+        if ($cfgValRes.ExitCode -ne 0) {
           Copy-Item -LiteralPath (Join-Path $backupDir 'openclaw.json') -Destination $configPath -Force
           throw 'config-validation-failed'
         }
-        $approvalState = (& node $cliEntry approvals get --json | Out-String) | ConvertFrom-Json
+        $appGetRes = Invoke-EmTroLyNativeQuiet -FilePath $nodeUpdateExe -ArgumentList @($cliEntry, 'approvals', 'get', '--json') -TimeoutSeconds 90
+        $approvalState = ($appGetRes.Stdout | Out-String) | ConvertFrom-Json
         $updatedCfg = [IO.File]::ReadAllText($configPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
         $checkSettings = [pscustomobject]@{ member = $accountName; owner_ids = ($owners -join ',') }
         Test-MemberInstallerPermissions -Settings $checkSettings -Config $updatedCfg -ApprovalState $approvalState
@@ -1419,7 +1479,9 @@ try {
         $oldUpgNodeOpts = if ($hadUpgNodeOpts) { $env:NODE_OPTIONS } else { $null }
         $hadUpgIa32 = Test-Path Env:OPENSSL_ia32cap
         $oldUpgIa32 = if ($hadUpgIa32) { $env:OPENSSL_ia32cap } else { $null }
+        $prevNpmEap = $ErrorActionPreference
         try {
+          $ErrorActionPreference = 'Continue'
           for ($uTry = 1; $uTry -le 2; $uTry++) {
             $attemptCache = Join-Path $upgCacheRoot ("upgrade-attempt-$uTry")
             New-Item -ItemType Directory -Path $attemptCache -Force | Out-Null
@@ -1436,6 +1498,7 @@ try {
             if ($uTry -lt 2) { Start-Sleep -Seconds 2 }
           }
         } finally {
+          $ErrorActionPreference = $prevNpmEap
           if ($hadUpgCache) { $env:NPM_CONFIG_CACHE = $oldUpgCache } elseif (Test-Path Env:NPM_CONFIG_CACHE) { Remove-Item Env:NPM_CONFIG_CACHE -ErrorAction SilentlyContinue }
           if ($hadUpgNodeOpts) { $env:NODE_OPTIONS = $oldUpgNodeOpts } elseif (Test-Path Env:NODE_OPTIONS) { Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue }
           if ($hadUpgIa32) { $env:OPENSSL_ia32cap = $oldUpgIa32 } elseif (Test-Path Env:OPENSSL_ia32cap) { Remove-Item Env:OPENSSL_ia32cap -ErrorAction SilentlyContinue }
@@ -1452,9 +1515,14 @@ try {
       if (-not (Test-Path -LiteralPath $newCliEntry -PathType Leaf)) { throw 'openclaw-upgrade-entry-missing' }
       $bundledPost = Join-Path $rtTarget 'node_modules\openclaw\scripts\postinstall-bundled-plugins.mjs'
       if (Test-Path -LiteralPath $bundledPost -PathType Leaf) {
-        try { & $nodeExe $bundledPost *> $null } catch { }
+        [void](Invoke-EmTroLyNativeQuiet -FilePath $nodeExe -ArgumentList @($bundledPost) -TimeoutSeconds 180)
       }
 
+      foreach ($staleEnv in @('OPENCLAW_HOME','OPENCLAW_GATEWAY_TOKEN','OPENCLAW_GATEWAY_PASSWORD','OPENCLAW_GATEWAY_PORT','OPENCLAW_SYSTEMD_UNIT','OPENCLAW_LAUNCHD_LABEL','OPENCLAW_WINDOWS_TASK_NAME','OPENCLAW_SERVICE_KIND','OPENCLAW_SERVICE_MARKER','OPENCLAW_GATEWAY_SERVICE_PID')) {
+        Remove-Item "Env:$staleEnv" -ErrorAction SilentlyContinue
+      }
+      $upgUserHome = [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
+      if (-not [string]::IsNullOrWhiteSpace($upgUserHome)) { $env:HOME = $upgUserHome }
       $env:OPENCLAW_ROOT = $root
       $env:OPENCLAW_STATE_DIR = $root
       $env:OPENCLAW_CONFIG_PATH = $configPath
@@ -1463,21 +1531,69 @@ try {
       if ($instance -and $instance.profile) { $env:OPENCLAW_PROFILE = [string]$instance.profile }
 
       Write-ManageStatus $StatusPath 'Đang dừng dịch vụ cũ, đồng bộ cấu trúc dữ liệu và cập nhật...'
-      try { [void](Invoke-EmTroLyGatewayInstance -Root $root -CliArgs @('gateway', 'stop')) } catch { }
-      $doctorExit = 0
-      try {
-        & $nodeExe $newCliEntry doctor --fix --non-interactive --yes *> $null
-        $doctorExit = $LASTEXITCODE
-      } catch {
-        $doctorExit = 1
+      $isUserGateway = (Test-Path -LiteralPath (Join-Path $root 'user-gateway.cjs') -PathType Leaf) -or ($instance -and $instance.PSObject.Properties['mode'] -and [string]$instance.mode -eq 'user')
+      $stopSentinelUpg = Join-Path $root 'user-gateway.stop'
+      if ($isUserGateway) {
+        try { [IO.File]::WriteAllText($stopSentinelUpg, 'stop', $utf8NoBom) } catch { }
       }
-      if ($doctorExit -ne 0) { throw 'openclaw-state-migration-failed' }
+      if (Test-Path -LiteralPath (Join-Path $root 'openclaw-instance.ps1') -PathType Leaf) {
+        try { [void](Invoke-EmTroLyGatewayInstance -Root $root -CliArgs @('gateway', 'stop')) } catch { }
+      }
+      if ($env:EMTROLY_SKIP_PROCESS_SWEEP -ne '1') {
+        try {
+          $lingeringGw = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue | Where-Object {
+            $_.ProcessId -and ([int]$_.ProcessId -ne $PID) -and $_.CommandLine -and
+            $_.CommandLine.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+            ($_.CommandLine -match 'user-gateway\.cjs' -or $_.CommandLine -match '\bgateway\s+run\b')
+          })
+          foreach ($lg in $lingeringGw) {
+            Stop-Process -Id ([int]$lg.ProcessId) -Force -ErrorAction SilentlyContinue
+            Wait-Process -Id ([int]$lg.ProcessId) -Timeout 10 -ErrorAction SilentlyContinue
+          }
+          if ($lingeringGw.Count -gt 0) {
+            Remove-Item -LiteralPath (Join-Path $root 'user-gateway.pid.json') -Force -ErrorAction SilentlyContinue
+          }
+        } catch { }
+      }
+
+      $doctorLogPath = Join-Path $root 'logs\upgrade-doctor-latest.log'
+      $doctorRes = Invoke-EmTroLyNativeQuiet -FilePath $nodeExe -ArgumentList @($newCliEntry, 'doctor', '--fix', '--non-interactive', '--yes') -TimeoutSeconds 360
+      $doctorCombined = ((@($doctorRes.Stdout, $doctorRes.Stderr) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join "`r`n").Trim()
+      if ($doctorCombined) {
+        try {
+          $doctorLogDir = Split-Path -Parent $doctorLogPath
+          if ($doctorLogDir -and -not (Test-Path -LiteralPath $doctorLogDir -PathType Container)) {
+            [void][IO.Directory]::CreateDirectory($doctorLogDir)
+          }
+          [IO.File]::WriteAllText($doctorLogPath, $doctorCombined, $utf8NoBom)
+        } catch { }
+      }
+      $doctorExit = [int]$doctorRes.ExitCode
+      $needsPostPluginDoctorVerify = $false
+      if ($doctorExit -ne 0 -and $doctorCombined -match 'Doctor finished with plugin load errors' -and $doctorCombined -notmatch 'Doctor blocked|Doctor could not complete maintenance') {
+        $needsPostPluginDoctorVerify = $true
+        $doctorExit = 0
+      }
+      if ($doctorExit -ne 0) {
+        if ($doctorCombined) {
+          $lastManageTechDetail = $doctorCombined
+          $lastManagePrimaryError = (@($doctorCombined -split "`r?`n" | Where-Object { $_ -and $_ -notmatch '^Doctor:\s' } | Select-Object -Last 8) -join ' | ')
+        }
+        $backupCfg = Join-Path $backupDir 'openclaw.json'
+        if (Test-Path -LiteralPath $backupCfg -PathType Leaf) {
+          try { Copy-Item -LiteralPath $backupCfg -Destination $configPath -Force } catch { }
+        }
+        Remove-Item -LiteralPath $stopSentinelUpg -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath (Join-Path $root 'openclaw-instance.ps1') -PathType Leaf) {
+          try { [void](Invoke-EmTroLyGatewayInstance -Root $root -CliArgs @('gateway', 'restart')) } catch { }
+        }
+        throw 'openclaw-state-migration-failed'
+      }
 
       $pyExe = Resolve-EmTroLyPythonExe
       $pyForHelper = if ($pyExe -and $pyExe -ne 'python' -and (Test-Path -LiteralPath $pyExe -PathType Leaf)) { $pyExe } else { '' }
       $instProfile = if ($instance -and $instance.profile) { [string]$instance.profile } else { $state.AccountName }
       $gwPort = if ($state.GatewayPort -match '^[0-9]+$' -and [int]$state.GatewayPort -ge 1024) { [int]$state.GatewayPort } else { 19789 }
-      $isUserGateway = (Test-Path -LiteralPath (Join-Path $root 'user-gateway.cjs') -PathType Leaf) -or ($instance -and $instance.PSObject.Properties['mode'] -and [string]$instance.mode -eq 'user')
       $winInstHelper = Join-Path $PayloadDir 'native\windows-instance.ps1'
       if (Test-Path -LiteralPath $winInstHelper -PathType Leaf) {
         . $winInstHelper
@@ -1518,14 +1634,14 @@ try {
       if ((Test-Path -LiteralPath $modMgrInstaller -PathType Leaf) -and ((Test-Path -LiteralPath (Join-Path $root 'modules.json') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $root 'module-catalog') -PathType Container))) {
         Write-ManageStatus $StatusPath 'Đang cập nhật bộ kỹ năng mới nhất cho trợ lý...'
         try {
-          & $psExeUpg -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $modMgrInstaller -OpenClawRoot $root *> $null
+          [void](Invoke-SafeSubProcess -FilePath $psExeUpg -ArgumentList @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $modMgrInstaller, '-OpenClawRoot', $root) -TimeoutSeconds 180 -CloseStdin)
           $modMgr = Join-Path $root 'module-manager.ps1'
           if (Test-Path -LiteralPath $modMgr -PathType Leaf) {
             $hadSkipMod = Test-Path Env:OPENCLAW_SKIP_MODULE_RESTART
             $prevSkipMod = if ($hadSkipMod) { $env:OPENCLAW_SKIP_MODULE_RESTART } else { $null }
             try {
               $env:OPENCLAW_SKIP_MODULE_RESTART = '1'
-              & $psExeUpg -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $modMgr -Command install *> $null
+              [void](Invoke-SafeSubProcess -FilePath $psExeUpg -ArgumentList @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $modMgr, '-Command', 'install') -TimeoutSeconds 300 -CloseStdin)
             } finally {
               if ($hadSkipMod) { $env:OPENCLAW_SKIP_MODULE_RESTART = $prevSkipMod } elseif (Test-Path Env:OPENCLAW_SKIP_MODULE_RESTART) { Remove-Item Env:OPENCLAW_SKIP_MODULE_RESTART -ErrorAction SilentlyContinue }
             }
@@ -1533,7 +1649,7 @@ try {
         } catch { }
       } elseif ((Test-Path -LiteralPath (Join-Path $PayloadDir 'native\sync-skills.ps1') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $root 'workspace\skills') -PathType Container)) {
         try {
-          & $psExeUpg -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File (Join-Path $PayloadDir 'native\sync-skills.ps1') -OpenClawRoot $root -BundleDir (Join-Path $PayloadDir 'native\skills') *> $null
+          [void](Invoke-SafeSubProcess -FilePath $psExeUpg -ArgumentList @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PayloadDir 'native\sync-skills.ps1'), '-OpenClawRoot', $root, '-BundleDir', (Join-Path $PayloadDir 'native\skills')) -TimeoutSeconds 180 -CloseStdin)
         } catch { }
       }
 
@@ -1541,8 +1657,9 @@ try {
       $hasZaloPlugin = $false
       $zPluginSrc = ''
       try {
-        $zInfoRaw = (& $nodeExe $newCliEntry plugins info zalouser --json 2>$null | Out-String).Trim()
-        if ($LASTEXITCODE -eq 0 -and $zInfoRaw) {
+        $zInfoRes = Invoke-EmTroLyNativeQuiet -FilePath $nodeExe -ArgumentList @($newCliEntry, 'plugins', 'info', 'zalouser', '--json') -TimeoutSeconds 60
+        $zInfoRaw = ([string]$zInfoRes.Stdout).Trim()
+        if ($zInfoRes.ExitCode -eq 0 -and $zInfoRaw) {
           $zInfoObj = $zInfoRaw | ConvertFrom-Json
           if ($zInfoObj -and $zInfoObj.plugin) {
             $hasZaloPlugin = $true
@@ -1566,17 +1683,18 @@ try {
           try {
             foreach ($zReg in @('https://registry.npmjs.org/', 'https://registry.npmmirror.com/')) {
               $env:NPM_CONFIG_REGISTRY = $zReg
-              & $nodeExe $newCliEntry plugins install --pin --force "npm:@openclaw/zalouser@$targetVer" *> $null
-              if ($LASTEXITCODE -eq 0) { $zPkgOk = $true; break }
+              $zInstRes = Invoke-EmTroLyNativeQuiet -FilePath $nodeExe -ArgumentList @($newCliEntry, 'plugins', 'install', '--pin', '--force', "npm:@openclaw/zalouser@$targetVer") -TimeoutSeconds 600
+              if ($zInstRes.ExitCode -eq 0) { $zPkgOk = $true; break }
             }
           } finally {
             if ($hadRegZu) { $env:NPM_CONFIG_REGISTRY = $oldRegZu } elseif (Test-Path Env:NPM_CONFIG_REGISTRY) { Remove-Item Env:NPM_CONFIG_REGISTRY -ErrorAction SilentlyContinue }
           }
           if ($zPkgOk) {
-            & $nodeExe $newCliEntry plugins enable zalouser *> $null
+            [void](Invoke-EmTroLyNativeQuiet -FilePath $nodeExe -ArgumentList @($newCliEntry, 'plugins', 'enable', 'zalouser') -TimeoutSeconds 120)
             try {
-              $zAfterRaw = (& $nodeExe $newCliEntry plugins info zalouser --json 2>$null | Out-String).Trim()
-              if ($LASTEXITCODE -eq 0 -and $zAfterRaw) {
+              $zAfterRes = Invoke-EmTroLyNativeQuiet -FilePath $nodeExe -ArgumentList @($newCliEntry, 'plugins', 'info', 'zalouser', '--json') -TimeoutSeconds 60
+              $zAfterRaw = ([string]$zAfterRes.Stdout).Trim()
+              if ($zAfterRes.ExitCode -eq 0 -and $zAfterRaw) {
                 $zAfterObj = $zAfterRaw | ConvertFrom-Json
                 if ($zAfterObj -and $zAfterObj.plugin -and $zAfterObj.plugin.source) { $zPluginSrc = [string]$zAfterObj.plugin.source }
               }
@@ -1591,30 +1709,43 @@ try {
         if ((Test-Path -LiteralPath $deployNative -PathType Leaf) -and $pyForHelper) {
           $instAccount = if ($state.AccountName) { [string]$state.AccountName } else { 'emtroly' }
           try {
-            & $pyForHelper $deployNative --root $root --home $userHome --node $nodeExe --cli-entry $newCliEntry --telegram-account $instAccount --zalo-account default --agent main --ensure *> $null
+            [void](Invoke-EmTroLyNativeQuiet -FilePath $pyForHelper -ArgumentList @($deployNative, '--root', $root, '--home', $userHome, '--node', $nodeExe, '--cli-entry', $newCliEntry, '--telegram-account', $instAccount, '--zalo-account', 'default', '--agent', 'main', '--ensure') -TimeoutSeconds 300)
           } catch { }
         }
         $mentionScript = Join-Path $PayloadDir 'zalo\install-windows-reply-mention.py'
         if ((Test-Path -LiteralPath $mentionScript -PathType Leaf) -and $zPluginSrc -and $pyForHelper) {
           try {
-            & $pyForHelper $mentionScript --plugin-source $zPluginSrc --root $root --node $nodeExe --cli-entry $newCliEntry *> $null
+            [void](Invoke-EmTroLyNativeQuiet -FilePath $pyForHelper -ArgumentList @($mentionScript, '--plugin-source', $zPluginSrc, '--root', $root, '--node', $nodeExe, '--cli-entry', $newCliEntry) -TimeoutSeconds 300)
           } catch { }
         }
       }
 
+      if ($needsPostPluginDoctorVerify) {
+        $recheckRes = Invoke-EmTroLyNativeQuiet -FilePath $nodeExe -ArgumentList @($newCliEntry, 'doctor', '--fix', '--non-interactive', '--yes') -TimeoutSeconds 360
+        if ($recheckRes.ExitCode -ne 0) {
+          $recheckCombined = ((@($recheckRes.Stdout, $recheckRes.Stderr) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join "`r`n").Trim()
+          if ($recheckCombined) {
+            $lastManageTechDetail = $recheckCombined
+            $lastManagePrimaryError = (@($recheckCombined -split "`r?`n" | Where-Object { $_ -and $_ -notmatch '^Doctor:\s' } | Select-Object -Last 8) -join ' | ')
+          }
+          throw 'openclaw-state-migration-failed'
+        }
+      }
+
+      Remove-Item -LiteralPath $stopSentinelUpg -Force -ErrorAction SilentlyContinue
       Write-ManageStatus $StatusPath 'Đang khởi động lại Gateway phiên bản mới...'
       if ($isUserGateway -and (Test-Path -LiteralPath (Join-Path $root 'openclaw-instance.ps1') -PathType Leaf)) {
         try {
           [void](Invoke-EmTroLyGatewayInstance -Root $root -CliArgs @('gateway', 'restart'))
         } catch {
-          & $nodeExe $newCliEntry gateway install --port $gwPort --force *> $null
-          & $nodeExe $newCliEntry gateway restart *> $null
+          try { [void](Invoke-SafeSubProcess -FilePath $nodeExe -ArgumentList @($newCliEntry, 'gateway', 'install', '--port', ([string]$gwPort), '--force') -TimeoutSeconds 120) } catch { }
+          try { [void](Invoke-SafeSubProcess -FilePath $nodeExe -ArgumentList @($newCliEntry, 'gateway', 'restart') -TimeoutSeconds 120) } catch { }
         }
       } else {
-        & $nodeExe $newCliEntry gateway restart *> $null
-        if ($LASTEXITCODE -ne 0) {
-          & $nodeExe $newCliEntry gateway install --port $gwPort --force *> $null
-          & $nodeExe $newCliEntry gateway restart *> $null
+        $gwRestartRes = Invoke-SafeSubProcess -FilePath $nodeExe -ArgumentList @($newCliEntry, 'gateway', 'restart') -TimeoutSeconds 120
+        if ($gwRestartRes.ExitCode -ne 0) {
+          try { [void](Invoke-SafeSubProcess -FilePath $nodeExe -ArgumentList @($newCliEntry, 'gateway', 'install', '--port', ([string]$gwPort), '--force') -TimeoutSeconds 120) } catch { }
+          try { [void](Invoke-SafeSubProcess -FilePath $nodeExe -ArgumentList @($newCliEntry, 'gateway', 'restart') -TimeoutSeconds 120) } catch { }
         }
       }
       $fromLabel = if ($curVer) { "v$curVer " } else { '' }
