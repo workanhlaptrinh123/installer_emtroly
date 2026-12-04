@@ -1,8 +1,11 @@
 {
   "id": "openmontage-video",
-  "name": "OpenMontageInc Video",
-  "description": "Tạo video chuyển động tối giản Full HD bằng OpenMontage (giọng Piper Quang Huy) ngay trong Telegram.",
-  "commandAliases": [{"name": "openmontage", "kind": "runtime-slash"}],
+  "name": "Video Đồ Họa Studio",
+  "description": "Tạo video đồ họa chuyển động 4 cảnh chuẩn Studio Full HD (giọng Piper Quang Huy) ngay trong Telegram.",
+  "commandAliases": [
+    {"name": "openmontage", "kind": "runtime-slash"},
+    {"name": "videodohoa", "kind": "runtime-slash"}
+  ],
   "activation": {"onStartup": true},
   "configSchema": {
     "type": "object",

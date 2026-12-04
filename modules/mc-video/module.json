@@ -1,7 +1,7 @@
 {
   "id": "mc-video",
   "version": "0.2.0",
-  "description": "MC Video: trình dựng video quay thô, người dẫn AI và plugin OpenClaw chạy cục bộ",
+  "description": "Video Người Dẫn AI (MC Video): trình dựng video quay thô, người dẫn AI khẩu hình và plugin OpenClaw chạy cục bộ",
   "tier": "optional",
   "requires": [],
   "conflicts": [],

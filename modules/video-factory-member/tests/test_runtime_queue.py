@@ -203,7 +203,7 @@ class RuntimeQueueTests(unittest.TestCase):
             draft_out = json.loads(r_draft.stdout)
             self.assertTrue(draft_out["ok"])
             self.assertEqual(draft_out["stage"], "draft-ready")
-            self.assertIn("KỊCH BẢN XƯỞNG VIDEO AI", draft_out["formatted_script"])
+            self.assertIn("KỊCH BẢN VIDEO NGẮN AI", draft_out["formatted_script"])
             self.assertIn("25 phút", draft_out["formatted_script"])
 
             # 2) Calling --review-only WITHOUT approval is blocked (exit 2, awaiting-script-approval)

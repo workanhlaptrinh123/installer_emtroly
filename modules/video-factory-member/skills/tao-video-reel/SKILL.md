@@ -3,11 +3,11 @@ name: "tao-video-reel"
 description: "Tạo video dọc 9:16 (1080x1920), ngang 16:9 hoặc vuông 1:1 chuẩn Editor Pro (HyperFrames 0.9.106) với một giọng đọc tiếng Việt đồng nhất (Piper Quang Huy mặc định), phụ đề highlight từng từ, nhân vật AI xuyên suốt (cx/gpt-image-2), nhạc nền auto-ducking & SFX."
 ---
 
-# Tạo Video Reel Chuẩn Editor Pro (Em Trợ Lý — Xưởng Video AI)
+# Video Ngắn AI — Tạo Video Reel Chuẩn Editor Pro (Em Trợ Lý)
 
-Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, video TikTok/Reels/Shorts, hoặc yêu cầu đích danh **Xưởng Video AI**.
-- Nếu người dùng yêu cầu đích danh **MC Video** / người dẫn ảo khẩu hình nói chuyện: dùng skill `mc-video`.
-- Nếu người dùng yêu cầu đích danh **OpenMontage**: dùng skill `openmontage-video`.
+Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, video TikTok/Reels/Shorts, hoặc yêu cầu đích danh **Video Ngắn AI** (tên cũ: *Xưởng Video AI*).
+- Nếu người dùng yêu cầu đích danh **Video Người Dẫn AI** (*MC Video* / người dẫn ảo khẩu hình nói chuyện): dùng skill `mc-video`.
+- Nếu người dùng yêu cầu đích danh **Video Đồ Họa Studio** (*OpenMontage* / video đồ họa chuyển động 4 cảnh): dùng skill `openmontage-video`.
 
 ## Quy trình chuẩn Editor Pro
 

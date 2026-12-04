@@ -24,19 +24,20 @@ const plain = (s) =>
     .trim();
 
 const MENTIONS_OPENMONTAGE = /\bopen\s*montage(?:inc)?\b/i;
-const OTHER_VIDEO_APPS = /\b(?:xuong video(?: ai)?|video[\s-]*factory|mc[\s-]*video|video\s+mc|tao-video-reel)\b/;
+const MENTIONS_STUDIO_GRAPHICS = /\b(?:open\s*montage(?:inc)?|video\s+do\s+hoa(?:\s+studio)?|do\s+hoa\s+studio)\b/;
+const OTHER_VIDEO_APPS = /\b(?:video\s+ngan(?:\s+ai)?|xuong video(?: ai)?|video[\s-]*factory|video\s+nguoi\s+dan(?:\s+ai)?|mc[\s-]*video|video\s+mc|tao-video-reel)\b/;
 const STATUS_RE = /\b(?:xong chua|tien do|den dau|trang thai)\b/;
 const RESEND_RE = /\b(?:gui lai|xin lai)\b/;
-const APPROVE_RE = /^(?:(?:anh|toi|minh|uh|uk|u|da|vang)[,\s]+)*(?:duyet|ok|oke|okay|dong y|chot|lam di|dung di|lam luon|dung luon|bat dau(?: lam| dung)?|trien khai|tien hanh)(?:\s+(?:kich ban|video|open\s*montage(?:inc)?|ngay|luon|di|em|nhe|nha))*[!.?\s]*$/;
+const APPROVE_RE = /^(?:(?:anh|toi|minh|uh|uk|u|da|vang)[,\s]+)*(?:duyet|ok|oke|okay|dong y|chot|lam di|dung di|lam luon|dung luon|bat dau(?: lam| dung)?|trien khai|tien hanh)(?:\s+(?:kich ban|video(?:\s+do\s+hoa(?:\s+studio)?)?|open\s*montage(?:inc)?|ngay|luon|di|em|nhe|nha))*[!.?\s]*$/;
 const EDIT_DRAFT_RE = /\b(?:sua|doi|thay|rut gon|ngan hon|dai hon|them|bo|chinh|canh\s*[1-4]|buoc\s*[1-3]|cau\s*[1-4])\b/;
 
 const HELP_TEXT =
-  "🎬 OpenMontageInc Video (Giọng Piper Quang Huy · Full HD)\n" +
-  "• Nhắn: /openmontage 3 lợi ích khi dùng trợ lý AI mỗi ngày\n" +
-  "• Hoặc nhắn tự nhiên: Tạo video OpenMontage 18s về [chủ đề]\n" +
+  "🎬 Video Đồ Họa Studio (4 cảnh chuyển động · Giọng Piper Quang Huy · Full HD)\n" +
+  "• Nhắn nhanh: /videodohoa 3 lợi ích khi dùng trợ lý AI mỗi ngày (hoặc /openmontage ...)\n" +
+  "• Hoặc nhắn tự nhiên: Dùng Video Đồ Họa Studio tạo video 18s về [chủ đề]\n" +
   "• Quy trình chuẩn: Em sẽ lên kịch bản 4 cảnh để anh duyệt 1 lần trước → anh nhắn “Duyệt” là em dựng MP4 ngay.\n" +
   "• Thêm “9:16” hoặc “dọc” nếu muốn khung dọc Reels/TikTok.\n" +
-  "• Hỏi “Tiến độ OpenMontage” hoặc “Gửi lại video OpenMontage” bất kỳ lúc nào.";
+  "• Hỏi “Tiến độ Video Đồ Họa Studio” hoặc “Gửi lại Video Đồ Họa Studio” bất kỳ lúc nào.";
 
 function resolveOwner(ctx, config, accountId) {
   if ((ctx.channelId ?? ctx.channel) !== "telegram" || (ctx.accountId && ctx.accountId !== accountId)) return;
@@ -50,7 +51,7 @@ function resolveOwner(ctx, config, accountId) {
 
 export default {
   id: "openmontage-video",
-  name: "OpenMontageInc Video",
+  name: "Video Đồ Họa Studio",
   register(api) {
     const accountId = api.pluginConfig?.accountId ?? "emtroly";
     const omDir = api.pluginConfig?.openmontageDir ?? fileURLToPath(new URL("..", import.meta.url));
@@ -141,7 +142,7 @@ export default {
             undefined,
             { assertCommitAllowed: guard }
           );
-          text = `✅ Video OpenMontage (${st.resolution ?? "1080p"} · ${st.duration_seconds ?? 10}s · Giọng Piper Quang Huy) của anh đã xong.`;
+          text = `✅ Video Đồ Họa Studio (${st.resolution ?? "1080p"} · ${st.duration_seconds ?? 10}s · Giọng Piper Quang Huy) của anh đã xong.`;
         }
       } else {
         return false;
@@ -239,7 +240,7 @@ export default {
 
       if (!isApprove) {
         const effectivePrompt =
-          awaiting && EDIT_DRAFT_RE.test(norm) && !MENTIONS_OPENMONTAGE.test(trimmed)
+          awaiting && EDIT_DRAFT_RE.test(norm) && !MENTIONS_STUDIO_GRAPHICS.test(norm)
             ? `${awaiting.prompt}. Chỉnh sửa kịch bản theo yêu cầu của anh: ${trimmed}`
             : trimmed;
         const draftJobId = awaiting?.jobId ?? `om-${randomUUID().replace(/-/g, "").slice(0, 12)}`;
@@ -270,26 +271,28 @@ export default {
       proc.unref();
 
       return {
-        text: "🎬 Đã nhận lệnh duyệt! Em bắt đầu dựng video bằng OpenMontage Studio (4 cảnh Editorial · Ảnh AI · Giọng Piper Quang Huy Full HD). Hoàn tất sau ít giây em gửi MP4 thẳng vào đây nhé.",
+        text: "🎬 Đã nhận lệnh duyệt! Em bắt đầu dựng Video Đồ Họa Studio (4 cảnh Editorial · Ảnh AI · Giọng Piper Quang Huy Full HD). Hoàn tất sau ít giây em gửi MP4 thẳng vào đây nhé.",
       };
     }
 
-    api.registerCommand({
-      name: "openmontage",
-      description: "Tạo video chuyển động tối giản Full HD bằng OpenMontageInc Video",
-      channels: ["telegram"],
-      requireAuth: true,
-      requiredScopes: ["operator.admin"],
-      exposeSenderIsOwner: true,
-      acceptsArgs: true,
-      async handler(ctx) {
-        const sender = resolveOwner(ctx, ctx.config, accountId);
-        if (!sender || ctx.isAuthorizedSender !== true || ctx.senderIsOwner === false) {
-          return { text: "Lệnh /openmontage chỉ dùng trong chat riêng của chủ bot Telegram." };
-        }
-        return handleRequest(sender, ctx.args ?? "");
-      },
-    });
+    for (const cmdName of ["openmontage", "videodohoa"]) {
+      api.registerCommand({
+        name: cmdName,
+        description: "Tạo video đồ họa chuyển động 4 cảnh Full HD bằng Video Đồ Họa Studio",
+        channels: ["telegram"],
+        requireAuth: true,
+        requiredScopes: ["operator.admin"],
+        exposeSenderIsOwner: true,
+        acceptsArgs: true,
+        async handler(ctx) {
+          const sender = resolveOwner(ctx, ctx.config, accountId);
+          if (!sender || ctx.isAuthorizedSender !== true || ctx.senderIsOwner === false) {
+            return { text: `Lệnh /${cmdName} chỉ dùng trong chat riêng của chủ bot Telegram.` };
+          }
+          return handleRequest(sender, ctx.args ?? "");
+        },
+      });
+    }
 
     api.on("before_dispatch", async (event, ctx) => {
       if (ctx.channelId !== "telegram" || ctx.accountId !== accountId || event.isGroup !== false || typeof event.content !== "string") return;
@@ -299,7 +302,7 @@ export default {
       const norm = plain(event.content);
       const awaiting = await getActiveOmApproval(sender);
       const awaitingFollowUp = !!awaiting && !OTHER_VIDEO_APPS.test(norm) && (APPROVE_RE.test(norm) || EDIT_DRAFT_RE.test(norm));
-      if (!MENTIONS_OPENMONTAGE.test(event.content) && !awaitingFollowUp) return;
+      if (!MENTIONS_STUDIO_GRAPHICS.test(norm) && !awaitingFollowUp) return;
       const reply = await handleRequest(sender, event.content);
       return { handled: true, text: reply.text };
     });
