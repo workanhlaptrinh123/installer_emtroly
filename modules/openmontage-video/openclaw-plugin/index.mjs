@@ -4,39 +4,32 @@ import { access, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/p
 import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import {
+  classifyContextualIntent,
+  plainVi,
+  readUnifiedSession,
+  recordInboundTurn,
+  shouldConsultAiRouter,
+  stripReplyAndMediaTags,
+  updateUnifiedSession,
+} from "./ai-context-router.mjs";
 
 const execFileAsync = promisify(execFile);
 
 const MIB = 1024 ** 2;
 const FILE_LIMIT = 49 * MIB;
-const ATTACH_TTL = 45 * 60 * 1000;
+const STALE_RUNNING_TTL = 20 * 60 * 1000;
 const DELIVERY_TTL = 2 * 60 * 60 * 1000;
 const APPROVAL_TTL = 2 * 60 * 60 * 1000;
 const PENDING_RE = /^([0-9a-f]{64})\.(om-[a-z0-9_-]{4,36})\.pending$/i;
 const tgId = (v) => /^(?:telegram:)?(?:user:|direct:)?([1-9]\d*)$/.exec(String(v ?? "").trim())?.[1];
 
-const plain = (s) =>
-  String(s ?? "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[đĐ]/g, "d")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim();
-
-const MENTIONS_STUDIO_GRAPHICS = /\b(?:open\s*montage(?:inc)?|video\s+do\s+hoa(?:\s+studio)?|do\s+hoa\s+studio)\b/;
-const OTHER_VIDEO_APPS = /\b(?:video\s+ngan(?:\s+ai)?|xuong video(?: ai)?|video[\s-]*factory|video\s+nguoi\s+dan(?:\s+ai)?|mc[\s-]*video|video\s+mc|tao-video-reel)\b/;
-const STATUS_RE = /\b(?:xong chua|tien do|den dau|trang thai)\b/;
-const RESEND_RE = /\b(?:gui lai|xin lai)\b/;
-const APPROVE_RE = /^(?:(?:anh|toi|minh|uh|uk|u|da|vang)[,\s]+)*(?:duyet|ok|oke|okay|dong y|chot|lam di|dung di|lam luon|dung luon|bat dau(?: lam| dung)?|trien khai|tien hanh)(?:\s+(?:kich ban|ban dung|video(?:\s+do\s+hoa(?:\s+studio)?)?|open\s*montage(?:inc)?|ngay|luon|di|em|nhe|nha))*[!.?\s]*$/;
-const EDIT_DRAFT_RE = /\b(?:sua|doi|thay|rut gon|ngan hon|dai hon|them|bo|chinh|canh\s*\d+|buoc\s*\d+|cau\s*\d+|doan\s*\d+)\b/;
-
 const HELP_TEXT =
-  "🎬 Video Đồ Họa Studio Pro (Đa cảnh chuyển động · Giọng Piper Quang Huy mặc định · Hậu Kỳ Video Quay Sẵn)\n" +
+  "🎬 Video Đồ Họa Studio Pro (AI Hiểu Ngữ Cảnh Tự Nhiên · Giọng Piper Quang Huy mặc định · Hậu Kỳ Video Quay Sẵn)\n" +
   "• Tạo mới từ ý tưởng: /videodohoa Tạo video 24s dọc về 5 cách tự động hóa công việc với AI\n" +
-  "• Dựng & ghép video quay sẵn: /videodohoa Ghép video \"D:\\QuaySan\\clip1.mp4\" \"D:\\QuaySan\\clip2.mp4\" dọc (tự cắt khoảng lặng, bỏ câu nói vấp, chèn B-Roll & phụ đề)\n" +
-  "• Mở giao diện bàn dựng tiếng Việt trên máy: bấm nút “Mở” trong Kho ứng dụng (http://127.0.0.1:4750)\n" +
-  "• Hỏi “Tiến độ Video Đồ Họa Studio” hoặc “Gửi lại Video Đồ Họa Studio” bất kỳ lúc nào.";
+  "• Gửi kèm ảnh hoặc nhiều clip quay sẵn rồi nhắn yêu cầu tự nhiên — AI tự gom ngữ cảnh & lên kịch bản duyệt 1 lần\n" +
+  "• Có thể nhắn tự nhiên: “A duyệt nhé”, “Rút gọn câu 2 rồi xuất luôn”, “Xong chưa em?”, hoặc “Chuyển kịch bản sang MC Video”\n" +
+  "• Giao diện bàn dựng trên máy: bấm nút “Mở” trong Kho ứng dụng (http://127.0.0.1:4750).";
 
 function resolveOwner(ctx, config, accountId) {
   if ((ctx.channelId ?? ctx.channel) !== "telegram" || (ctx.accountId && ctx.accountId !== accountId)) return;
@@ -56,8 +49,7 @@ export default {
     const omDir = api.pluginConfig?.openmontageDir ?? fileURLToPath(new URL("..", import.meta.url));
     const stateRoot = api.runtime.state.resolveStateDir();
     const deliveryDir = path.join(stateRoot, "openmontage-video");
-    const sharedApprovalFile = path.join(stateRoot, "pending-video-approval.json");
-    const attachedClips = new Map();
+    const mcDeliveryDir = path.join(stateRoot, "phongbanai-video");
     const senderKey = (sender) => createHash("sha256").update(`${accountId}:${sender}`).digest("hex");
     const statusPath = (jobId) => path.join(deliveryDir, `${jobId}.status.json`);
     const latestPath = (sender) => path.join(deliveryDir, `${senderKey(sender)}.latest`);
@@ -85,30 +77,34 @@ export default {
 
     async function readJsonSafe(file) {
       try {
-        return JSON.parse(await readFile(file, "utf8"));
+        return JSON.parse((await readFile(file, "utf8")).replace(/^\uFEFF/, ""));
       } catch {
         return null;
       }
     }
 
-    async function getActiveOmApproval(sender) {
-      const [shared, local] = await Promise.all([readJsonSafe(sharedApprovalFile), readJsonSafe(awaitingPath(sender))]);
-      if (!local || Date.now() - (local.createdAt ?? 0) > APPROVAL_TTL) return null;
-      if (shared && shared.app && shared.app !== "openmontage-video" && (shared.updatedAt ?? 0) > (local.createdAt ?? 0)) return null;
+    async function getLocalAwaiting(sender) {
+      const local = await readJsonSafe(awaitingPath(sender));
+      if (!local || Date.now() - Number(local.createdAt ?? 0) > APPROVAL_TTL) return null;
       return local;
     }
 
-    async function setOmApproval(sender, info) {
+    async function setOmApproval(sender, info, draftSummary = "") {
       await mkdir(deliveryDir, { recursive: true });
       const now = Date.now();
       await writeFile(awaitingPath(sender), JSON.stringify({ ...info, createdAt: now }, null, 2), { mode: 0o600 });
-      await writeFile(sharedApprovalFile, JSON.stringify({ app: "openmontage-video", sender, updatedAt: now }, null, 2), { mode: 0o600 }).catch(() => {});
+      await updateUnifiedSession(stateRoot, accountId, sender, {
+        activeApp: "openmontage-video",
+        stage: "awaiting_approval",
+        jobId: info.jobId || "",
+        topic: info.prompt || "",
+        draftSummary: String(draftSummary || "").slice(0, 1400),
+        handoff: null,
+      });
     }
 
     async function clearOmApproval(sender) {
       await rm(awaitingPath(sender), { force: true }).catch(() => {});
-      const shared = await readJsonSafe(sharedApprovalFile);
-      if (shared?.app === "openmontage-video") await rm(sharedApprovalFile, { force: true }).catch(() => {});
     }
 
     async function deliverJob(sender, jobId, serviceSignal) {
@@ -169,9 +165,13 @@ export default {
           ...(asset ? { mediaUrl: asset.path, mediaLocalRoots: [path.dirname(asset.path)] } : {}),
         });
         if (!confirmed?.messageId) throw new Error("Telegram OpenMontage delivery not confirmed");
+        await updateUnifiedSession(stateRoot, accountId, sender, {
+          activeApp: "openmontage-video",
+          stage: st.state === "done" ? "done" : "idle",
+          jobId,
+        }).catch(() => {});
         return true;
       } catch (adapterErr) {
-        // Fallback for OpenClaw 2026.12+ untrusted local-path plugins: deliver via official instance CLI
         guard();
         const outDir = path.join(stateRoot, "media", "outbound");
         await mkdir(outDir, { recursive: true });
@@ -210,6 +210,11 @@ export default {
         if (!(parsed?.messageId || parsed?.payload?.messageId)) {
           throw adapterErr;
         }
+        await updateUnifiedSession(stateRoot, accountId, sender, {
+          activeApp: "openmontage-video",
+          stage: st.state === "done" ? "done" : "idle",
+          jobId,
+        }).catch(() => {});
         return true;
       }
     }
@@ -258,94 +263,105 @@ export default {
         accountId
       );
       if (!sender) return;
-      const videos = (event.media ?? []).filter(
-        (m) => typeof m?.path === "string" && (m.kind === "video" || String(m.contentType ?? "").startsWith("video/"))
-      );
-      if (!videos.length) return;
-      const k = senderKey(sender);
-      const prev = (attachedClips.get(k) ?? []).filter((item) => item.expires > Date.now());
-      const next = [...prev, ...videos.map((v) => ({ path: v.path, expires: Date.now() + ATTACH_TTL }))].slice(-8);
-      attachedClips.set(k, next);
+      const videos = (event.media ?? [])
+        .filter(
+          (m) =>
+            typeof m?.path === "string" &&
+            (m.kind === "video" || String(m.contentType ?? "").startsWith("video/") || /\.(?:mp4|mov|mkv|webm|m4v|avi)$/i.test(m.path))
+        )
+        .map((m) => m.path);
+      const images = (event.media ?? [])
+        .filter(
+          (m) =>
+            typeof m?.path === "string" &&
+            (m.kind === "image" || String(m.contentType ?? "").startsWith("image/") || /\.(?:jpe?g|png|webp|bmp)$/i.test(m.path))
+        )
+        .map((m) => m.path);
+
+      recordInboundTurn(stateRoot, accountId, sender, {
+        text: event.content ?? "",
+        images,
+        clips: videos,
+      }).catch(() => {});
     });
 
-    async function handleRequest(sender, rawText) {
-      await mkdir(deliveryDir, { recursive: true });
-      const trimmed = String(rawText ?? "").trim();
-      if (!trimmed) return { text: HELP_TEXT };
-
-      const norm = plain(trimmed);
-      const sKey = senderKey(sender);
-      if (/^(?:xoa|bo)\s+(?:video|clip|tep)/.test(norm)) {
-        attachedClips.delete(sKey);
-        return { text: "🗑️ Đã xóa danh sách các clip quay sẵn đính kèm trước đó." };
-      }
-      const recentStagedClips = (attachedClips.get(sKey) ?? []).filter((x) => x.expires > Date.now()).map((x) => x.path);
-      const lastJob = await readFile(latestPath(sender), "utf8").then((v) => v.trim()).catch(() => "");
-
-      if (STATUS_RE.test(norm)) {
-        if (!lastJob) return { text: "Chưa có yêu cầu Video Đồ Họa Studio nào. Anh nhắn: /videodohoa [chủ đề] nhé." };
-        const st = await readJsonSafe(statusPath(lastJob));
-        if (!st) return { text: "Đang khởi tạo bản dựng Video Đồ Họa Studio..." };
-        if (st.state === "running") return { text: `⏳ Video Đồ Họa Studio đang xử lý bước: ${st.stage ?? "kết xuất"} — xong em gửi MP4 ngay.` };
-        if (st.state === "failed") return { text: `❌ Bản dựng gặp lỗi: ${st.error ?? ""}` };
-        return { text: "✅ Video Đồ Họa Studio đã hoàn tất. Nhắn “Gửi lại Video Đồ Họa Studio” nếu anh muốn nhận lại MP4." };
-      }
-
-      if (RESEND_RE.test(norm)) {
-        if (!lastJob) return { text: "Chưa có video nào để gửi lại." };
-        const st = await readJsonSafe(statusPath(lastJob));
-        if (st?.state === "done" && st.mp4_path) {
-          deliverJob(sender, lastJob, AbortSignal.timeout(120_000)).catch(() => {});
-          return { text: "Em đang gửi lại MP4 Video Đồ Họa Studio vào đây nhé." };
-        }
-        await writeFile(pendingPath(sender, lastJob), "", { mode: 0o600 });
-        return { text: "Em đang gửi lại MP4 Video Đồ Họa Studio vào đây nhé." };
-      }
-
-      if (lastJob) {
-        const prev = await readJsonSafe(statusPath(lastJob));
-        if (prev?.state === "running") {
-          return { text: "⏳ Bản dựng trước đang kết xuất. Anh đợi ít giây hoặc hỏi “Tiến độ Video Đồ Họa Studio” nhé." };
-        }
-      }
-
+    async function ensureRunnerPaths() {
       const pyBin = path.join(omDir, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
       const runnerScript = path.join(omDir, "studio", "telegram_studio_render.py");
       await Promise.all([access(pyBin), access(runnerScript)]).catch(() => {
         throw new Error("Chưa cài đặt đầy đủ Video Đồ Họa Studio trong Kho ứng dụng.");
       });
+      return { pyBin, runnerScript };
+    }
 
-      const awaiting = await getActiveOmApproval(sender);
-      const isApprove = !!awaiting && APPROVE_RE.test(norm);
-
-      if (!isApprove) {
-        const effectivePrompt =
-          awaiting && EDIT_DRAFT_RE.test(norm) && !MENTIONS_STUDIO_GRAPHICS.test(norm)
-            ? `${awaiting.prompt}. Chỉnh sửa kịch bản theo yêu cầu của anh: ${trimmed}`
-            : trimmed;
-        const clipsToUse = awaiting?.clips?.length ? awaiting.clips : recentStagedClips;
-        const draftJobId = awaiting?.jobId ?? `om-${randomUUID().replace(/-/g, "").slice(0, 12)}`;
-        const args = ["-X", "utf8", runnerScript, "--om-root", omDir, "--job-id", draftJobId, "--prompt", effectivePrompt, "--plan-only"];
-        if (clipsToUse.length) args.push("--clips", ...clipsToUse);
-        const { stdout } = await execFileAsync(
-          pyBin,
-          args,
-          { cwd: omDir, timeout: 120_000, windowsHide: true, maxBuffer: 6 * MIB }
-        );
-        const parsed = JSON.parse(stdout);
-        await setOmApproval(sender, { jobId: draftJobId, prompt: effectivePrompt, clips: clipsToUse });
-        return { text: parsed.formatted_script || "📝 Đã soạn kịch bản Studio Pro. Anh nhắn “Duyệt” để em bắt đầu dựng video nhé!" };
+    async function checkNotBusy(sender) {
+      const lastJob = await readFile(latestPath(sender), "utf8").then((v) => v.trim()).catch(() => "");
+      if (!lastJob) return null;
+      const prevStPath = statusPath(lastJob);
+      const prev = await readJsonSafe(prevStPath);
+      if (prev?.state === "running") {
+        const stMeta = await stat(prevStPath).catch(() => null);
+        if (stMeta && Date.now() - stMeta.mtimeMs < STALE_RUNNING_TTL) {
+          return `⏳ Bản dựng Video Đồ Họa Studio (${prev.stage ?? "kết xuất"}) vẫn đang chạy. Xong em gửi MP4 thẳng vào đây nhé!`;
+        }
       }
+      return null;
+    }
 
-      const jobId = awaiting.jobId || `om-${randomUUID().replace(/-/g, "").slice(0, 12)}`;
-      const approvedPrompt = awaiting.prompt;
-      const approvedClips = Array.isArray(awaiting.clips) ? awaiting.clips : [];
+    async function buildDraftResponse(sender, promptText, clipsToUse, imagesToUse, existingJobId = "") {
+      const busyMsg = await checkNotBusy(sender);
+      if (busyMsg) return { text: busyMsg };
+      const { pyBin, runnerScript } = await ensureRunnerPaths();
+      const draftJobId = existingJobId || `om-${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      const args = ["-X", "utf8", runnerScript, "--om-root", omDir, "--job-id", draftJobId, "--prompt", promptText, "--plan-only"];
+      if (clipsToUse.length) args.push("--clips", ...clipsToUse);
+      if (imagesToUse.length) args.push("--images", ...imagesToUse);
+      const { stdout } = await execFileAsync(
+        pyBin,
+        args,
+        { cwd: omDir, timeout: 120_000, windowsHide: true, maxBuffer: 6 * MIB }
+      );
+      const firstBrace = stdout.indexOf("{");
+      const lastBrace = stdout.lastIndexOf("}");
+      const jsonSlice = firstBrace >= 0 && lastBrace > firstBrace ? stdout.slice(firstBrace, lastBrace + 1) : stdout;
+      const parsed = JSON.parse(jsonSlice);
+      const formatted = parsed.formatted_script || "📝 Đã soạn kịch bản Studio Pro. Anh nhắn duyệt tự nhiên để em bắt đầu dựng video nhé!";
+      await setOmApproval(
+        sender,
+        { jobId: draftJobId, prompt: promptText, clips: clipsToUse, images: imagesToUse },
+        formatted
+      );
+      return { text: formatted };
+    }
+
+    async function launchApprovedRender(sender, awaitingInfo, editNote = "") {
+      const busyMsg = await checkNotBusy(sender);
+      if (busyMsg) return { text: busyMsg };
+      const { pyBin, runnerScript } = await ensureRunnerPaths();
+      const jobId = awaitingInfo?.jobId || `om-${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+      const basePrompt = awaitingInfo?.prompt || "Tạo video đồ họa Studio Pro";
+      const approvedPrompt = editNote
+        ? `${basePrompt}. Chỉnh sửa bắt buộc theo yêu cầu của anh trước khi kết xuất: ${editNote}`
+        : basePrompt;
+      const approvedClips = Array.isArray(awaitingInfo?.clips) ? awaitingInfo.clips : [];
+      const approvedImages = Array.isArray(awaitingInfo?.images) ? awaitingInfo.images : [];
+
       await clearOmApproval(sender);
-      attachedClips.delete(sKey);
+      await mkdir(deliveryDir, { recursive: true });
       const stFile = statusPath(jobId);
       await writeFile(stFile, JSON.stringify({ job_id: jobId, state: "running", stage: "starting" }), { mode: 0o600 });
       await writeFile(latestPath(sender), jobId, { mode: 0o600 });
       await writeFile(pendingPath(sender, jobId), "", { mode: 0o600 });
+      await updateUnifiedSession(stateRoot, accountId, sender, {
+        activeApp: "openmontage-video",
+        stage: "rendering",
+        jobId,
+        topic: approvedPrompt,
+        images: [],
+        clips: [],
+        recentMessages: [],
+        handoff: null,
+      });
 
       const spawnArgs = [
         "-X", "utf8", runnerScript,
@@ -359,6 +375,7 @@ export default {
         "--approved",
       ];
       if (approvedClips.length) spawnArgs.push("--clips", ...approvedClips);
+      if (approvedImages.length) spawnArgs.push("--images", ...approvedImages);
       const proc = spawn(pyBin, spawnArgs, {
         cwd: omDir,
         stdio: "ignore",
@@ -367,9 +384,92 @@ export default {
       });
       proc.unref();
 
+      if (editNote) {
+        return {
+          text: "🎬 Đã ghi nhận chỉnh sửa và chốt duyệt luôn! Em đang cập nhật kịch bản & sản xuất ngay Video Đồ Họa Studio Pro (Giọng Piper Quang Huy · Ảnh & B-Roll · Nhạc nền & SFX Full HD), xong em gửi MP4 thẳng vào đây nhé.",
+        };
+      }
       return {
-        text: "🎬 Đã nhận lệnh duyệt! Em bắt đầu sản xuất Video Đồ Họa Studio Pro (Đa cảnh chuyển động · Giọng Piper Quang Huy · Ảnh AI / B-Roll · Nhạc nền & SFX Full HD). Hoàn tất em gửi MP4 thẳng vào đây nhé.",
+        text: "🎬 Đã nhận lệnh duyệt! Em bắt đầu sản xuất Video Đồ Họa Studio Pro (Đa cảnh chuyển động · Giọng Piper Quang Huy · Ảnh & B-Roll · Nhạc nền & SFX Full HD). Hoàn tất em gửi MP4 thẳng vào đây nhé.",
       };
+    }
+
+    async function buildStatusReply(sender) {
+      const lastJob = await readFile(latestPath(sender), "utf8").then((v) => v.trim()).catch(() => "");
+      if (!lastJob) return { text: "Chưa có bản dựng Video Đồ Họa Studio nào đang chạy. Anh gửi chủ đề hoặc /videodohoa nhé!" };
+      const st = await readJsonSafe(statusPath(lastJob));
+      if (!st) return { text: "⏳ Em đang khởi tạo bản dựng Video Đồ Họa Studio..." };
+      if (st.state === "running") {
+        const stageMap = {
+          starting: "khởi tạo dự án",
+          planning: "biên tập phân cảnh",
+          "analyzing-footage": "phân tích & cắt khoảng lặng clip",
+          "stitching-footage": "ghép mượt các clip",
+          "enhancing-overlays": "chèn B-Roll & thẻ đồ họa",
+          "voice-and-visuals": "thu giọng Quang Huy & chuẩn bị hình ảnh/B-Roll",
+          "sound-design": "hòa âm nhạc nền & hiệu ứng SFX",
+          render: "kết xuất MP4 Full HD",
+        };
+        return { text: `⏳ Video Đồ Họa Studio đang xử lý bước: ${stageMap[st.stage] || st.stage || "kết xuất"} — hoàn tất em gửi MP4 ngay cho anh nhé!` };
+      }
+      if (st.state === "failed") return { text: `❌ Bản dựng gặp lỗi: ${st.error ?? ""}` };
+      await updateUnifiedSession(stateRoot, accountId, sender, { activeApp: "openmontage-video", stage: "done", jobId: lastJob }).catch(() => {});
+      return { text: "✅ Video Đồ Họa Studio đã hoàn tất rồi anh! Anh nhắn “Gửi lại video” nếu muốn em gửi lại file MP4 nhé." };
+    }
+
+    async function buildResendReply(sender) {
+      const lastJob = await readFile(latestPath(sender), "utf8").then((v) => v.trim()).catch(() => "");
+      if (!lastJob) return { text: "Chưa có video nào để gửi lại anh ạ." };
+      const st = await readJsonSafe(statusPath(lastJob));
+      if (st?.state === "done" && st.mp4_path) {
+        deliverJob(sender, lastJob, AbortSignal.timeout(120_000)).catch(() => {});
+        return { text: "Em đang gửi lại MP4 Video Đồ Họa Studio vào đây cho anh nhé!" };
+      }
+      await writeFile(pendingPath(sender, lastJob), "", { mode: 0o600 });
+      return { text: "Em đang gửi lại MP4 Video Đồ Họa Studio vào đây cho anh nhé!" };
+    }
+
+    async function handleSlashCommand(sender, rawArgs) {
+      try {
+        await mkdir(deliveryDir, { recursive: true });
+        const unified = await readUnifiedSession(stateRoot, accountId, sender);
+        const clips = unified.clips.map((x) => x.path);
+        const images = unified.images.map((x) => x.path);
+        let prompt = stripReplyAndMediaTags(rawArgs);
+
+        if (!prompt) {
+          const combinedRecent = unified.recentMessages.map((m) => m.text).join(". ").trim();
+          if (combinedRecent) {
+            prompt = combinedRecent;
+          } else if (unified.topic) {
+            prompt = unified.topic;
+          } else if (clips.length > 0) {
+            prompt = "Biên tập và ghép nối video quay sẵn chuyên nghiệp";
+          } else if (images.length > 0) {
+            prompt = "Tạo video kỷ niệm ấn tượng từ hình ảnh đính kèm";
+          } else {
+            return { text: HELP_TEXT };
+          }
+        }
+
+        const norm = plainVi(prompt);
+        if (/^(?:xoa|bo)\s+(?:video|clip|anh|hinh|tep)/.test(norm)) {
+          await updateUnifiedSession(stateRoot, accountId, sender, { images: [], clips: [], recentMessages: [] });
+          return { text: "🗑️ Đã xóa danh sách ảnh và clip đính kèm trước đó." };
+        }
+
+        const localAwaiting = await getLocalAwaiting(sender);
+        if (localAwaiting && /^(?:duyet|ok|oke|okay|dong y|chot)[!.?\s]*$/.test(norm)) {
+          return launchApprovedRender(sender, localAwaiting);
+        }
+
+        // Clear MC Video awaiting if user explicitly switched via /videodohoa
+        await rm(path.join(mcDeliveryDir, `${senderKey(sender)}.awaiting.json`), { force: true }).catch(() => {});
+        return await buildDraftResponse(sender, prompt, clips, images);
+      } catch (err) {
+        api.logger?.error?.(`Video Do Hoa Studio slash error: ${err?.stack || err}`);
+        return { text: `❌ Không xử lý được yêu cầu Video Đồ Họa Studio: ${String(err?.stderr || err?.message || err).trim().slice(0, 240)}` };
+      }
     }
 
     for (const cmdName of ["openmontage", "videodohoa"]) {
@@ -386,7 +486,7 @@ export default {
           if (!sender || ctx.isAuthorizedSender !== true || ctx.senderIsOwner === false) {
             return { text: `Lệnh /${cmdName} chỉ dùng trong chat riêng của chủ bot Telegram.` };
           }
-          return handleRequest(sender, ctx.args ?? "");
+          return handleSlashCommand(sender, ctx.args ?? "");
         },
       });
     }
@@ -396,12 +496,151 @@ export default {
       const cfg = activeConfig();
       const sender = resolveOwner(ctx, cfg, accountId);
       if (!sender || !authorizedOwners(cfg).includes(sender)) return;
-      const norm = plain(event.content);
-      const awaiting = await getActiveOmApproval(sender);
-      const awaitingFollowUp = !!awaiting && !OTHER_VIDEO_APPS.test(norm) && (APPROVE_RE.test(norm) || EDIT_DRAFT_RE.test(norm));
-      if (!MENTIONS_STUDIO_GRAPHICS.test(norm) && !awaitingFollowUp) return;
-      const reply = await handleRequest(sender, event.content);
-      return { handled: true, text: reply.text };
+
+      try {
+        const unified = await readUnifiedSession(stateRoot, accountId, sender);
+        if (!shouldConsultAiRouter(event.content, unified)) return;
+
+        const decision = await classifyContextualIntent({
+          stateRoot,
+          appEnvDir: omDir,
+          accountId,
+          sender,
+          userMessage: event.content,
+          unifiedSession: unified,
+        });
+
+        // 1. Handle cross-app switching cleanly
+        if (decision.intent === "switch_app") {
+          const carryTopic = decision.merged_topic || unified.topic || stripReplyAndMediaTags(event.content);
+          if (decision.target_app === "openmontage-video") {
+            await rm(path.join(mcDeliveryDir, `${senderKey(sender)}.awaiting.json`), { force: true }).catch(() => {});
+            const reply = await buildDraftResponse(
+              sender,
+              carryTopic,
+              unified.clips.map((x) => x.path),
+              unified.images.map((x) => x.path)
+            );
+            return { handled: true, text: reply.text };
+          }
+          if (unified.activeApp === "openmontage-video") {
+            await clearOmApproval(sender);
+            await updateUnifiedSession(stateRoot, accountId, sender, {
+              activeApp: decision.target_app === "video-factory-ai" ? "video-factory-ai" : null,
+              stage: "idle",
+              topic: carryTopic,
+              handoff: decision.target_app
+                ? { targetApp: decision.target_app, prompt: carryTopic, ts: Date.now() }
+                : null,
+            });
+          }
+          return;
+        }
+
+        // 2. Pass through if this intent targets another app or unrelated general chat
+        if (decision.intent === "general_chat" || (decision.target_app && decision.target_app !== "openmontage-video")) {
+          return;
+        }
+        if (!decision.target_app && unified.activeApp !== "openmontage-video") {
+          return;
+        }
+
+        const localAwaiting = await getLocalAwaiting(sender);
+
+        switch (decision.intent) {
+          case "clear_attachments": {
+            await updateUnifiedSession(stateRoot, accountId, sender, { images: [], clips: [], recentMessages: [] });
+            return { handled: true, text: "🗑️ Đã xóa danh sách ảnh và clip đính kèm trước đó." };
+          }
+          case "hold_for_media": {
+            return {
+              handled: true,
+              text: decision.reply_text || "Dạ vâng anh, anh cứ gửi thêm ảnh hoặc video vào đây nhé, em vẫn giữ sẵn kịch bản chờ anh ạ!",
+            };
+          }
+          case "cancel": {
+            await clearOmApproval(sender);
+            await updateUnifiedSession(stateRoot, accountId, sender, {
+              activeApp: null,
+              stage: "idle",
+              draftSummary: "",
+              handoff: null,
+            });
+            return {
+              handled: true,
+              text: decision.reply_text || "Dạ em đã hủy bản nháp Video Đồ Họa Studio hiện tại. Khi nào cần làm video mới anh cứ nhắn em nhé!",
+            };
+          }
+          case "check_status": {
+            const reply = await buildStatusReply(sender);
+            return { handled: true, text: reply.text };
+          }
+          case "resend_video": {
+            const reply = await buildResendReply(sender);
+            return { handled: true, text: reply.text };
+          }
+          case "approve": {
+            if (!localAwaiting) {
+              const fallbackTopic = unified.topic || stripReplyAndMediaTags(event.content);
+              const reply = await buildDraftResponse(
+                sender,
+                fallbackTopic,
+                unified.clips.map((x) => x.path),
+                unified.images.map((x) => x.path)
+              );
+              return { handled: true, text: reply.text };
+            }
+            const reply = await launchApprovedRender(sender, localAwaiting);
+            return { handled: true, text: reply.text };
+          }
+          case "edit_and_approve": {
+            const editNote = decision.edit_instructions || stripReplyAndMediaTags(event.content);
+            if (!localAwaiting) {
+              const reply = await buildDraftResponse(
+                sender,
+                editNote,
+                unified.clips.map((x) => x.path),
+                unified.images.map((x) => x.path)
+              );
+              return { handled: true, text: reply.text };
+            }
+            const reply = await launchApprovedRender(sender, localAwaiting, editNote);
+            return { handled: true, text: reply.text };
+          }
+          case "edit_draft": {
+            const editNote = decision.edit_instructions || stripReplyAndMediaTags(event.content);
+            const basePrompt = localAwaiting?.prompt || unified.topic || "";
+            const nextPrompt = basePrompt ? `${basePrompt}. Chỉnh sửa kịch bản theo yêu cầu của anh: ${editNote}` : editNote;
+            const clips = localAwaiting?.clips?.length ? localAwaiting.clips : unified.clips.map((x) => x.path);
+            const images = localAwaiting?.images?.length ? localAwaiting.images : unified.images.map((x) => x.path);
+            const reply = await buildDraftResponse(sender, nextPrompt, clips, images, localAwaiting?.jobId);
+            return { handled: true, text: reply.text };
+          }
+          case "create_new": {
+            const combinedRecent = unified.recentMessages
+              .slice(0, -1)
+              .map((m) => m.text)
+              .join(". ");
+            const rawClean = stripReplyAndMediaTags(event.content);
+            const fullTopic = decision.merged_topic || (combinedRecent ? `${combinedRecent}. ${rawClean}` : rawClean);
+            const reply = await buildDraftResponse(
+              sender,
+              fullTopic,
+              unified.clips.map((x) => x.path),
+              unified.images.map((x) => x.path)
+            );
+            return { handled: true, text: reply.text };
+          }
+          default:
+            return;
+        }
+      } catch (err) {
+        api.logger?.error?.(`Video Do Hoa Studio AI router error: ${err?.stack || err}`);
+        return {
+          handled: true,
+          text: `❌ Không xử lý được yêu cầu Video Đồ Họa Studio: ${String(err?.stderr || err?.message || err).trim().slice(0, 240)}`,
+        };
+      }
     });
   },
 };

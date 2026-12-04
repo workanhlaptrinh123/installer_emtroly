@@ -28,7 +28,9 @@ Mọi video tạo qua MC Video đều bắt buộc qua 2 lượt rõ ràng:
    ```
    - Gửi nội dung `formatted_script` cho người dùng xem và mời nhắn **“Duyệt”** (hoặc góp ý chỉnh sửa). Dừng lượt 1 tại đây để chờ phản hồi.
 
-2. **Lượt 2 — Sau khi người dùng nhắn “Duyệt” / “OK” / “Làm đi” (Chạy trọn gói Tiền kiểm → Render → Giao MP4, không hỏi lần 2)**:
+2. **Lượt 2 — AI Hiểu Ngữ Cảnh Tự Nhiên (Chạy trọn gói Tiền kiểm → Render → Giao MP4, không hỏi lần 2)**:
+   - Tự hiểu mọi câu đồng ý tự nhiên (*“A duyệt nhé”*, *“Ổn áp đó làm thôi”*...), và nếu người dùng **vừa dặn chỉnh sửa nhẹ vừa bảo làm luôn trong 1 câu** (*“Sửa câu 2 ngắn lại rồi xuất luôn nhé”*), tự cập nhật nội dung và chạy thẳng `--precheck --approved` → `--render --approved` mà không bắt duyệt lại!
+   - Nếu người dùng chuyển chủ đề/ảnh từ ứng dụng khác sang, đọc `{{OPENCLAW_STATE_DIR}}/unified-app-context.json` để kế thừa đầy đủ chủ đề và ảnh/clip vừa gửi.
    - Chạy tiền kiểm nội bộ với `--approved`:
      ```powershell
      $rawDir = "$env:LOCALAPPDATA\EmTroLy\Apps\mc-video\raw-editor"

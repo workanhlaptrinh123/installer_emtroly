@@ -198,16 +198,26 @@ def sync_instance_skills_and_policy(oc_root: Path, target: Path, env_file: Path)
     agents_md = oc_root / "workspace" / "AGENTS.md"
     marker_block = (
         "\n<!-- emtroly-social-auto-publisher:start -->\n"
-        "## Đăng Bài Tự Động (Google Sheet → Facebook Fanpage / YouTube / TikTok)\n"
+        "## Đăng Bài Đa Kênh — Vận Hành Bằng AI Hiểu Ngữ Cảnh Tự Nhiên (Google Sheet → Fanpage / YouTube / TikTok)\n"
         f"- Thư mục runtime & hàng đợi SQLite: `{target.as_posix()}` (`queue.sqlite3`).\n"
         f"- Tệp khóa kết nối `.env`: `{env_file.as_posix()}` (gồm `META_ACCESS_TOKEN`, `GOOGLE_OAUTH_REFRESH_TOKEN`, `TIKTOK_ACCESS_TOKEN`).\n"
-        "- Mặc định chạy chế độ xem trước an toàn; chỉ đăng thật lên kênh được bật (`BẬT`) khi dòng trong Google Sheet có trạng thái `DUYỆT`.\n"
+        "- **Hiểu ngữ cảnh tự nhiên bằng AI**: Tự hiểu cách gọi kênh đời thường (*phở bò / page* = Facebook Fanpage, *tóp tóp* = TikTok, *ytb* = YouTube), tự gom ảnh/video vừa gửi trong phiên chat, và nếu người dùng vừa dặn sửa nhẹ nội dung/tiêu đề vừa chốt đăng/lên lịch trong cùng 1 câu (*“sửa tiêu đề gọn lại rồi đăng lên Fanpage lúc 20h luôn nhé”*) thì cập nhật và thực thi liền mạch.\n"
+        "- Mặc định chạy chế độ xem trước an toàn; chỉ đăng thật lên kênh được bật (`BẬT`) khi người dùng xác nhận duyệt tự nhiên hoặc dòng trong Google Sheet có trạng thái `DUYỆT`.\n"
         "<!-- emtroly-social-auto-publisher:end -->\n"
     )
     try:
+        import re as _re
         cur_txt = agents_md.read_text(encoding="utf-8") if agents_md.is_file() else ""
-        if "emtroly-social-auto-publisher:start" not in cur_txt:
-            agents_md.parent.mkdir(parents=True, exist_ok=True)
+        agents_md.parent.mkdir(parents=True, exist_ok=True)
+        if "emtroly-social-auto-publisher:start" in cur_txt:
+            updated_txt = _re.sub(
+                r"\n?<!-- emtroly-social-auto-publisher:start -->.*?<!-- emtroly-social-auto-publisher:end -->\n?",
+                marker_block,
+                cur_txt,
+                flags=_re.DOTALL,
+            )
+            agents_md.write_text(updated_txt.rstrip() + "\n", encoding="utf-8")
+        else:
             agents_md.write_text(cur_txt.rstrip() + "\n" + marker_block, encoding="utf-8")
     except OSError:
         pass

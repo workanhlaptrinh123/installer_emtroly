@@ -826,19 +826,470 @@ def image_to_clip(src_img: Path, seconds: float, dest_mp4: Path, preset: dict, m
     return dest_mp4
 
 
-def prepare_local_video(src_vid: Path, seconds: float, dest_mp4: Path, preset: dict) -> Path:
-    """Scale, crop, and loop/trim a customer-provided MP4/MOV clip to exact target dimensions."""
+VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
+
+
+def discover_recent_telegram_videos(max_age_seconds: int = 2700) -> list[str]:
+    """Locate self-recorded videos recently sent into Telegram (inbound media & plugin contexts)."""
+    now = time.time()
+    found: dict[str, float] = {}
+    inbound_dirs = [
+        OPENCLAW_DIR / "media" / "inbound",
+        Path.home() / "openclaw" / "media" / "inbound",
+        Path.home() / ".openclaw" / "media" / "inbound",
+        *[p / "media" / "inbound" for p in sorted(Path.home().glob(".openclaw-member-*"))],
+    ]
+    for d in inbound_dirs:
+        if not d.is_dir():
+            continue
+        for f in d.iterdir():
+            try:
+                if f.is_file() and f.suffix.lower() in VIDEO_EXTS:
+                    st = f.stat()
+                    if st.st_size >= 8192 and (now - st.st_mtime) <= max_age_seconds:
+                        rp = str(f.resolve())
+                        found[rp] = max(found.get(rp, 0.0), st.st_mtime)
+            except OSError:
+                continue
+
+    for state_base in (OPENCLAW_DIR, Path.home() / "openclaw", Path.home() / ".openclaw"):
+        for sub in ("openmontage-video", "phongbanai-video"):
+            ctx_dir = state_base / sub
+            if not ctx_dir.is_dir():
+                continue
+            for ctx_file in ctx_dir.glob("*.context.json"):
+                try:
+                    data = json.loads(ctx_file.read_text(encoding="utf-8-sig"))
+                    for item in (data.get("clips") or data.get("videos") or []):
+                        p_str = item.get("path") if isinstance(item, dict) else str(item or "")
+                        exp_ms = float(item.get("expires") or 0) if isinstance(item, dict) else (now + 600) * 1000
+                        if p_str and exp_ms > now * 1000:
+                            cand = Path(p_str).expanduser()
+                            if cand.is_file() and cand.suffix.lower() in VIDEO_EXTS and cand.stat().st_size >= 8192:
+                                rp = str(cand.resolve())
+                                found[rp] = max(found.get(rp, 0.0), cand.stat().st_mtime)
+                except Exception:
+                    continue
+
+    return [p for p, _ in sorted(found.items(), key=lambda kv: kv[1])]
+
+
+def _resolve_priority_user_videos(script: dict) -> list[Path]:
+    """Resolve user-provided / Telegram self-recorded videos prioritized over AI stills."""
+    raw_list: list[str] = []
+    for key in ("source_videos", "user_videos", "telegram_videos"):
+        val = script.get(key)
+        if isinstance(val, list):
+            raw_list.extend(str(x).strip() for x in val if str(x or "").strip())
+        elif isinstance(val, str) and val.strip():
+            raw_list.append(val.strip())
+    for single_key in ("source_video", "user_video"):
+        val = str(script.get(single_key) or "").strip()
+        if val:
+            raw_list.append(val)
+
+    if not raw_list and (
+        script.get("prefer_telegram_video") is True
+        or os.environ.get("VIDEO_FACTORY_PREFER_TELEGRAM_VIDEO") == "1"
+    ):
+        raw_list.extend(discover_recent_telegram_videos())
+
+    resolved: list[Path] = []
+    seen: set[str] = set()
+    for raw in raw_list:
+        p = Path(raw).expanduser()
+        if not p.is_file():
+            continue
+        rp = p.resolve()
+        key_s = str(rp).lower() if os.name == "nt" else str(rp)
+        if key_s not in seen:
+            seen.add(key_s)
+            resolved.append(rp)
+    return resolved
+
+
+def _apply_user_video_priority_to_scenes(script: dict, scenes: list) -> list[Path]:
+    """Ensure user self-recorded videos take #1 priority across scenes unless explicitly overridden."""
+    priority_videos = _resolve_priority_user_videos(script)
+    if priority_videos:
+        n_vids = len(priority_videos)
+        n_scenes = max(1, len(scenes))
+        for idx, sc in enumerate(scenes):
+            if not isinstance(sc, dict):
+                continue
+            if sc.get("use_ai_broll") is True or str(sc.get("image") or "").strip():
+                continue
+            if not str(sc.get("video") or sc.get("local_video") or "").strip():
+                vid_idx = min(n_vids - 1, (idx * n_vids) // n_scenes)
+                sc["video"] = str(priority_videos[vid_idx])
+    else:
+        for sc in scenes:
+            if isinstance(sc, dict):
+                v = str(sc.get("video") or sc.get("local_video") or "").strip()
+                if v:
+                    p = Path(v).expanduser()
+                    if p.is_file():
+                        rp = p.resolve()
+                        if rp not in priority_videos:
+                            priority_videos.append(rp)
+    return priority_videos
+
+
+def _probe_video_geometry(src_vid: Path) -> dict:
+    """Return rotation-corrected width, height, duration, and audio presence."""
+    out = {"width": 1080, "height": 1920, "duration": 0.0, "has_audio": False}
+    try:
+        info = ffprobe_info(src_vid)
+        out["duration"] = max(0.0, float((info.get("format") or {}).get("duration") or 0.0))
+        got_video = False
+        for st in info.get("streams") or []:
+            if st.get("codec_type") == "video" and not got_video:
+                got_video = True
+                w = int(st.get("width") or 1080)
+                h = int(st.get("height") or 1920)
+                rot = 0
+                for sd in st.get("side_data_list") or []:
+                    if isinstance(sd, dict) and "rotation" in sd:
+                        rot = abs(int(float(sd["rotation"])))
+                tags_rot = (st.get("tags") or {}).get("rotate")
+                if tags_rot:
+                    rot = abs(int(float(tags_rot)))
+                if rot in (90, 270):
+                    w, h = h, w
+                out["width"] = w
+                out["height"] = h
+            elif st.get("codec_type") == "audio":
+                out["has_audio"] = True
+    except Exception:
+        pass
+    return out
+
+
+def _plan_local_video_slices(timeline: list) -> dict[int, float]:
+    """Assign progressive, non-repeating start offsets when scenes share a self-recorded video."""
+    by_video: dict[str, list[dict]] = {}
+    for item in timeline:
+        sc = item["scene"]
+        raw_v = str(sc.get("video") or sc.get("local_video") or "").strip()
+        if not raw_v or sc.get("clip_start") is not None:
+            continue
+        p = Path(raw_v).expanduser()
+        key = str(p.resolve()) if p.exists() else raw_v
+        by_video.setdefault(key, []).append(item)
+
+    offsets: dict[int, float] = {}
+    for key, items in by_video.items():
+        p = Path(key)
+        meta = _probe_video_geometry(p) if p.is_file() else {"duration": 0.0}
+        src_dur = float(meta.get("duration") or 0.0)
+        count = len(items)
+        if src_dur <= 1.2:
+            for it in items:
+                offsets[it["index"]] = 0.0
+            continue
+        if count == 1:
+            need = float(items[0]["duration"]) + 0.65
+            offsets[items[0]["index"]] = round(0.18 if src_dur > need + 0.6 else 0.0, 3)
+            continue
+        margin = 0.15 if src_dur > 4.0 else 0.0
+        last_need = float(items[-1]["duration"]) + 0.5
+        usable_span = max(0.0, src_dur - margin - last_need)
+        if usable_span >= 0.8:
+            for pos, it in enumerate(items):
+                offsets[it["index"]] = round(margin + (usable_span * pos) / max(1, count - 1), 3)
+        else:
+            cursor = 0.0
+            for it in items:
+                offsets[it["index"]] = round(cursor % max(0.5, src_dur), 3)
+                cursor += float(it["duration"])
+    return offsets
+
+
+def _transcribe_words_faster_whisper(media_path: Path, total_dur: float) -> tuple[list, list]:
+    """Attempt local faster-whisper Vietnamese word transcription (checks current + sibling venvs)."""
+    script_code = (
+        "import json, sys\n"
+        "from faster_whisper import WhisperModel\n"
+        "audio_p, dur = sys.argv[1], float(sys.argv[2])\n"
+        "m = WhisperModel('base', device='cpu', compute_type='int8')\n"
+        "segs, _ = m.transcribe(audio_p, language='vi', word_timestamps=True, vad_filter=True,\n"
+        "                       vad_parameters={'min_silence_duration_ms': 380, 'speech_pad_ms': 120})\n"
+        "words, phrases = [], []\n"
+        "for s in segs:\n"
+        "    stxt = (s.text or '').strip()\n"
+        "    if stxt:\n"
+        "        phrases.append([round(max(0.0, float(s.start)), 3), round(min(dur, float(s.end)), 3), stxt])\n"
+        "    for w in (s.words or []):\n"
+        "        wt = (w.word or '').strip()\n"
+        "        if wt:\n"
+        "            words.append([round(max(0.0, float(w.start)), 3), round(min(dur, float(w.end)), 3), wt])\n"
+        "print(json.dumps({'cues': phrases, 'words': words}, ensure_ascii=False))\n"
+    )
+    py_candidates = [Path(sys.executable)]
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app:
+        for app_sub in ("openmontage-video/.venv", "mc-video/raw-editor/.venv"):
+            cand = Path(local_app) / "EmTroLy" / "Apps" / app_sub / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+            if cand.is_file():
+                py_candidates.append(cand)
+    else:
+        for app_sub in ("openmontage-video/.venv", "mc-video/raw-editor/.venv"):
+            cand = Path.home() / ".local" / "share" / "installer_emtroly" / "apps" / app_sub / "bin" / "python"
+            if cand.is_file():
+                py_candidates.append(cand)
+
+    for py_bin in py_candidates:
+        try:
+            env = dict(os.environ, HF_HUB_DISABLE_SYMLINKS_WARNING="1", PYTHONUTF8="1")
+            res = subprocess.run(
+                [str(py_bin), "-X", "utf8", "-c", script_code, str(media_path), f"{total_dur:.3f}"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=120, stdin=subprocess.DEVNULL, env=env,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip().startswith("{")]
+                if lines:
+                    parsed = json.loads(lines[-1])
+                    words = [tuple(w) for w in (parsed.get("words") or []) if len(w) == 3]
+                    cues = [tuple(c) for c in (parsed.get("cues") or []) if len(c) == 3]
+                    if words:
+                        cues = _group_words_into_phrases(words, total_dur)
+                    if cues:
+                        return cues, (words or _derive_word_cues_from_phrases(cues))
+        except Exception:
+            continue
+    return [], []
+
+
+def _prepare_synced_original_video_and_voice(
+    priority_videos: list[Path],
+    script: dict,
+    scenes: list,
+    ws: Path,
+    preset: dict,
+) -> tuple[Path, float, list, list]:
+    """Master user's self-recorded talking video(s): silence jump-cuts, Studio voice EQ/-16 LUFS, exact sync."""
     ffmpeg = find_bin("ffmpeg")
     w, h = preset["width"], preset["height"]
-    vf = f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=bicubic,crop={w}:{h},fps=30,format=yuv420p"
-    cmd = [
-        ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y",
-        "-stream_loop", "-1", "-i", str(src_vid),
-        "-t", f"{seconds + 0.65:.3f}", "-vf", vf,
-        "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-an", "-movflags", "+faststart",
-        str(dest_mp4),
-    ]
-    subprocess.run(cmd, check=True, timeout=180, stdin=subprocess.DEVNULL)
+    norm_clips: list[Path] = []
+    work_parts = ws / "input" / "_orig_parts"
+    work_parts.mkdir(parents=True, exist_ok=True)
+
+    for idx, src_v in enumerate(priority_videos):
+        meta = _probe_video_geometry(src_v)
+        if meta["duration"] <= 0.15:
+            continue
+        part_mp4 = work_parts / f"norm_{idx}.mp4"
+        crop_y = f"(ih-{h})*0.34" if meta["width"] > meta["height"] and h > w else f"(ih-{h})/2"
+        vf = (
+            f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={w}:{h}:(iw-{w})/2:{crop_y},"
+            "eq=contrast=1.04:saturation=1.06:brightness=0.01,"
+            "unsharp=3:3:0.32:3:3:0.0,fps=30,format=yuv420p,setsar=1"
+        )
+        audio_in = [] if meta["has_audio"] else ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
+        a_map = "0:a:0" if meta["has_audio"] else "1:a:0"
+        subprocess.run(
+            [
+                ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y",
+                "-i", str(src_v), *audio_in,
+                "-map", "0:v:0", "-map", a_map,
+                "-vf", vf,
+                "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+                "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k",
+                "-shortest", "-movflags", "+faststart", str(part_mp4),
+            ],
+            check=True, timeout=300, stdin=subprocess.DEVNULL,
+        )
+        norm_clips.append(part_mp4)
+
+    if not norm_clips:
+        raise ValueError("Không đọc được luồng hình/tiếng hợp lệ từ video tự quay.")
+
+    stitched_mp4 = work_parts / "stitched_raw.mp4"
+    if len(norm_clips) == 1:
+        shutil.copy2(norm_clips[0], stitched_mp4)
+    else:
+        concat_txt = work_parts / "concat.txt"
+        concat_txt.write_text(
+            "".join(f"file '{p.resolve().as_posix()}'\n" for p in norm_clips),
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y",
+                "-f", "concat", "-safe", "0", "-i", str(concat_txt),
+                "-c", "copy", str(stitched_mp4),
+            ],
+            check=True, timeout=300, stdin=subprocess.DEVNULL,
+        )
+
+    raw_dur = media_duration(stitched_mp4)
+    trim_silence = script.get("trim_silence") is not False
+    keep_spans: list[tuple[float, float]] = []
+    if trim_silence and raw_dur >= 2.5:
+        probe_sil = subprocess.run(
+            [
+                ffmpeg, "-nostdin", "-hide_banner", "-i", str(stitched_mp4),
+                "-af", "silencedetect=noise=-34dB:d=0.48", "-f", "null", "-",
+            ],
+            capture_output=True, text=True, timeout=90, stdin=subprocess.DEVNULL,
+        )
+        stderr = probe_sil.stderr or ""
+        s_starts = [float(m.group(1)) for m in re.finditer(r"silence_start:\s*([0-9.]+)", stderr)]
+        s_ends = [float(m.group(1)) for m in re.finditer(r"silence_end:\s*([0-9.]+)", stderr)]
+        cursor = 0.0
+        for idx_s, ss in enumerate(s_starts):
+            se = s_ends[idx_s] if idx_s < len(s_ends) else raw_dur
+            cut_end = min(raw_dur, ss + 0.14)
+            if cut_end - cursor >= 0.35:
+                keep_spans.append((round(max(0.0, cursor - (0.08 if cursor > 0 else 0.0)), 3), round(cut_end, 3)))
+            cursor = se
+        if raw_dur - cursor >= 0.35:
+            keep_spans.append((round(max(0.0, cursor - (0.08 if cursor > 0 else 0.0)), 3), round(raw_dur, 3)))
+        merged_spans: list[tuple[float, float]] = []
+        for a, b in keep_spans:
+            if merged_spans and a <= merged_spans[-1][1] + 0.12:
+                merged_spans[-1] = (merged_spans[-1][0], max(merged_spans[-1][1], b))
+            else:
+                merged_spans.append((a, b))
+        keep_spans = merged_spans
+
+    master_video = ws / "input" / "aroll_synced.mp4"
+    if not keep_spans or (len(keep_spans) == 1 and (keep_spans[0][1] - keep_spans[0][0]) >= raw_dur - 0.25):
+        shutil.copy2(stitched_mp4, master_video)
+    else:
+        fc_parts: list[str] = []
+        n_sp = len(keep_spans)
+        for i_sp, (sa, sb) in enumerate(keep_spans):
+            seg_len = max(0.15, sb - sa)
+            zoom_vf = (
+                f",scale={int(round(w * 1.06))}:{int(round(h * 1.06))}:flags=lanczos,"
+                f"crop={w}:{h}:(iw-{w})/2:(ih-{h})*0.42,setsar=1"
+                if (i_sp % 2 == 1 and n_sp >= 2)
+                else ""
+            )
+            afade = (",afade=t=in:d=0.015" if i_sp > 0 else "") + (
+                f",afade=t=out:st={max(0.01, seg_len - 0.018):.4f}:d=0.015" if i_sp + 1 < n_sp else ""
+            )
+            fc_parts.append(f"[0:v]trim=start={sa:.4f}:end={sb:.4f},setpts=PTS-STARTPTS{zoom_vf}[v{i_sp}]")
+            fc_parts.append(f"[0:a]atrim=start={sa:.4f}:end={sb:.4f},asetpts=PTS-STARTPTS{afade}[a{i_sp}]")
+        concat_in = "".join(f"[v{i_sp}][a{i_sp}]" for i_sp in range(n_sp))
+        fc_parts.append(f"{concat_in}concat=n={n_sp}:v=1:a=1[vout][aout]")
+        fc_script = work_parts / "jumpcut.ffscript"
+        fc_script.write_text(";\n".join(fc_parts), encoding="utf-8")
+        subprocess.run(
+            [
+                ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y",
+                "-i", str(stitched_mp4),
+                "-filter_complex_script", str(fc_script),
+                "-map", "[vout]", "-map", "[aout]",
+                "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", "30",
+                "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k",
+                "-movflags", "+faststart", str(master_video),
+            ],
+            check=True, timeout=360, stdin=subprocess.DEVNULL,
+        )
+
+    master_dur = media_duration(master_video)
+    voice_mp3 = ws / "input" / "voice.mp3"
+    voice_srt = ws / "input" / "voice.srt"
+    af_master = (
+        "highpass=f=80,lowpass=f=14000,"
+        "afftdn=nr=12:nf=-35:tn=1,"
+        "equalizer=f=3100:width_type=q:width=1.1:g=2.2,"
+        "acompressor=threshold=-20dB:ratio=2.4:attack=5:release=140:makeup=1.35,"
+        "loudnorm=I=-16:TP=-1.5:LRA=7"
+    )
+    subprocess.run(
+        [
+            ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-y",
+            "-i", str(master_video), "-vn", "-af", af_master,
+            "-ar", "48000", "-ac", "2", "-c:a", "libmp3lame", "-q:a", "2",
+            str(voice_mp3),
+        ],
+        check=True, timeout=180, stdin=subprocess.DEVNULL,
+    )
+    audio_dur = media_duration(voice_mp3)
+    cues, word_cues = _transcribe_words_faster_whisper(voice_mp3, audio_dur)
+    if not cues:
+        fallback_text = " ".join(str(sc.get("voice") or "").strip() for sc in scenes if str(sc.get("voice") or "").strip()).strip()
+        if fallback_text:
+            cues = _estimate_sentence_cues(fallback_text, audio_dur)
+            word_cues = _derive_word_cues_from_phrases(cues)
+
+    def _fmt_srt(sec: float) -> str:
+        ms = int(round(max(0.0, sec) * 1000))
+        return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+    srt_blocks = [f"{idx}\n{_fmt_srt(a)} --> {_fmt_srt(b)}\n{t}" for idx, (a, b, t) in enumerate(cues, 1)]
+    voice_srt.write_text(("\n\n".join(srt_blocks) + "\n") if srt_blocks else "", encoding="utf-8")
+    shutil.rmtree(work_parts, ignore_errors=True)
+    return master_video, min(master_dur, audio_dur), cues, word_cues
+
+
+def prepare_local_video(
+    src_vid: Path,
+    seconds: float,
+    dest_mp4: Path,
+    preset: dict,
+    *,
+    start_offset: float = 0.0,
+    fit_mode: str = "cover",
+    polish: bool = True,
+) -> Path:
+    """Scale, subject-safe frame, color-polish, and slice/loop a customer-provided MP4/MOV clip."""
+    ffmpeg = find_bin("ffmpeg")
+    w, h = preset["width"], preset["height"]
+    meta = _probe_video_geometry(src_vid)
+    src_dur = float(meta.get("duration") or 0.0)
+    target_len = max(0.5, float(seconds) + 0.65)
+    seek_s = max(0.0, float(start_offset or 0.0))
+    if src_dur > 0.5 and seek_s >= src_dur - 0.35:
+        seek_s = max(0.0, src_dur - min(src_dur, target_len))
+
+    grade = ",eq=contrast=1.04:saturation=1.06:brightness=0.01,unsharp=3:3:0.32:3:3:0.0" if polish else ""
+    is_landscape_to_portrait = meta["width"] > meta["height"] * 1.15 and h > w
+
+    input_args = ["-nostdin", "-hide_banner", "-v", "error", "-y"]
+    if src_dur > 0 and (seek_s + target_len) <= (src_dur + 0.08):
+        if seek_s > 0.02:
+            input_args.extend(["-ss", f"{seek_s:.3f}"])
+        input_args.extend(["-i", str(src_vid)])
+    else:
+        input_args.extend(["-stream_loop", "-1"])
+        if seek_s > 0.02 and src_dur > seek_s + 0.3:
+            input_args.extend(["-ss", f"{seek_s:.3f}"])
+        input_args.extend(["-i", str(src_vid)])
+
+    if fit_mode == "cinema_blur" and is_landscape_to_portrait:
+        fc = (
+            f"[0:v]split=2[bg][fg];"
+            f"[bg]scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={w}:{h},boxblur=28:4,eq=brightness=-0.16:saturation=0.88[bg_out];"
+            f"[fg]scale={w}:-2:flags=lanczos{grade}[fg_out];"
+            f"[bg_out][fg_out]overlay=(W-w)/2:(H-h)*0.44,fps=30,format=yuv420p,setsar=1[vout]"
+        )
+        cmd = [
+            ffmpeg, *input_args,
+            "-t", f"{target_len:.3f}",
+            "-filter_complex", fc, "-map", "[vout]",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-an", "-movflags", "+faststart",
+            str(dest_mp4),
+        ]
+    else:
+        crop_y = f"(ih-{h})*0.34" if is_landscape_to_portrait else f"(ih-{h})/2"
+        vf = (
+            f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={w}:{h}:(iw-{w})/2:{crop_y}{grade},fps=30,format=yuv420p,setsar=1"
+        )
+        cmd = [
+            ffmpeg, *input_args,
+            "-t", f"{target_len:.3f}", "-vf", vf,
+            "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-an", "-movflags", "+faststart",
+            str(dest_mp4),
+        ]
+    subprocess.run(cmd, check=True, timeout=240, stdin=subprocess.DEVNULL)
     return dest_mp4
 
 
@@ -1130,7 +1581,17 @@ def _build_pro_composition(
             f'style="z-index: {i};"></video>'
         )
         t_mode = str(sc.get("transition") or trans_cycle[(i - 1) % len(trans_cycle)]).strip()
-        scene_specs.append({"id": vid_id, "index": i, "start": round(start, 3), "overlap": min(overlap, round(dur * 0.45, 3)), "transition": t_mode, "width": w, "height": h})
+        scene_specs.append({
+            "id": vid_id,
+            "index": i,
+            "start": round(start, 3),
+            "duration": vid_dur,
+            "overlap": min(overlap, round(dur * 0.45, 3)),
+            "transition": t_mode,
+            "is_user_video": bool(str(sc.get("video") or sc.get("local_video") or "").strip()),
+            "width": w,
+            "height": h,
+        })
 
         if i == 1:
             hook_text = str(sc.get("text") or title).strip()
@@ -1354,7 +1815,11 @@ def _find_encoding_defects(obj, prefix: str = "") -> list[str]:
             issues.extend(_find_encoding_defects(item, f"{prefix}[{idx}]"))
     elif isinstance(obj, dict):
         for k, v in obj.items():
-            if k in ("image_prompt", "video", "local_video", "image", "pixabay_query", "pexels_query"):
+            if k in (
+                "image_prompt", "video", "local_video", "image",
+                "pixabay_query", "pexels_query", "source_videos",
+                "user_videos", "telegram_videos", "source_video", "user_video",
+            ):
                 continue
             issues.extend(_find_encoding_defects(v, f"{prefix}.{k}" if prefix else str(k)))
     return issues
@@ -1413,6 +1878,14 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
     scenes = script.get("scenes") or []
     if not scenes:
         raise ValueError("Script must contain a non-empty 'scenes' list")
+    priority_user_videos = _apply_user_video_priority_to_scenes(script, scenes)
+    keep_original_audio = bool(
+        priority_user_videos
+        and (
+            script.get("keep_original_audio") is True
+            or str(script.get("audio_mode") or "").strip().lower() in ("original", "keep_original", "raw_voice")
+        )
+    )
 
     slug = f"{job_id}-{version}"
     if script.get("reuse_composition"):
@@ -1473,44 +1946,72 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
 
     if not reused_review:
         rules = load_pronunciation_rules()
+        synced_master_video: Path | None = None
 
-        # Step 1: Launch AI image generation in parallel WITH TTS synthesis (cuts 30-40% total time!)
-        needs_ai = any(
-            str(s.get("image_prompt") or "").strip()
-            and not str(s.get("image") or "").strip()
-            and not str(s.get("video") or s.get("local_video") or "").strip()
-            for s in scenes
-        )
-        codex_key = load_codex_api_key() if needs_ai else ""
-        ai_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
-        ai_futs = {}
-        if needs_ai:
-            for i, sc in enumerate(scenes, 1):
-                p = str(sc.get("image_prompt") or "").strip()
-                if p and not str(sc.get("image") or "").strip() and not str(sc.get("video") or sc.get("local_video") or "").strip():
-                    ai_futs[i] = ai_pool.submit(generate_ai_image, p, ws / "input" / f"scene-{i}.png", codex_key, preset)
+        if keep_original_audio:
+            synced_master_video, audio_dur, cues, word_cues = _prepare_synced_original_video_and_voice(
+                priority_user_videos, script, scenes, ws, preset
+            )
+            full_text = " ".join(c[2] for c in cues).strip() or " ".join(
+                str(sc.get("voice") or "").strip() for sc in scenes
+            ).strip()
+            scene_spans = []
+            cursor_c = 0
+            for sc in scenes:
+                vt = str(sc.get("voice") or sc.get("text") or "x").strip()
+                if cursor_c > 0:
+                    cursor_c += 1
+                scene_spans.append((cursor_c, cursor_c + len(vt), max(1, len(vt.split()))))
+                cursor_c += len(vt)
+            ai_ready = {}
+            codex_key = ""
+            timeline, total_duration = _align_scenes_to_single_audio(
+                full_text, scene_spans, scenes, max(1.0, audio_dur - SCENE_PAD_S), cues, planned_total=0.0
+            )
+            total_duration = round(min(audio_dur, total_duration), 3)
+            if timeline:
+                timeline[-1]["duration"] = round(max(0.4, total_duration - float(timeline[-1]["start"])), 3)
+        else:
+            # Step 1: Launch AI image generation in parallel WITH TTS synthesis (cuts 30-40% total time!)
+            needs_ai = any(
+                str(s.get("image_prompt") or "").strip()
+                and not str(s.get("image") or "").strip()
+                and not str(s.get("video") or s.get("local_video") or "").strip()
+                for s in scenes
+            )
+            codex_key = load_codex_api_key() if needs_ai else ""
+            ai_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+            ai_futs = {}
+            if needs_ai:
+                for i, sc in enumerate(scenes, 1):
+                    p = str(sc.get("image_prompt") or "").strip()
+                    if p and not str(sc.get("image") or "").strip() and not str(sc.get("video") or sc.get("local_video") or "").strip():
+                        ai_futs[i] = ai_pool.submit(generate_ai_image, p, ws / "input" / f"scene-{i}.png", codex_key, preset)
 
-        # Synthesize ONE unified voiceover audio track while AI images generate in background
-        full_text, scene_spans = _compose_full_narration(script, scenes)
-        audio_dur, cues, word_cues = synth_narration_voice_rich(
-            full_text, voice_name, voice_rate, rules,
-            ws / "input" / "voice.mp3", ws / "input" / "voice.srt"
-        )
+            # Synthesize ONE unified voiceover audio track while AI images generate in background
+            full_text, scene_spans = _compose_full_narration(script, scenes)
+            audio_dur, cues, word_cues = synth_narration_voice_rich(
+                full_text, voice_name, voice_rate, rules,
+                ws / "input" / "voice.mp3", ws / "input" / "voice.srt"
+            )
 
-        # Wait for any in-flight AI images
-        ai_ready = {i: fut.result() for i, fut in ai_futs.items()}
-        ai_pool.shutdown(wait=False)
+            # Wait for any in-flight AI images
+            ai_ready = {i: fut.result() for i, fut in ai_futs.items()}
+            ai_pool.shutdown(wait=False)
 
-        # Compute seamless timeline aligned to the single voiceover track
-        planned_total = sum(
-            max(0.0, float(sc["end"]) - float(sc["start"])) if ("start" in sc and "end" in sc) else 0.0
-            for sc in scenes
-        )
-        timeline, total_duration = _align_scenes_to_single_audio(
-            full_text, scene_spans, scenes, audio_dur, cues, planned_total=planned_total
-        )
+            # Compute seamless timeline aligned to the single voiceover track
+            planned_total = sum(
+                max(0.0, float(sc["end"]) - float(sc["start"])) if ("start" in sc and "end" in sc) else 0.0
+                for sc in scenes
+            )
+            timeline, total_duration = _align_scenes_to_single_audio(
+                full_text, scene_spans, scenes, audio_dur, cues, planned_total=planned_total
+            )
 
-        # Step 2: Encode / fetch scene visuals in parallel
+        # Step 2: Encode / fetch scene visuals in parallel (with smart non-repeating offsets for self-recorded video)
+        auto_video_offsets = _plan_local_video_slices(timeline)
+        fit_default = str(script.get("video_fit") or "cover").strip().lower()
+
         needs_stock = any(
             (str(s.get("pixabay_query") or "").strip() or str(s.get("pexels_query") or "").strip())
             and not str(s.get("image_prompt") or "").strip()
@@ -1529,17 +2030,37 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
                 pass
             return image_to_clip(src_path, dur_s, dest_mp4, preset)
 
+        def _call_prepare_local_video(src_v: Path, dur_s: float, dest_mp4: Path, start_s: float, fit_m: str, polish_flag: bool = True):
+            try:
+                sig = inspect.signature(prepare_local_video).parameters
+                if "start_offset" in sig:
+                    return prepare_local_video(
+                        src_v, dur_s, dest_mp4, preset,
+                        start_offset=start_s, fit_mode=fit_m, polish=polish_flag,
+                    )
+            except Exception:
+                pass
+            return prepare_local_video(src_v, dur_s, dest_mp4, preset)
+
         def prep_visual(item):
             i = item["index"]
             sc = item["scene"]
             dur = item["duration"]
             dest_mp4 = ws / "input" / f"scene-{i}.mp4"
             motion = str(sc.get("motion") or MOTION_STYLES[(i - 1) % len(MOTION_STYLES)]).strip()
+            if synced_master_video is not None and not sc.get("use_ai_broll") and not str(sc.get("image") or "").strip():
+                _call_prepare_local_video(
+                    synced_master_video, dur, dest_mp4,
+                    start_s=float(item["start"]), fit_m="cover", polish_flag=False,
+                )
+                return str(sc.get("image_source") or "")
             if str(sc.get("video") or sc.get("local_video") or "").strip():
                 src_v = Path(str(sc.get("video") or sc.get("local_video"))).expanduser().resolve()
                 if not src_v.is_file():
                     raise ValueError(f"Scene {i} local video not found: {src_v}")
-                prepare_local_video(src_v, dur, dest_mp4, preset)
+                start_s = float(sc["clip_start"]) if sc.get("clip_start") is not None else float(auto_video_offsets.get(i, 0.0))
+                sc_fit = str(sc.get("fit_mode") or fit_default or "cover").strip().lower()
+                _call_prepare_local_video(src_v, dur, dest_mp4, start_s=start_s, fit_m=sc_fit, polish_flag=True)
                 return str(sc.get("image_source") or "")
             if str(sc.get("image") or "").strip():
                 src = Path(sc["image"]).expanduser().resolve()
@@ -1845,7 +2366,8 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
     return result
 
 
-def _write_pending_video_approval(app_id: str, script_path: Path, title: str) -> None:
+def _write_pending_video_approval(app_id: str, script_path: Path, title: str, draft_summary: str = "") -> None:
+    now_ms = int(time.time() * 1000)
     for base in (OPENCLAW_DIR, Path.home() / "openclaw"):
         try:
             if base.is_dir():
@@ -1856,18 +2378,40 @@ def _write_pending_video_approval(app_id: str, script_path: Path, title: str) ->
                             "app": app_id,
                             "script": str(script_path),
                             "title": title,
-                            "updatedAt": int(time.time() * 1000),
+                            "topic": title,
+                            "updatedAt": now_ms,
                         },
                         ensure_ascii=False,
                         indent=2,
                     ),
                     encoding="utf-8",
                 )
+                unified_file = base / "unified-app-context.json"
+                try:
+                    u_doc = json.loads(unified_file.read_text(encoding="utf-8-sig")) if unified_file.is_file() else {"version": 1, "sessions": {}}
+                except Exception:
+                    u_doc = {"version": 1, "sessions": {}}
+                sessions = u_doc.setdefault("sessions", {})
+                target_keys = list(sessions.keys()) or ["emtroly:default"]
+                for s_key in target_keys:
+                    cur_s = sessions.get(s_key) if isinstance(sessions.get(s_key), dict) else {}
+                    sessions[s_key] = {
+                        **cur_s,
+                        "activeApp": "video-factory-ai",
+                        "stage": "awaiting_approval",
+                        "jobId": script_path.stem,
+                        "topic": title,
+                        "draftSummary": draft_summary[:1400],
+                        "handoff": None,
+                        "updatedAt": now_ms,
+                    }
+                unified_file.write_text(json.dumps(u_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         except OSError:
             pass
 
 
 def _clear_pending_video_approval(app_id: str) -> None:
+    now_ms = int(time.time() * 1000)
     for base in (OPENCLAW_DIR, Path.home() / "openclaw"):
         try:
             marker = base / "pending-video-approval.json"
@@ -1875,6 +2419,18 @@ def _clear_pending_video_approval(app_id: str) -> None:
                 cur = json.loads(marker.read_text(encoding="utf-8-sig"))
                 if cur.get("app") == app_id:
                     marker.unlink(missing_ok=True)
+            unified_file = base / "unified-app-context.json"
+            if unified_file.is_file():
+                u_doc = json.loads(unified_file.read_text(encoding="utf-8-sig"))
+                changed = False
+                for s_key, s_val in list((u_doc.get("sessions") or {}).items()):
+                    if isinstance(s_val, dict) and s_val.get("activeApp") in (app_id, "video-factory-ai"):
+                        s_val["stage"] = "rendering"
+                        s_val["handoff"] = None
+                        s_val["updatedAt"] = now_ms
+                        changed = True
+                if changed:
+                    unified_file.write_text(json.dumps(u_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         except Exception:
             pass
 
@@ -1890,13 +2446,31 @@ def preview_script_draft(script_path: Path) -> dict:
     scenes = doc.get("scenes") or []
     if not isinstance(scenes, list) or not scenes:
         raise ValueError("Script JSON requires non-empty scenes[]")
+    priority_vids = _apply_user_video_priority_to_scenes(doc, scenes)
+    keep_orig = bool(
+        priority_vids
+        and (
+            doc.get("keep_original_audio") is True
+            or str(doc.get("audio_mode") or "").strip().lower() in ("original", "keep_original", "raw_voice")
+        )
+    )
     total_words = sum(len(str(sc.get("voice") or "").split()) for sc in scenes)
-    est_seconds = round(total_words / 4.7 + 0.5, 1)
+    if keep_orig and priority_vids:
+        raw_total = sum(_probe_video_geometry(v)["duration"] for v in priority_vids)
+        est_seconds = round(max(3.0, raw_total * 0.92), 1) if raw_total > 0 else round(total_words / 4.7 + 0.5, 1)
+    else:
+        est_seconds = round(total_words / 4.7 + 0.5, 1)
     lines_out = [
         "📝 KỊCH BẢN VIDEO NGẮN AI (Chờ anh duyệt 1 lần trước khi dựng):",
         f"• Tiêu đề: {title}",
         f"• Khung hình: {aspect} · Thời lượng dự kiến: ~{est_seconds}s" + (f" (mục tiêu {target_dur}s)" if target_dur else ""),
     ]
+    if priority_vids:
+        audio_lbl = "Giữ giọng thật lọc ồn Studio (-16 LUFS) + Nhạc nền Auto-Ducking" if keep_orig else "Lồng tiếng Piper Quang Huy + Nhạc nền Auto-Ducking & SFX"
+        lines_out.append(
+            f"• Nguồn hình ưu tiên #1: 📹 Video tự quay của anh ({len(priority_vids)} clip · Cắt nhịp nối tiếp, chỉnh màu & nét Studio Pro)"
+        )
+        lines_out.append(f"• Âm thanh: {audio_lbl}")
     if doc.get("tag"):
         lines_out.append(f"• Nhãn mở đầu: {doc['tag']}")
     lines_out.append("• Chi tiết từng cảnh:")
@@ -1912,8 +2486,10 @@ def preview_script_draft(script_path: Path) -> dict:
         extra_str = f" [{'; '.join(extras)}]" if extras else ""
         lines_out.append(f"  {idx}) {v_txt}{extra_str}")
     lines_out.append("")
-    lines_out.append("👉 Anh nhắn “Duyệt” (hoặc “OK” / “Làm đi”) để em bắt đầu tạo ảnh AI & dựng video ngay, hoặc nhắn điểm cần sửa nhé!")
-    _write_pending_video_approval("video-factory", script_path, title)
+    cta_verb = "hậu kỳ video tự quay & xuất MP4 Full HD" if priority_vids else "tạo ảnh AI & dựng video"
+    lines_out.append(f"👉 Anh nhắn “Duyệt” (hoặc “OK” / “Làm đi”) để em bắt đầu {cta_verb} ngay, hoặc nhắn điểm cần sửa nhé!")
+    formatted_str = "\n".join(lines_out)
+    _write_pending_video_approval("video-factory", script_path, title, draft_summary=formatted_str)
     return {
         "ok": True,
         "stage": "draft-ready",
@@ -1924,19 +2500,37 @@ def preview_script_draft(script_path: Path) -> dict:
         "scene_count": len(scenes),
         "word_count": total_words,
         "estimated_seconds": est_seconds,
-        "formatted_script": "\n".join(lines_out),
+        "formatted_script": formatted_str,
     }
 
 
 def main():
     ap = argparse.ArgumentParser(description="Em Trợ Lý Video Factory reel creator")
-    ap.add_argument("--script", required=True, type=Path, help="Path to JSON script")
+    ap.add_argument("--script", type=Path, help="Path to JSON script")
+    ap.add_argument("--find-recent-videos", action="store_true", help="List recent self-recorded videos staged from Telegram")
+    ap.add_argument("--user-videos", nargs="*", default=None, help="Explicit self-recorded video path(s) to prioritize")
+    ap.add_argument("--keep-original-audio", action="store_true", help="Keep & master speaker's original voice from self-recorded video")
     ap.add_argument("--draft-only", "--preview-script", dest="draft_only", action="store_true", help="Validate & format script summary for 1-time user approval before generating assets")
     ap.add_argument("--approved", action="store_true", help="Mark script as approved by user (1-time approval confirmed)")
     ap.add_argument("--review-only", action="store_true", help="Prepare scenes, audio and timing for review before final rendering")
     args = ap.parse_args()
     try:
+        if args.find_recent_videos:
+            vids = discover_recent_telegram_videos()
+            details = [{"path": v, **_probe_video_geometry(Path(v))} for v in vids]
+            print(json.dumps({"ok": True, "count": len(details), "videos": details}, ensure_ascii=False))
+            return 0
+        if not args.script:
+            ap.error("the following arguments are required: --script")
         resolved_script = args.script.resolve()
+        if args.user_videos or args.keep_original_audio:
+            raw_init = json.loads(resolved_script.read_text(encoding="utf-8-sig"))
+            doc_init = _repair_mojibake_tree(raw_init)
+            if args.user_videos:
+                doc_init["source_videos"] = [str(Path(v).expanduser().resolve()) for v in args.user_videos]
+            if args.keep_original_audio:
+                doc_init["keep_original_audio"] = True
+            resolved_script.write_text(json.dumps(doc_init, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         if args.draft_only:
             res = preview_script_draft(resolved_script)
             print(json.dumps(res, ensure_ascii=False))

@@ -241,6 +241,34 @@ def generate_scene_image(
     return False
 
 
+def _stage_user_image(src_img: Path, out_jpg: Path, aspect: str) -> bool:
+    """Normalize a user-uploaded photo (JPEG/PNG/WebP/HEIC) into crisp RGB JPEG for Remotion."""
+    if not src_img.is_file():
+        return False
+    out_jpg.parent.mkdir(parents=True, exist_ok=True)
+    scale_expr = "scale=1080:-2" if aspect in ("9:16", "1:1") else "scale=1440:-2"
+    res = subprocess.run(
+        [
+            "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+            "-i", str(src_img),
+            "-frames:v", "1",
+            "-vf", scale_expr,
+            "-q:v", "2",
+            str(out_jpg),
+        ],
+        capture_output=True,
+        timeout=30,
+        stdin=subprocess.DEVNULL,
+    )
+    if res.returncode == 0 and out_jpg.is_file() and out_jpg.stat().st_size > 1500:
+        return True
+    try:
+        shutil.copy2(src_img, out_jpg)
+        return out_jpg.is_file() and out_jpg.stat().st_size > 500
+    except OSError:
+        return False
+
+
 def harvest_scene_visuals(
     scenes: list[dict[str, Any]],
     scene_durations: list[float],
@@ -248,11 +276,31 @@ def harvest_scene_visuals(
     public_dir: Path,
     ai_cfg: dict[str, str] | None,
     env_vars: dict[str, str],
+    user_images: list[Path] | None = None,
 ) -> list[dict[str, Any]]:
-    """Harvest B-Roll MP4s and/or AI Scene Images across scenes in parallel so 100% of visual scenes pop."""
+    """Harvest B-Roll MP4s, User Photos, and/or AI Scene Images across scenes in parallel."""
     public_dir.mkdir(parents=True, exist_ok=True)
     used_ids: set[str] = set()
     has_stock_keys = bool((env_vars.get("PEXELS_API_KEY") or "").strip() or (env_vars.get("PIXABAY_API_KEY") or "").strip())
+
+    # Stage any user-supplied photos first so real personal/product photos take top priority!
+    staged_user_photos: list[str] = []
+    for u_idx, u_path in enumerate(user_images or [], 1):
+        fname = f"user_photo_{u_idx}.jpg"
+        if _stage_user_image(Path(u_path), public_dir / fname, aspect):
+            staged_user_photos.append(fname)
+
+    pinned_photo_by_scene: dict[int, str] = {}
+    if staged_user_photos and scenes:
+        if len(staged_user_photos) == 1:
+            pinned_photo_by_scene[0] = staged_user_photos[0]
+            if len(scenes) >= 3:
+                pinned_photo_by_scene[len(scenes) - 1] = staged_user_photos[0]
+        else:
+            for s_i in range(min(len(scenes), len(staged_user_photos))):
+                pinned_photo_by_scene[s_i] = staged_user_photos[s_i]
+            if (len(scenes) - 1) not in pinned_photo_by_scene:
+                pinned_photo_by_scene[len(scenes) - 1] = staged_user_photos[0]
 
     # Pre-assign media tasks so stock B-roll IDs don't collide across threads
     tasks: list[tuple[int, str, str, str, float]] = []
@@ -260,6 +308,8 @@ def harvest_scene_visuals(
     ai_used = 0
 
     for idx, sc in enumerate(scenes):
+        if idx in pinned_photo_by_scene:
+            continue
         dur = scene_durations[idx] if idx < len(scene_durations) else 4.0
         archetype = str(sc.get("kind") or "split_showcase")
         query_en = str(sc.get("brollQuery") or sc.get("visualQuery") or "modern technology workspace").strip()
@@ -304,6 +354,13 @@ def harvest_scene_visuals(
         return idx, "none", ""
 
     enriched = [dict(s) for s in scenes]
+    for p_idx, p_fname in pinned_photo_by_scene.items():
+        enriched[p_idx].pop("videoFile", None)
+        enriched[p_idx]["imageFile"] = p_fname
+        p_file = public_dir / p_fname
+        if p_file.is_file() and p_file.stat().st_size < 650_000:
+            enriched[p_idx]["imageDataUrl"] = "data:image/jpeg;base64," + base64.b64encode(p_file.read_bytes()).decode("ascii")
+
     if tasks:
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             for idx, media_kind, fname in pool.map(_worker, tasks):

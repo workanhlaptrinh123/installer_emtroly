@@ -427,15 +427,27 @@ def sync_openclaw_skill(config_path: Path) -> None:
     agents_md = config_path.parent / "workspace" / "AGENTS.md"
     approval_block = (
         "\n<!-- emtroly-video-script-approval:start -->\n"
-        "## Quy tắc bắt buộc khi tạo video (Duyệt kịch bản đúng 1 lần trước khi dựng)\n"
-        "- Với MỌI yêu cầu tạo video mới (Xưởng Video AI, MC Video, OpenMontageInc Video): "
-        "Lượt 1 chỉ lên kịch bản nháp (`--draft-only` / `--draft` / `--plan-only`) để gửi người dùng duyệt đúng 1 lần trước (chưa sinh ảnh/render). "
-        "Lượt 2 khi người dùng nhắn “Duyệt” / “OK” / “Làm đi”, truyền `--approved` và chạy trọn gói đến khi gửi xong MP4 mà không hỏi lần 2.\n"
+        "## Quy tắc vận hành ứng dụng bằng AI Ngữ Cảnh (Duyệt đúng 1 lần — Không bắt từ khóa cứng)\n"
+        "- **Áp dụng AI hiểu ngữ cảnh tự nhiên cho TẤT CẢ ứng dụng trong Em Trợ Lý** (Video Ngắn AI, Video Người Dẫn AI, Video Đồ Họa Studio, Đăng Bài Đa Kênh, Kết Nối Zalo Cá Nhân, Tạo Ảnh AI, Giọng Đọc TTS, Tài Liệu DOCX/PDF):\n"
+        "  1. Tự hiểu mọi cách diễn đạt tự nhiên tiếng Việt, viết tắt (`a`, `e`, `ko`, `dc`, `triển`, `chốt`, `quất luôn`...), tin nhắn gửi rời nhiều câu (gửi ảnh/tệp trước, gõ yêu cầu sau) và Reply trích dẫn.\n"
+        "  2. Lượt 1 khi tạo video mới chỉ lên kịch bản nháp (`--draft-only` / `--draft` / `--plan-only`) gửi duyệt đúng 1 lần trước.\n"
+        "  3. Lượt 2 khi người dùng chốt tự nhiên (*“A duyệt nhé”*, *“Ổn đó làm thôi”*), truyền `--approved` chạy trọn gói đến khi giao xong MP4. Nếu người dùng **vừa dặn chỉnh sửa nhẹ vừa bảo làm luôn trong 1 câu** (*“Sửa câu 2 ngắn lại rồi xuất luôn nhé”*), tự cập nhật bản nháp và chạy thẳng ra kết quả luôn, không hỏi duyệt lần 2.\n"
+        "  4. Đọc `unified-app-context.json` trong thư mục state OpenClaw để kế thừa chủ đề & tệp đính kèm khi người dùng hỏi ngắn (*“Xong chưa?”*) hoặc đổi giữa các ứng dụng.\n"
+        "  5. Tuyệt đối không trả về `NO_REPLY` trống không trừ khi đã gửi thành công phản hồi/tệp qua công cụ `message` (có `messageId`).\n"
         "<!-- emtroly-video-script-approval:end -->\n"
     )
     try:
+        import re as _re
         cur_ag = agents_md.read_text(encoding="utf-8") if agents_md.is_file() else ""
-        if "emtroly-video-script-approval:start" not in cur_ag:
+        if "emtroly-video-script-approval:start" in cur_ag:
+            updated_ag = _re.sub(
+                r"\n?<!-- emtroly-video-script-approval:start -->.*?<!-- emtroly-video-script-approval:end -->\n?",
+                approval_block,
+                cur_ag,
+                flags=_re.DOTALL,
+            )
+            agents_md.write_text(updated_ag.rstrip() + "\n", encoding="utf-8")
+        else:
             agents_md.write_text(cur_ag.rstrip() + "\n" + approval_block, encoding="utf-8")
     except OSError:
         pass

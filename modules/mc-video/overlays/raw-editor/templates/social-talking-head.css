@@ -5,6 +5,25 @@
   --social-shadow:0 1.2cqw 3.2cqw rgba(2, 8, 16, 0.58);
   --social-bg:#0d1722;
 }
+.social .scrim-top {
+  position:absolute; top:0; left:0; right:0; height:22%;
+  background:linear-gradient(180deg, rgba(4, 10, 20, 0.68) 0%, rgba(4, 10, 20, 0.24) 56%, rgba(4, 10, 20, 0) 100%);
+  z-index:3; pointer-events:none;
+}
+.social .scrim-bottom {
+  position:absolute; bottom:0; left:0; right:0; height:28%;
+  background:linear-gradient(0deg, rgba(4, 10, 20, 0.84) 0%, rgba(4, 10, 20, 0.40) 54%, rgba(4, 10, 20, 0) 100%);
+  z-index:3; pointer-events:none;
+}
+.social[data-theme="shop"] .scrim-top, .social[data-theme="shop"] .scrim-bottom { display:none; }
+.social .progress-track {
+  position:absolute; left:0; right:0; bottom:0; height:7px;
+  background:rgba(255, 255, 255, 0.14); z-index:9; pointer-events:none;
+}
+.social .progress-bar {
+  width:100%; height:100%; transform-origin:left center;
+  background:linear-gradient(90deg, var(--social-accent), #ffd84d, #38bdf8);
+}
 .social .titles, .social.generated .titles {
   top:6.6%; left:6.5%; right:8%; text-align:left;
   font-size:5.4cqw; font-weight:600; line-height:1.18; color:#f8fafc;

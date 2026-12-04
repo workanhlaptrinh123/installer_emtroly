@@ -185,8 +185,9 @@ def resolve_ai_provider(om_root: Path, env_vars: dict[str, str] | None = None) -
                 prov = providers.get(p_name)
                 if not isinstance(prov, dict) or not prov.get("baseUrl"):
                     continue
-                raw_k = str(prov.get("apiKey") or "").strip()
-                eff_k = secret_key if (not raw_k or raw_k.startswith("${")) else raw_k
+                raw_val = prov.get("apiKey")
+                raw_k = raw_val.strip() if isinstance(raw_val, str) else ""
+                eff_k = secret_key if (not raw_k or raw_k.startswith(("${", "{"))) else raw_k
                 if not eff_k:
                     continue
                 models = [
@@ -284,12 +285,38 @@ def parse_brief_options(raw_prompt: str) -> tuple[str, int, str]:
     )
     cleaned = re.sub(r"\b\d{1,3}\s*(?:giây|giay|sec|seconds|s)\b", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\b(?:khung\s+|tỷ lệ\s+|ty le\s+)?(?:9\s*:\s*16|16\s*:\s*9|1\s*:\s*1|dọc|doc|ngang|vuông|vuong)\b", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"(?:[.,;\-]?\s*)\b(?:dùng|dung|lấy|lay|kèm|kem|bằng|bang|từ|tu)\s+(?:ảnh|anh|hình|hinh)\s+(?:này|nay|trên|tren|vừa\s+gửi|vua\s+gui)(?:\s+nhé|\s+nha)?\b", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.-:;")
-    cleaned = re.sub(r"^(?:về\s+chủ\s+đề|chu\s+de|chủ\s+đề|nội\s+dung|noi\s+dung|về|ve)\s*[:\-]?\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"^(?:nói\s+về|noi\s+ve|về\s+chủ\s+đề|chu\s+de|chủ\s+đề|nội\s+dung|noi\s+dung|về|ve)\s*[:\-]?\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s+(?:nhé|nha|đi\s+em|em\s+nhé)[.!]?$", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.-:;")
     if not cleaned:
         cleaned = "Tối ưu hiệu suất công việc mỗi ngày với AI"
     return cleaned, duration, aspect
+
+
+def extract_images_from_prompt(raw_prompt: str) -> list[Path]:
+    """Detect local image file paths inside a prompt (supports Windows & Unix paths, quoted or unquoted)."""
+    text = raw_prompt or ""
+    found: list[Path] = []
+    seen: set[str] = set()
+
+    for m in re.finditer(r"""["']([^"']+\.(?:jpe?g|png|webp|bmp))["']""", text, flags=re.IGNORECASE):
+        p = Path(m.group(1).strip()).expanduser()
+        if p.is_file():
+            rp = str(p.resolve())
+            if rp not in seen:
+                seen.add(rp)
+                found.append(p.resolve())
+
+    for m in re.finditer(r"""((?:[A-Za-z]:[\\/]|~[\\/]|/|\.{1,2}[\\/])[^\s,;'"<>|]+?\.(?:jpe?g|png|webp|bmp))""", text, flags=re.IGNORECASE):
+        p = Path(m.group(1).strip()).expanduser()
+        if p.is_file():
+            rp = str(p.resolve())
+            if rp not in seen:
+                seen.add(rp)
+                found.append(p.resolve())
+    return found
 
 
 def extract_clips_from_prompt(raw_prompt: str) -> list[Path]:
@@ -931,6 +958,7 @@ def run_studio_job(
     outbound_mp4: Path | None = None,
     review_only: bool = False,
     clips: list[Path] | None = None,
+    images: list[Path] | None = None,
     plan_override: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     venv_scripts = om_root / ".venv" / ("Scripts" if os.name == "nt" else "bin")
@@ -966,6 +994,12 @@ def run_studio_job(
         detected_clips = [Path(str(c)) for c in plan_override["clips"] if Path(str(c)).is_file()]
     if not detected_clips:
         detected_clips = extract_clips_from_prompt(prompt)
+
+    detected_images = list(images or [])
+    if not detected_images and plan_override and isinstance(plan_override.get("images"), list):
+        detected_images = [Path(str(img)) for img in plan_override["images"] if Path(str(img)).is_file()]
+    if not detected_images:
+        detected_images = extract_images_from_prompt(prompt)
 
     resolution = "1080x1920" if aspect == "9:16" else ("1080x1080" if aspect == "1:1" else "1920x1080")
     project_dir = PROJECTS_DIR / job_id
@@ -1139,7 +1173,15 @@ def run_studio_job(
             ai_cfg=ai_cfg,
         )
 
-        scenes = harvest_scene_visuals(scenes, scene_durations, aspect, public_dir, ai_cfg, env_vars)
+        scenes = harvest_scene_visuals(
+            scenes,
+            scene_durations,
+            aspect,
+            public_dir,
+            ai_cfg,
+            env_vars,
+            user_images=detected_images,
+        )
 
         write_status("running", stage="sound-design")
         effective_mood = (
@@ -1342,7 +1384,13 @@ KIND_LABELS_VI: dict[str, str] = {
 }
 
 
-def format_studio_plan_for_approval(topic: str, duration: int, aspect: str, plan_data: dict[str, Any]) -> str:
+def format_studio_plan_for_approval(
+    topic: str,
+    duration: int,
+    aspect: str,
+    plan_data: dict[str, Any],
+    image_count: int = 0,
+) -> str:
     res = "1080×1920" if aspect == "9:16" else ("1080×1080" if aspect == "1:1" else "1920×1080")
     preset_id = str(plan_data.get("stylePreset") or "tech_explainer")
     preset_label = STUDIO_STYLE_PRESETS.get(preset_id, {}).get("label", preset_id)
@@ -1352,8 +1400,10 @@ def format_studio_plan_for_approval(topic: str, duration: int, aspect: str, plan
         f"• Chủ đề: {topic}",
         f"• Phong cách: {preset_label}",
         f"• Định dạng: {aspect} ({res}) · Thời lượng mục tiêu: ~{duration}s",
-        "",
     ]
+    if image_count > 0:
+        out.append(f"• Hình ảnh của anh: Đã gắn {image_count} ảnh đính kèm (ưu tiên hiển thị nổi bật mở đầu & kết video)")
+    out.append("")
     for idx, sc in enumerate(scenes, 1):
         k_label = KIND_LABELS_VI.get(str(sc.get("kind") or ""), "Cảnh Đồ Họa")
         hl = f" {sc.get('highlight')}" if sc.get("highlight") else ""
@@ -1456,6 +1506,7 @@ def main() -> int:
     parser.add_argument("--job-id", required=True)
     parser.add_argument("--prompt", default="")
     parser.add_argument("--clips", nargs="*", default=[], help="Optional list of pre-recorded video clips to edit & stitch")
+    parser.add_argument("--images", nargs="*", default=[], help="Optional list of user-supplied photos to feature in Studio Pro scenes")
     parser.add_argument("--plan-json", default="", help="Optional JSON file containing Web Studio storyboard/footage overrides")
     parser.add_argument("--status-file", default="")
     parser.add_argument("--outbound-mp4", default="")
@@ -1475,11 +1526,13 @@ def main() -> int:
         plan_override = json.loads(Path(args.plan_json).read_text(encoding="utf-8-sig"))
 
     explicit_clips = [Path(c).expanduser().resolve() for c in (args.clips or []) if Path(c).expanduser().is_file()]
+    explicit_images = [Path(img).expanduser().resolve() for img in (args.images or []) if Path(img).expanduser().is_file()]
 
     try:
         healed_prompt = repair_mojibake_tree(args.prompt or "")
         clean_topic, requested_dur, aspect = parse_brief_options(healed_prompt)
         all_clips = explicit_clips or extract_clips_from_prompt(healed_prompt)
+        all_images = explicit_images or extract_images_from_prompt(healed_prompt)
 
         if args.plan_only or (not args.approved and os.environ.get("OPENMONTAGE_AUTO_APPROVE") != "1"):
             if all_clips:
@@ -1494,7 +1547,13 @@ def main() -> int:
                 plan_payload = repair_mojibake_tree(
                     plan_pro_storyboard(om_root_resolved, clean_topic, requested_dur, aspect, brand_kit.get("stylePreset", "auto"), env_vars)
                 )
-                formatted = format_studio_plan_for_approval(clean_topic, requested_dur, aspect, plan_payload)
+                formatted = format_studio_plan_for_approval(
+                    clean_topic,
+                    requested_dur,
+                    aspect,
+                    plan_payload,
+                    image_count=len(all_images),
+                )
 
             _write_om_approval_marker(args.job_id, clean_topic)
             if args.plan_only:
@@ -1546,6 +1605,7 @@ def main() -> int:
             outbound_mp4=outbound_path,
             review_only=args.review_only,
             clips=all_clips,
+            images=all_images,
             plan_override=plan_override,
         )
         if args.telegram_target and not args.review_only:

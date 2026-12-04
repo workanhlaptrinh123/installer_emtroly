@@ -33,15 +33,17 @@ Skill này kết nối Em Trợ Lý với ứng dụng **Video Đồ Họa Studi
    $omDir = "$env:LOCALAPPDATA\EmTroLy\Apps\openmontage-video"
    & "$omDir\.venv\Scripts\python.exe" -X utf8 "$omDir\studio\telegram_studio_render.py" --job-id "om-<slug>" --prompt "<yeu_cau>" --plan-only
    ```
-   *(Nếu người dùng cung cấp danh sách file video quay sẵn hoặc gửi video vào phiên làm việc, có thể truyền thêm `--clips "<path1>" "<path2>"`)*
+   *(Nếu người dùng cung cấp danh sách file video quay sẵn hoặc ảnh tư liệu đính kèm trong phiên làm việc, truyền thêm `--clips "<clip1.mp4>"` hoặc `--images "<anh1.jpg>"`)*
    - Gửi nội dung `formatted_script` cho người dùng xem và mời nhắn **“Duyệt”**.
 
-2. **Lượt 2 — Sau khi người dùng nhắn “Duyệt” / “OK” / “Làm đi”**:
+2. **Lượt 2 — AI Hiểu Ngữ Cảnh Tự Nhiên (Duyệt 1 lần hoặc Vừa sửa nhẹ vừa chốt xuất luôn)**:
+   - Tự hiểu mọi câu chốt tự nhiên (*“A duyệt nhé”*, *“Ổn đó triển thôi”*...). Nếu người dùng vừa góp ý chỉnh nhẹ vừa bảo xuất luôn trong 1 câu (*“Đổi câu 2 ngắn gọn hơn rồi làm luôn cho anh”*), truyền câu yêu cầu đã gộp chỉnh sửa kèm `--approved` để dựng thẳng MP4 luôn mà không bắt duyệt lại lần 2:
    ```powershell
    $omDir = "$env:LOCALAPPDATA\EmTroLy\Apps\openmontage-video"
    $outbound = "$env:USERPROFILE\openclaw\media\outbound\om-<slug>.mp4"
    & "$omDir\.venv\Scripts\python.exe" -X utf8 "$omDir\studio\telegram_studio_render.py" --job-id "om-<slug>" --prompt "<yeu_cau>" --approved --outbound-mp4 "$outbound"
    ```
+   *(Nếu Lượt 1 có `--clips` hoặc `--images`, truyền giữ nguyên danh sách `--clips` / `--images` ở Lượt 2; đọc thêm `$env:USERPROFILE\openclaw\unified-app-context.json` nếu người dùng chuyển chủ đề/ảnh từ app khác sang)*
 
 3. **Giao video qua Telegram**:
    - Khi chạy `exec`, luôn đặt **`background: false, awaitResults: true, yieldMs: 120000, timeoutSeconds: 900`**.
