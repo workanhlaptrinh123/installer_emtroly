@@ -393,7 +393,7 @@ def upgrade_openclaw_runtime(root: Path, home: Path, source: Path, progress=lamb
 
     try:
         subprocess.run([str(node), str(entry), "doctor", "--fix", "--non-interactive", "--yes"], env=env,
-                       stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=False)
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=360, check=False)
     except (OSError, subprocess.SubprocessError):
         pass
 

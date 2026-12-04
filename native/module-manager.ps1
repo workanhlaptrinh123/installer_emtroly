@@ -64,6 +64,12 @@ if ($DryRun) { $args += '--dry-run' }
 & $pythonExe @args
 $status = $LASTEXITCODE
 if ($status -eq 0 -and $Command -eq 'install' -and $env:OPENCLAW_CLI_ENTRY -and $env:OPENCLAW_SKIP_MODULE_RESTART -ne '1') {
-  & $nodeExe $env:OPENCLAW_CLI_ENTRY gateway restart *> $null
+  $prevModEap = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = 'Continue'
+    & $nodeExe $env:OPENCLAW_CLI_ENTRY gateway restart *> $null
+  } catch { } finally {
+    $ErrorActionPreference = $prevModEap
+  }
 }
 exit $status

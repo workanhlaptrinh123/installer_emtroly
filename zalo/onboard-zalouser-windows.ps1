@@ -241,10 +241,14 @@ if (-not $Quick) {
 }
 function Stop-SelectedGateway {
   $stopSucceeded = $false
+  $prevStopEap = $ErrorActionPreference
   try {
+    $ErrorActionPreference = 'Continue'
     & openclaw gateway stop *> $null
     $stopSucceeded = $LASTEXITCODE -eq 0
-  } catch { $stopSucceeded = $false }
+  } catch { $stopSucceeded = $false } finally {
+    $ErrorActionPreference = $prevStopEap
+  }
   if ($stopSucceeded) { return }
 
   $pidPath = Join-Path $Root 'user-gateway.pid.json'
@@ -308,7 +312,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Zalo reply mention verification failed.' }
   }
 } catch {
-  if (-not $PreGateway) { & openclaw gateway start *> $null }
+  if (-not $PreGateway) {
+    $prevStartErrEap = $ErrorActionPreference
+    try { $ErrorActionPreference = 'Continue'; & openclaw gateway start *> $null } catch { } finally { $ErrorActionPreference = $prevStartErrEap }
+  }
   throw
 }
 if ($PreGateway) {
@@ -317,8 +324,14 @@ if ($PreGateway) {
   return
 }
 Set-ZaloInstallStage 'gateway-start'
-& openclaw gateway start *> $null
-if ($LASTEXITCODE -ne 0) { throw 'OpenClaw gateway start failed.' }
+$prevStartEap = $ErrorActionPreference
+$gwStartExit = 1
+try {
+  $ErrorActionPreference = 'Continue'
+  & openclaw gateway start *> $null
+  $gwStartExit = $LASTEXITCODE
+} finally { $ErrorActionPreference = $prevStartEap }
+if ($gwStartExit -ne 0) { throw 'OpenClaw gateway start failed.' }
 Start-Sleep -Seconds 3
 Set-ZaloInstallStage 'verify'
 & openclaw config validate --json | Out-Null

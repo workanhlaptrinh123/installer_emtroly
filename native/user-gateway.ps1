@@ -146,7 +146,11 @@ function Invoke-InstanceCli {
         }
       } else {
         $target = Get-CimInstance Win32_Process -Filter "ProcessId = $($record.pid)" -ErrorAction Stop
-        if ($target -and ($target.CommandLine -notlike "*$CliEntry*" -or $target.CommandLine -notmatch '\bgateway\s+run\b')) {
+        $belongsToInstance = $target -and ($target.CommandLine -match '\bgateway\s+run\b') -and (
+          $target.CommandLine -like "*$CliEntry*" -or
+          ($Root -and $target.CommandLine.IndexOf($Root, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $target.CommandLine -match 'openclaw\.mjs')
+        )
+        if ($target -and -not $belongsToInstance) {
           $staleFromPreBoot = $false
           try {
             $osBootUtc = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime()
@@ -184,8 +188,18 @@ function Invoke-InstanceCli {
     if ($LASTEXITCODE -ne 0) { throw 'User gateway start failed.' }
     for ($attempt = 0; $attempt -lt 30; $attempt++) {
       Start-Sleep -Seconds 2
-      & $nodeExe $CliEntry gateway health --json *> $null
-      if ($LASTEXITCODE -eq 0) { $global:LASTEXITCODE = 0; return }
+      $prevHealthEap = $ErrorActionPreference
+      $healthExit = 1
+      try {
+        $ErrorActionPreference = 'Continue'
+        & $nodeExe $CliEntry gateway health --json *> $null
+        $healthExit = $LASTEXITCODE
+      } catch {
+        $healthExit = 1
+      } finally {
+        $ErrorActionPreference = $prevHealthEap
+      }
+      if ($healthExit -eq 0) { $global:LASTEXITCODE = 0; return }
     }
     throw 'User gateway did not become healthy. Inspect user-gateway.log; do not start another gateway.'
   }
