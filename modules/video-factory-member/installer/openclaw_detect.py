@@ -45,9 +45,10 @@ def detect_openclaw() -> OpenClawEnv:
     local_app = Path(os.environ.get("LOCALAPPDATA", ""))
     user_home = Path(os.environ.get("USERPROFILE", str(Path.home())))
 
-    # 1. Locate openclaw.cmd
+    # 1. Locate openclaw.cmd / openclaw shim
     oc_candidates = [
         local_app / "OpenClaw" / "bin" / "openclaw.cmd",
+        user_home / ".local" / "bin" / "openclaw",
         Path(shutil.which("openclaw") or ""),
     ]
     for c in oc_candidates:
@@ -72,7 +73,10 @@ def detect_openclaw() -> OpenClawEnv:
     env.profile = parsed.get("OPENCLAW_PROFILE", "")
 
     if not config_path:
-        for cand_dir in [Path(state_dir) if state_dir else None, user_home / "openclaw", user_home / ".openclaw"]:
+        cand_dirs = [Path(state_dir) if state_dir else None, user_home / "openclaw"]
+        cand_dirs.extend(sorted(user_home.glob(".openclaw-member-*")))
+        cand_dirs.append(user_home / ".openclaw")
+        for cand_dir in cand_dirs:
             if cand_dir and (cand_dir / "openclaw.json").is_file():
                 state_dir = str(cand_dir)
                 config_path = str(cand_dir / "openclaw.json")
@@ -179,7 +183,8 @@ def detect_installed_modules(state_dir: str) -> dict:
         return status
     sd = Path(state_dir)
     vf = sd / "video-factory"
-    if (vf / "make_reel.py").is_file() and (vf / ".venv" / "Scripts" / "python.exe").is_file():
+    venv_py = vf / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if (vf / "make_reel.py").is_file() and venv_py.is_file():
         status["video"] = True
     soc_file = vf / "social_config.json"
     if soc_file.is_file():

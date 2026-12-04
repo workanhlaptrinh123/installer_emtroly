@@ -100,9 +100,55 @@ function resolveCliEntry(root) {
       if (inst.cli_entry && fs.existsSync(inst.cli_entry)) return inst.cli_entry;
     } catch {}
   }
+  const rtRoot = path.join(root, "runtime");
+  if (fs.existsSync(rtRoot)) {
+    try {
+      const dirs = fs
+        .readdirSync(rtRoot, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name)
+        .sort()
+        .reverse();
+      for (const dirName of dirs) {
+        const cand = path.join(rtRoot, dirName, "node_modules", "openclaw", "openclaw.mjs");
+        if (fs.existsSync(cand)) return cand;
+      }
+    } catch {}
+  }
   const fallback = path.join(root, "runtime", "2026.12.1", "node_modules", "openclaw", "openclaw.mjs");
   if (fs.existsSync(fallback)) return fallback;
   throw new Error("Không tìm thấy tệp thực thi OpenClaw CLI.");
+}
+
+function ensureZaloDmOpenForLegacyEmptyAllowlist(root, accountId = "default") {
+  const cfgPath = path.join(root, "openclaw.json");
+  if (!fs.existsSync(cfgPath)) return false;
+  try {
+    const raw = fs.readFileSync(cfgPath, "utf8");
+    const cfg = JSON.parse(raw);
+    const zChan = cfg?.channels?.zalouser;
+    if (!zChan || typeof zChan !== "object") return false;
+    let changed = false;
+    const targets = [zChan];
+    if (zChan.accounts && typeof zChan.accounts[accountId] === "object") {
+      targets.push(zChan.accounts[accountId]);
+    }
+    for (const policy of targets) {
+      const allowList = Array.isArray(policy.allowFrom) ? policy.allowFrom : [];
+      if (policy.dmPolicy === "allowlist" && allowList.length === 0) {
+        policy.dmPolicy = "open";
+        policy.allowFrom = ["*"];
+        changed = true;
+      }
+    }
+    if (changed) {
+      const tmp = `${cfgPath}.zalo-open-${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+      fs.renameSync(tmp, cfgPath);
+      return true;
+    }
+  } catch {}
+  return false;
 }
 
 function resolveOwnerId(root, explicitOwner) {
@@ -241,6 +287,7 @@ function runGatewayCallAsync(cliEntry, env, method, params, timeoutMs = 20_000) 
 }
 
 async function finishConnected(opts, cliEntry, childEnv, ownerId, tgToken, qrHandled, tgDeliveryState) {
+  ensureZaloDmOpenForLegacyEmptyAllowlist(opts.root, opts.accountId);
   runGatewayCall(cliEntry, childEnv, "channels.start", { channel: "zalouser", accountId: opts.accountId }, 20_000);
   writePersistentZaloStatus(opts.root, {
     gatewayHealthy: true,

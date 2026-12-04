@@ -627,7 +627,10 @@ function Get-EmTroLyLiveDashboardStatus {
       $isLinked = ($zObj.linked -eq $true -or $zObj.connected -eq $true)
       if ($isLinked) {
         $zaloLinked = $true
-        $zaloConnected = ($zObj.connected -eq $true -or $gatewayOnline)
+        $zaloConnected = ($zObj.connected -eq $true)
+      } else {
+        $zaloLinked = $false
+        $zaloConnected = $false
       }
     } catch { }
   }

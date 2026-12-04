@@ -3204,20 +3204,49 @@ function Stop-ZaloQrSession {
   $script:zaloQrLoadedTicks = 0
 }
 
+function Get-EmTroLyToolchainExpandedPath {
+  $extra = @()
+  if ($env:LOCALAPPDATA) {
+    $depRoot = Join-Path $env:LOCALAPPDATA 'MemberInstaller\dependencies'
+    if (Test-Path -LiteralPath $depRoot -PathType Container) {
+      foreach ($d in @(Get-ChildItem -LiteralPath $depRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
+        if ($d.Name -like 'node-v*' -or $d.Name -like 'python*') { $extra += $d.FullName }
+        elseif ($d.Name -like 'ffmpeg-*' -and (Test-Path -LiteralPath (Join-Path $d.FullName 'bin') -PathType Container)) { $extra += (Join-Path $d.FullName 'bin') }
+      }
+    }
+    $ocBin = Join-Path $env:LOCALAPPDATA 'OpenClaw\bin'
+    if (Test-Path -LiteralPath $ocBin -PathType Container) { $extra += $ocBin }
+  }
+  $cur = @($env:Path -split ';' | Where-Object { $_ })
+  $normal = @($cur | Where-Object { $_ -notlike '*\WindowsApps*' })
+  $winApps = @($cur | Where-Object { $_ -like '*\WindowsApps*' })
+  $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+  $out = New-Object System.Collections.Generic.List[string]
+  foreach ($p in (@($extra) + @($normal) + @($winApps))) {
+    $clean = ([string]$p).Trim().Trim('"').TrimEnd('\')
+    if ($clean -and $seen.Add($clean)) { [void]$out.Add(([string]$p).Trim()) }
+  }
+  return ($out -join ';')
+}
+
 function Resolve-StoreVideoPython {
   $dependencyRoot = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'MemberInstaller\dependencies' } else { '' }
   $candidates = @(
-    $(if ($dependencyRoot) { Join-Path $dependencyRoot 'python313\python.exe' } else { '' }),
     $(if ($dependencyRoot) { Join-Path $dependencyRoot 'python312\python.exe' } else { '' }),
+    $(if ($dependencyRoot) { Join-Path $dependencyRoot 'python313\python.exe' } else { '' }),
     (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'),
+    (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe'),
     (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python311\python.exe'),
-    (Join-Path ${env:ProgramFiles} 'Python312\python.exe'),
-    (Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source),
-    (Get-Command py.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
+    (Join-Path ${env:ProgramFiles} 'Python312\python.exe')
   )
+  foreach ($pyCmd in @(Get-Command python.exe -All -CommandType Application -ErrorAction SilentlyContinue)) {
+    if ($pyCmd.Source -and $pyCmd.Source -notlike '*\WindowsApps\*') { $candidates += $pyCmd.Source }
+  }
+  $pyLauncher = Get-Command py.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+  if ($pyLauncher) { $candidates += $pyLauncher }
   foreach ($candidate in $candidates) {
-    if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
-      return [pscustomobject]@{ File = [string]$candidate; Prefix = if ([IO.Path]::GetFileName($candidate).ToLowerInvariant() -eq 'py.exe') { '-3.12 ' } else { '' } }
+    if ($candidate -and $candidate -notlike '*\WindowsApps\*' -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+      return [pscustomobject]@{ File = [string]$candidate; Prefix = if ([IO.Path]::GetFileName($candidate).ToLowerInvariant() -eq 'py.exe') { '-3 ' } else { '' } }
     }
   }
   return $null
@@ -3622,6 +3651,7 @@ function Start-StoreVideoInstall {
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
+    $psi.EnvironmentVariables['PATH'] = Get-EmTroLyToolchainExpandedPath
     try {
       $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
       $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
@@ -5319,7 +5349,11 @@ function Invoke-StoreAppAction($App, [switch]$ForceReinstall) {
   }
 
   if ($App.Installed -and -not $ForceReinstall) {
-    if ($App.OpenView) {
+    if ($App.OpenView -in @('store-env', 'social-publisher')) {
+      Show-StoreAppEnvEditor $App
+      return
+    }
+    if ($App.OpenView -and $App.OpenView -notin @('store-env', 'social-publisher')) {
       Set-NavActive ([string]$App.OpenView)
       return
     }
@@ -5364,24 +5398,97 @@ function Invoke-StoreAppAction($App, [switch]$ForceReinstall) {
       Show-Error "Không tìm thấy tệp cài đặt mở rộng: $($App.InstallScript)"
       return
     }
-    try {
-      $psExe = Join-Path $PSHOME 'powershell.exe'
-      $scriptArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $scriptPath)
-      $supportsGitHubUpdate = ([string]$App.Id -in @('mc-video', 'openmontage-video')) -or (-not [string]::IsNullOrWhiteSpace([string]$App.UpdateSourceRepo))
-      if ($supportsGitHubUpdate -and $ForceReinstall) {
-        $scriptArgs += '-Update'
-      } elseif ([string]$App.Id -eq 'openmontage-video' -and $App.Installed -and -not $ForceReinstall) {
-        $scriptArgs += '-OpenOnly'
-      }
-      Start-Process -FilePath $psExe -ArgumentList $scriptArgs -WindowStyle Hidden | Out-Null
-      if ($App.Installed -and -not $ForceReinstall) {
+    if ($script:storeScriptRunning) {
+      Show-Info 'Một ứng dụng mở rộng đang được cài đặt/cập nhật. Vui lòng đợi ít giây rồi thử lại.' 'Đang xử lý'
+      return
+    }
+    $supportsGitHubUpdate = ([string]$App.Id -in @('mc-video', 'openmontage-video', 'social-auto-publisher')) -or (-not [string]::IsNullOrWhiteSpace([string]$App.UpdateSourceRepo))
+    $isOpenOnly = ([string]$App.Id -eq 'openmontage-video' -and $App.Installed -and -not $ForceReinstall)
+    $psExe = Join-Path $PSHOME 'powershell.exe'
+    $scriptArgs = @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $scriptPath)
+    if ($supportsGitHubUpdate -and $ForceReinstall) {
+      $scriptArgs += '-Update'
+    } elseif ($isOpenOnly) {
+      $scriptArgs += '-OpenOnly'
+    }
+    $expandedPath = Get-EmTroLyToolchainExpandedPath
+    if ($isOpenOnly) {
+      try {
+        $prevPathOpen = $env:Path
+        try {
+          $env:Path = $expandedPath
+          Start-Process -FilePath $psExe -ArgumentList $scriptArgs -WindowStyle Hidden | Out-Null
+        } finally { $env:Path = $prevPathOpen }
         Show-Info "Đã mở $($App.Name)." $App.Name
-      } else {
-        $actionText = if ($supportsGitHubUpdate -and $ForceReinstall) { 'cập nhật từ GitHub' } else { 'cài đặt' }
-        Show-Info "Đã mở trình $actionText $($App.Name). Sau khi hoàn tất, bấm Làm mới để cập nhật trạng thái." $App.Name
+      } catch {
+        Show-Error "Không thể mở $($App.Name): $($_.Exception.Message)"
       }
-    } catch {
-      Show-Error "Không thể chạy bộ cài đặt cho $($App.Name)."
+      return
+    }
+
+    $actionText = if ($supportsGitHubUpdate -and $ForceReinstall) { 'cập nhật' } else { 'cài đặt' }
+    $appNameSnap = [string]$App.Name
+    $appObjSnap = $App
+    $script:storeScriptRunning = $true
+    $footerHintText.Text = "⟳ Đang $actionText $appNameSnap (tự động cấu hình môi trường & nạp Gateway)..."
+    Start-AsyncUiTask -Params @{
+      PsExe        = $psExe
+      ScriptArgs   = $scriptArgs
+      WorkDir      = (Split-Path -Parent $scriptPath)
+      ExpandedPath = $expandedPath
+    } -Work {
+      param($PsExe, $ScriptArgs, $WorkDir, $ExpandedPath)
+      $psi = New-Object System.Diagnostics.ProcessStartInfo
+      $psi.FileName = $PsExe
+      $quoted = @($ScriptArgs | ForEach-Object {
+        $s = [string]$_
+        if ($s -match '[\s"]') { '"' + $s.Replace('"', '\"') + '"' } else { $s }
+      })
+      $psi.Arguments = ($quoted -join ' ')
+      $psi.WorkingDirectory = $WorkDir
+      $psi.UseShellExecute = $false
+      $psi.CreateNoWindow = $true
+      $psi.RedirectStandardOutput = $true
+      $psi.RedirectStandardError = $true
+      $psi.EnvironmentVariables['PATH'] = $ExpandedPath
+      $psi.EnvironmentVariables['PYTHONUTF8'] = '1'
+      try {
+        $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+      } catch { }
+      $p = [Diagnostics.Process]::Start($psi)
+      $outTask = $p.StandardOutput.ReadToEndAsync()
+      $errTask = $p.StandardError.ReadToEndAsync()
+      if (-not $p.WaitForExit(1800000)) {
+        try { $p.Kill() } catch { }
+        return [pscustomobject]@{ ExitCode = 124; Stdout = ''; Stderr = 'Quá thời gian chờ cài đặt (30 phút).' }
+      }
+      $outTxt = try { $outTask.GetAwaiter().GetResult() } catch { '' }
+      $errTxt = try { $errTask.GetAwaiter().GetResult() } catch { '' }
+      $ec = $p.ExitCode
+      try { $p.Dispose() } catch { }
+      return [pscustomobject]@{ ExitCode = $ec; Stdout = $outTxt; Stderr = $errTxt }
+    } -OnComplete {
+      param($res, $err)
+      $script:storeScriptRunning = $false
+      Update-StoreView
+      Set-Buttons
+      if ($err) {
+        Show-Error "Lỗi khi $actionText ${appNameSnap}:`n$($err.Exception.Message)"
+        return
+      }
+      if (-not $res -or $res.ExitCode -ne 0) {
+        $detail = if ($res -and $res.Stderr -and $res.Stderr.Trim()) { $res.Stderr.Trim() } elseif ($res -and $res.Stdout -and $res.Stdout.Trim()) { $res.Stdout.Trim() } else { "Mã thoát: $($res.ExitCode)" }
+        if ($detail.Length -gt 700) { $detail = $detail.Substring($detail.Length - 700) }
+        Show-Error "Không thể hoàn tất $actionText ${appNameSnap}:`n`n$detail"
+        return
+      }
+      if ([string]$appObjSnap.OpenView -in @('store-env', 'social-publisher') -and -not $ForceReinstall) {
+        Show-Info "✓ Đã $actionText hoàn tất $appNameSnap!`n`nTiếp theo bạn có thể điền khóa kết nối (.env) cho các kênh muốn sử dụng." "$appNameSnap · Hoàn tất"
+        Show-StoreAppEnvEditor $appObjSnap
+      } else {
+        Show-Info "✓ Đã $actionText hoàn tất $appNameSnap! Trạng thái trên Kho ứng dụng đã tự động cập nhật." "$appNameSnap · Hoàn tất"
+      }
     }
     return
   }
@@ -6313,7 +6420,7 @@ function Start-ZaloQrLoginSession([switch]$ForceNewQr) {
 
   if (-not $ForceNewQr) {
     $dashCheck = if (Get-Command Get-EmTroLyLiveDashboardStatus -ErrorAction SilentlyContinue) { Get-EmTroLyLiveDashboardStatus } else { $null }
-    if (($dashCheck -and $dashCheck.ZaloLinked) -or $script:zaloConnectedState) {
+    if (($dashCheck -and $dashCheck.ZaloLinked -and $dashCheck.ZaloConnected) -or $script:zaloConnectedState) {
       Show-ZaloConnectedView
       return
     }

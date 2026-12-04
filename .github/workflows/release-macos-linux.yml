@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.build_macos && '[{"target":"linux-x64","os":"ubuntu-22.04","deb_arch":"amd64","glibc":"2.35"},{"target":"macos-arm64","os":"macos-15"},{"target":"macos-x64","os":"macos-15-intel"}]' || '[{"target":"linux-x64","os":"ubuntu-22.04","deb_arch":"amd64","glibc":"2.35"}]') }}
+        include: ${{ fromJSON((inputs.build_macos || github.ref_type == 'tag') && '[{"target":"linux-x64","os":"ubuntu-22.04","deb_arch":"amd64","glibc":"2.35"},{"target":"macos-arm64","os":"macos-15"},{"target":"macos-x64","os":"macos-15-intel"}]' || '[{"target":"linux-x64","os":"ubuntu-22.04","deb_arch":"amd64","glibc":"2.35"}]') }}
 
     runs-on: ${{ matrix.os }}
     env:

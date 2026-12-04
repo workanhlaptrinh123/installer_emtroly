@@ -348,9 +348,18 @@ $env:Path = (Split-Path -Parent $verifiedPythonExe) + ';' + $env:Path
 New-Item -ItemType Directory -Force -Path $root,$workspace,(Join-Path $workspace 'skills') | Out-Null
 $installingMarkerPath = Join-Path $root '.emtroly-installing.json'
 [IO.File]::WriteAllText($installingMarkerPath, (@{ pid = $PID; startedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); name = $Name } | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
-$currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-& icacls $root /inheritance:r /grant:r "${currentUser}:(OI)(CI)(F)" '*S-1-5-18:(OI)(CI)(F)' *> $null
-if ($LASTEXITCODE -ne 0) { throw 'Unable to protect the private instance directory.' }
+$currentAccountPrincipal = try {
+  '*' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+} catch {
+  [Security.Principal.WindowsIdentity]::GetCurrent().Name
+}
+$prevRootAclEap = $ErrorActionPreference
+try {
+  $ErrorActionPreference = 'Continue'
+  & icacls $root /inheritance:r /grant:r "${currentAccountPrincipal}:(OI)(CI)(F)" '*S-1-5-18:(OI)(CI)(F)' *> $null
+  $rootAclExit = $LASTEXITCODE
+} finally { $ErrorActionPreference = $prevRootAclEap }
+if ($rootAclExit -ne 0) { throw 'Unable to protect the private instance directory.' }
 $runtime = Join-Path $root ('runtime\' + $OpenClawVersion)
 $logsDir = Join-Path $root 'logs'
 $npmCacheDir = Join-Path $root 'npm-cache'
@@ -390,20 +399,38 @@ if ($npmInstallResult -and $npmInstallResult.PrimaryNodeExe -and (Test-Path -Lit
 $bundledPostinstall = Join-Path $runtime 'node_modules\openclaw\scripts\postinstall-bundled-plugins.mjs'
 if (-not (Test-Path -LiteralPath $bundledPostinstall)) { throw 'Bundled plugin installer was not found.' }
 $postinstallOk = $false
-for ($piTry = 1; $piTry -le 2; $piTry++) {
-  & $primaryNodeExe $bundledPostinstall
-  if ($LASTEXITCODE -eq 0) { $postinstallOk = $true; break }
-  if ($piTry -lt 2) { Start-Sleep -Seconds 2 }
-}
+$prevPiEap = $ErrorActionPreference
+try {
+  $ErrorActionPreference = 'Continue'
+  for ($piTry = 1; $piTry -le 2; $piTry++) {
+    & $primaryNodeExe $bundledPostinstall *> $null
+    if ($LASTEXITCODE -eq 0) { $postinstallOk = $true; break }
+    if ($piTry -lt 2) { Start-Sleep -Seconds 2 }
+  }
+} finally { $ErrorActionPreference = $prevPiEap }
 if (-not $postinstallOk) { throw 'Bundled OpenClaw plugin installation failed.' }
 $cliEntry = Join-Path $runtime 'node_modules\openclaw\openclaw.mjs'
 if (-not (Test-Path $cliEntry)) { throw "Private OpenClaw CLI was not found: $cliEntry" }
 $env:OPENCLAW_CLI_ENTRY = $cliEntry
 $env:Path = (Join-Path $runtime 'node_modules\.bin') + ';' + $env:Path
-function Invoke-OpenClaw { & $primaryNodeExe $cliEntry @args; $global:LASTEXITCODE = $LASTEXITCODE }
+function Invoke-OpenClaw {
+  $prevOcEap = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = 'Continue'
+    & $primaryNodeExe $cliEntry @args
+    $global:LASTEXITCODE = $LASTEXITCODE
+  } finally { $ErrorActionPreference = $prevOcEap }
+}
 if ($UserInstall) {
   . (Join-Path $PSScriptRoot 'native\user-gateway.ps1')
-  function Invoke-OpenClaw { Invoke-InstanceCli -Root $root -CliEntry $cliEntry @args; $global:LASTEXITCODE = $LASTEXITCODE }
+  function Invoke-OpenClaw {
+    $prevOcEap = $ErrorActionPreference
+    try {
+      $ErrorActionPreference = 'Continue'
+      Invoke-InstanceCli -Root $root -CliEntry $cliEntry @args
+      $global:LASTEXITCODE = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $prevOcEap }
+  }
 }
 . (Join-Path $PSScriptRoot 'native\windows-cli.ps1')
 $tokenPath = Join-Path $root 'telegram.token'
@@ -411,15 +438,25 @@ $tokenPath = Join-Path $root 'telegram.token'
 $secretPath = Join-Path $root 'member-provider.secret'
 [IO.File]::WriteAllText($secretPath, "$key`n", [Text.UTF8Encoding]::new($false))
 foreach ($privateFile in @($tokenPath, $secretPath)) {
-  & icacls $privateFile /inheritance:r /grant:r "${currentUser}:(F)" '*S-1-5-18:(F)' *> $null
-  if ($LASTEXITCODE -ne 0) { throw 'Unable to protect customer credential files.' }
+  $prevFileAclEap = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = 'Continue'
+    & icacls $privateFile /inheritance:r /grant:r "${currentAccountPrincipal}:(F)" '*S-1-5-18:(F)' *> $null
+    $fileAclExit = $LASTEXITCODE
+  } finally { $ErrorActionPreference = $prevFileAclEap }
+  if ($fileAclExit -ne 0) { throw 'Unable to protect customer credential files.' }
 }
 if ($credentials) {
   $additional = @{ extra_secret=$credentials.extra_secret; module_credentials=$credentials.module_credentials } | ConvertTo-Json -Depth 20
   $additionalPath = Join-Path $root 'installation-credentials.json'
   [IO.File]::WriteAllText($additionalPath, $additional, [Text.UTF8Encoding]::new($false))
-  & icacls $additionalPath /inheritance:r /grant:r "${currentUser}:(F)" '*S-1-5-18:(F)' *> $null
-  if ($LASTEXITCODE -ne 0) { throw 'Unable to protect module credential file.' }
+  $prevModAclEap = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = 'Continue'
+    & icacls $additionalPath /inheritance:r /grant:r "${currentAccountPrincipal}:(F)" '*S-1-5-18:(F)' *> $null
+    $modAclExit = $LASTEXITCODE
+  } finally { $ErrorActionPreference = $prevModAclEap }
+  if ($modAclExit -ne 0) { throw 'Unable to protect module credential file.' }
 }
 $account = @{
   enabled=$true; tokenFile=$tokenPath; dmPolicy='allowlist'; allowFrom=$owners
@@ -444,8 +481,13 @@ $env:OPENCLAW_STATE_DIR = $root
 $env:OPENCLAW_CONFIG_PATH = $configPath
 $env:OPENCLAW_WORKSPACE_DIR = $workspace
 [IO.File]::WriteAllText($configPath, "$config`n", [Text.UTF8Encoding]::new($false))
-& icacls $configPath /inheritance:r /grant:r "${currentUser}:(F)" '*S-1-5-18:(F)' *> $null
-if ($LASTEXITCODE -ne 0) { throw 'Unable to protect config.' }
+$prevCfgAclEap = $ErrorActionPreference
+try {
+  $ErrorActionPreference = 'Continue'
+  & icacls $configPath /inheritance:r /grant:r "${currentAccountPrincipal}:(F)" '*S-1-5-18:(F)' *> $null
+  $cfgAclExit = $LASTEXITCODE
+} finally { $ErrorActionPreference = $prevCfgAclEap }
+if ($cfgAclExit -ne 0) { throw 'Unable to protect config.' }
 Invoke-OpenClaw config validate --json
 if ($LASTEXITCODE -ne 0) { throw 'Generated OpenClaw config is invalid. Check the preceding validator output.' }
 $status = if ($zaloSelected) { 'Đang cài các kỹ năng trợ lý, Zalo và tiện ích QR…' } else { 'Đang cài các kỹ năng trợ lý, tạo ảnh và xử lý tài liệu…' }
@@ -480,12 +522,16 @@ $ownerBackup = Join-Path $backup 'owner'
 $trainingBackup = Join-Path $backup 'training'
 $ownerArgs = @('--openclaw-root',$root,'--account-id',$Name,'--agent-id','main','--apply','--backup-dir',$ownerBackup)
 foreach ($owner in $owners) { $ownerArgs += @('--owner-id',$owner) }
-& $verifiedPythonExe $ensure @ownerArgs
-if ($LASTEXITCODE -ne 0) { throw 'Owner configuration failed.' }
-& $verifiedPythonExe $training --openclaw-root $root --workspace $workspace --apply --backup-dir $trainingBackup
-if ($LASTEXITCODE -ne 0) { throw 'Owner training configuration failed.' }
-& $verifiedPythonExe (Join-Path $PSScriptRoot 'native\finalize_permissions.py') --config $configPath --owners ($owners -join ',')
-if ($LASTEXITCODE -ne 0) { throw 'Permission configuration failed.' }
+$prevPyPolEap = $ErrorActionPreference
+try {
+  $ErrorActionPreference = 'Continue'
+  & $verifiedPythonExe $ensure @ownerArgs
+  if ($LASTEXITCODE -ne 0) { throw 'Owner configuration failed.' }
+  & $verifiedPythonExe $training --openclaw-root $root --workspace $workspace --apply --backup-dir $trainingBackup
+  if ($LASTEXITCODE -ne 0) { throw 'Owner training configuration failed.' }
+  & $verifiedPythonExe (Join-Path $PSScriptRoot 'native\finalize_permissions.py') --config $configPath --owners ($owners -join ',')
+  if ($LASTEXITCODE -ne 0) { throw 'Permission configuration failed.' }
+} finally { $ErrorActionPreference = $prevPyPolEap }
 $status = 'Đang cấu hình quyền Full Exec cho chủ bot Telegram…'
 Write-NativeInstallStatus $status
 $approvals = @{
@@ -493,10 +539,16 @@ $approvals = @{
   defaults = @{ security='allowlist'; ask='on-miss'; askFallback='deny'; autoAllowSkills=$false }
   agents = @{ main=@{ security='full'; ask='off'; askFallback='full'; autoAllowSkills=$true; allowlist=@() } }
 } | ConvertTo-Json -Depth 8 -Compress
-$approvals | & $primaryNodeExe $cliEntry approvals set --stdin --json | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Full Exec approval store configuration failed.' }
-$approvalState = (& $primaryNodeExe $cliEntry approvals get --json | Out-String) | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $approvalState.file.agents.main.security -ne 'full' -or $approvalState.file.agents.main.ask -ne 'off') { throw 'Full Exec approval store verification failed.' }
+$prevApprEap = $ErrorActionPreference
+try {
+  $ErrorActionPreference = 'Continue'
+  $approvals | & $primaryNodeExe $cliEntry approvals set --stdin --json *> $null
+  if ($LASTEXITCODE -ne 0) { throw 'Full Exec approval store configuration failed.' }
+  $approvalRaw = (& $primaryNodeExe $cliEntry approvals get --json 2>$null | Out-String)
+  $approvalGetExit = $LASTEXITCODE
+} finally { $ErrorActionPreference = $prevApprEap }
+$approvalState = $approvalRaw | ConvertFrom-Json
+if ($approvalGetExit -ne 0 -or $approvalState.file.agents.main.security -ne 'full' -or $approvalState.file.agents.main.ask -ne 'off') { throw 'Full Exec approval store verification failed.' }
 $customerProfile = "# Ho so tro ly`n`nTen tro ly: $AssistantName`n`nDoi tuong phuc vu: $Audience`n`nCach xung ho: $Addressing`n`nPhong cach tra loi: $Style`n"
 [IO.File]::WriteAllText((Join-Path $workspace 'CUSTOMER_PROFILE.md'), $customerProfile, [Text.UTF8Encoding]::new($false))
 $agentInstructions = Join-Path $workspace 'AGENTS.md'

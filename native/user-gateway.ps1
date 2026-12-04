@@ -67,7 +67,7 @@ exit $LASTEXITCODE
   [IO.File]::WriteAllText($startupFile, $body, [Text.Encoding]::Unicode)
   if (Test-UserGatewayWshDisabled) {
     $startupCmdFile = Join-Path $startup ("OpenClaw-$($manifest.profile).cmd")
-    $cmdBody = "@echo off`r`nstart `"`" /min $command`r`n"
+    $cmdBody = "@echo off`r`nchcp 65001 >nul`r`nstart `"`" /min $command`r`n"
     [IO.File]::WriteAllText($startupCmdFile, $cmdBody, [Text.UTF8Encoding]::new($false))
   }
 }
@@ -139,7 +139,12 @@ function Invoke-InstanceCli {
         $launcherRunning = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue | Where-Object {
           $_.CommandLine -like '*user-gateway.cjs*' -and $_.CommandLine -like "*$Root*"
         }).Count -gt 0
-        if (-not $launcherRunning -and (Test-StaleGatewayPidRecord -PidPath $pidPath -Record $record)) {
+        $preBootNullPid = $false
+        try {
+          $osBootCheck = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime.ToUniversalTime()
+          if ((Get-Item -LiteralPath $pidPath).LastWriteTimeUtc -lt $osBootCheck) { $preBootNullPid = $true }
+        } catch { }
+        if (-not $launcherRunning -and ($preBootNullPid -or (Test-StaleGatewayPidRecord -PidPath $pidPath -Record $record))) {
           Remove-Item -LiteralPath $pidPath -Force -ErrorAction SilentlyContinue
         } else {
           throw 'Gateway startup is still in progress. Wait before retrying.'

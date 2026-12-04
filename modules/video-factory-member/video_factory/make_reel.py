@@ -105,7 +105,11 @@ def _candidate_bin_dirs() -> list:
     if os.name == "nt":
         dirs.append(Path(r"C:\ffmpeg\bin"))
     else:
-        dirs.extend([Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin")])
+        unix_deps = Path.home() / ".local" / "share" / "installer_emtroly" / "dependencies"
+        if unix_deps.is_dir():
+            for ff_dir in sorted(unix_deps.glob("ffmpeg*"), reverse=True):
+                dirs.append(ff_dir / "bin" if (ff_dir / "bin").is_dir() else ff_dir)
+        dirs.extend([Path.home() / ".local/bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin")])
     return dirs
 
 
@@ -125,12 +129,35 @@ def find_bin(name: str) -> str:
 
 
 def ffprobe_info(path: Path) -> dict:
-    ffprobe = find_bin("ffprobe")
-    res = subprocess.run(
-        [ffprobe, "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
-        capture_output=True, text=True, timeout=60, check=True, stdin=subprocess.DEVNULL,
-    )
-    return json.loads(res.stdout)
+    try:
+        ffprobe = find_bin("ffprobe")
+        res = subprocess.run(
+            [ffprobe, "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
+            capture_output=True, text=True, timeout=60, check=True, stdin=subprocess.DEVNULL,
+        )
+        return json.loads(res.stdout)
+    except Exception:
+        ffmpeg = find_bin("ffmpeg")
+        probe = subprocess.run(
+            [ffmpeg, "-hide_banner", "-i", str(path)],
+            capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+        )
+        stderr = probe.stderr or ""
+        dur = 0.0
+        m_dur = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", stderr)
+        if m_dur:
+            dur = int(m_dur.group(1)) * 3600 + int(m_dur.group(2)) * 60 + float(m_dur.group(3))
+        elif str(path).lower().endswith(".wav"):
+            import wave
+            with wave.open(str(path), "rb") as wf:
+                dur = wf.getnframes() / float(wf.getframerate() or 1)
+        streams = []
+        m_vid = re.search(r"Stream #.*Video:\s*([^,\s]+).*?,\s*(\d+)x(\d+)", stderr)
+        if m_vid:
+            streams.append({"codec_type": "video", "codec_name": m_vid.group(1), "width": int(m_vid.group(2)), "height": int(m_vid.group(3))})
+        if re.search(r"Stream #.*Audio:", stderr):
+            streams.append({"codec_type": "audio"})
+        return {"streams": streams, "format": {"duration": str(dur)}}
 
 
 def media_duration(path: Path) -> float:
@@ -141,10 +168,13 @@ def load_codex_api_key() -> str:
     key = os.environ.get("TOKEN_CODEX_API_KEY", "").strip()
     if key:
         return key
-    for secret_file in (
+    secret_candidates = [
         OPENCLAW_DIR / "member-provider.secret",
         Path.home() / "openclaw" / "member-provider.secret",
-    ):
+        *[p / "member-provider.secret" for p in sorted(Path.home().glob(".openclaw-member-*"))],
+        Path.home() / ".openclaw" / "member-provider.secret",
+    ]
+    for secret_file in secret_candidates:
         if secret_file.is_file():
             key = secret_file.read_text(encoding="utf-8-sig").strip()
             if key:

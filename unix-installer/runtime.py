@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 from python_exec import restore_library_path
@@ -60,8 +61,15 @@ def install(root, home, node, npm, extra_bins=()):
     if extra_bins:
         env["PATH"] = str(node.parent) + os.pathsep + os.pathsep.join(str(item) for item in extra_bins) + os.pathsep + os.environ.get("PATH", "")
     env["npm_config_cache"] = str(root / "npm-cache")
-    _run([npm, "install", "--prefix", directory, "openclaw@" + OPENCLAW_VERSION,
-          "--no-audit", "--no-fund"], env, 900, "OpenClaw installation")
+    try:
+        _run([npm, "install", "--prefix", directory, "openclaw@" + OPENCLAW_VERSION,
+              "--no-audit", "--no-fund"], env, 900, "OpenClaw installation")
+    except RuntimeError:
+        shutil.rmtree(directory / "node_modules", ignore_errors=True)
+        (directory / "package-lock.json").unlink(missing_ok=True)
+        _run([npm, "install", "--prefix", directory, "openclaw@" + OPENCLAW_VERSION,
+              "--no-audit", "--no-fund", "--registry=https://registry.npmmirror.com/"],
+             env, 900, "OpenClaw installation")
     entry = directory / "node_modules" / "openclaw" / "openclaw.mjs"
     postinstall = directory / "node_modules" / "openclaw" / "scripts" / "postinstall-bundled-plugins.mjs"
     if not entry.is_file() or not postinstall.is_file():
