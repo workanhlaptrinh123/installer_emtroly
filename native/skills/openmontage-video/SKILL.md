@@ -3,12 +3,12 @@ name: openmontage-video
 description: Điều phối hệ thống sản xuất video chuyên nghiệp OpenMontageInc Video (Remotion Studio 4 cảnh + AI Hero Visual + giọng Piper Quang Huy speaker=2 khớp từng cảnh + phụ đề highlight từng từ + tiền kiểm --precheck) qua OpenClaw Telegram.
 ---
 
-# OpenMontageInc Video Studio (OpenClaw & Telegram)
+# Video Đồ Họa Studio (OpenMontage & Telegram)
 
-Skill này kết nối Em Trợ Lý với ứng dụng **OpenMontageInc Video** trong Kho ứng dụng để sản xuất video Motion Graphics & Editorial Studio Full HD (`1920×1080` ngang `16:9` hoặc `1080×1920` dọc `9:16`).
+Skill này kết nối Em Trợ Lý với ứng dụng **Video Đồ Họa Studio** (tên kỹ thuật: *OpenMontageInc Video*) trong Kho ứng dụng để sản xuất video Motion Graphics & Editorial Studio Full HD (`1920×1080` ngang `16:9` hoặc `1080×1920` dọc `9:16`).
 
-- Nếu người dùng yêu cầu **Xưởng Video AI** (video reel B-roll đa cảnh nhân vật AI xuyên suốt): dùng skill `tao-video-reel`.
-- Nếu người dùng yêu cầu **MC Video** (người dẫn AI khẩu hình nói chuyện): dùng skill `mc-video`.
+- Nếu người dùng yêu cầu **Video Ngắn AI** (*Xưởng Video AI* — video reel B-roll đa cảnh nhân vật AI xuyên suốt): dùng skill `tao-video-reel`.
+- Nếu người dùng yêu cầu **Video Người Dẫn AI** (*MC Video* — người dẫn AI khẩu hình nói chuyện): dùng skill `mc-video`.
 
 ## 1. Chuẩn chất lượng Studio bắt buộc
 

@@ -3,12 +3,12 @@ name: mc-video
 description: Tạo video dọc 1080×1920 Full HD có người dẫn AI (MC ảo khẩu hình Ditto + giọng Piper Quang Huy) xen kẽ các thẻ minh họa kính mờ chuyên nghiệp và phụ đề karaoke, hoặc dựng video quay thô qua ứng dụng MC Video trong Kho ứng dụng Em Trợ Lý.
 ---
 
-# MC Video — Người Dẫn AI & Dựng Video Quay Thô (OpenClaw & Telegram)
+# Video Người Dẫn AI — MC Khẩu Hình & Dựng Clip Thô (OpenClaw & Telegram)
 
-Dùng skill này khi người dùng yêu cầu tạo video có **MC ảo / người dẫn chương trình / avatar nói chuyện khẩu hình** hoặc yêu cầu đích danh ứng dụng **MC Video**.
+Dùng skill này khi người dùng yêu cầu tạo video có **người dẫn AI / MC ảo / avatar nói chuyện khẩu hình** hoặc yêu cầu đích danh ứng dụng **Video Người Dẫn AI** (tên cũ: *MC Video*).
 
-- Nếu người dùng muốn tạo video reel đa cảnh ảnh AI B-roll không có MC khẩu hình: dùng skill `tao-video-reel` (**Xưởng Video AI**).
-- Nếu người dùng muốn tạo video motion graphics studio bằng **OpenMontage**: dùng skill `openmontage-video` (**OpenMontageInc Video**).
+- Nếu người dùng muốn tạo video reel đa cảnh ảnh AI B-roll không có MC khẩu hình: dùng skill `tao-video-reel` (**Video Ngắn AI**).
+- Nếu người dùng muốn tạo video đồ họa chuyển động 4 cảnh chuẩn Studio: dùng skill `openmontage-video` (**Video Đồ Họa Studio**).
 
 ## 1. Cách gọi nhanh qua Telegram Plugin
 

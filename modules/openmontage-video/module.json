@@ -1,8 +1,8 @@
 {
   "id": "openmontage-video",
   "version": "0.1.0",
-  "name": "OpenMontageInc Video",
-  "description": "OpenMontageInc Video: hệ thống sản xuất video đa pipeline (Remotion, HyperFrames, Backlot, 100+ công cụ) chạy cục bộ cùng Em Trợ Lý",
+  "name": "Video Đồ Họa Studio",
+  "description": "Video Đồ Họa Studio (OpenMontage): hệ thống sản xuất video đồ họa chuyển động 4 cảnh Full HD chạy cục bộ cùng Em Trợ Lý",
   "tier": "optional",
   "requires": [],
   "conflicts": [],

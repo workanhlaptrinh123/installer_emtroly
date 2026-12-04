@@ -4,16 +4,16 @@
     { "id": "all", "label": "Tất cả" },
     { "id": "core", "label": "Lập trình AI" },
     { "id": "automation", "label": "Tự động hóa" },
-    { "id": "media", "label": "Nội dung" },
+    { "id": "media", "label": "Video & Nội dung" },
     { "id": "installed", "label": "Đã cài" }
   ],
   "combos": [
     {
       "id": "combo-dev-3",
-      "name": "Gói Combo 1 chạm: Bộ Lập Trình AI (3 món)",
+      "name": "Bộ Công Cụ Lập Trình AI (Trọn gói 3 trong 1)",
       "badge": "GÓI GỘP",
       "description": "Cài gộp Codex CLI + Antigravity IDE + Codex Extension tự động trong 1 lần bấm (không cần Telegram)",
-      "button_label": "Cài cả gói (3 app)",
+      "button_label": "Cài trọn gói (3 trong 1)",
       "action_type": "modular",
       "components": ["codex-cli", "antigravity-ide", "codex-extension"]
     }
@@ -21,7 +21,7 @@
   "apps": [
     {
       "id": "social-auto-publisher",
-      "name": "Đăng Bài Tự Động",
+      "name": "Đăng Bài Đa Kênh",
       "category": "automation",
       "badge": "MỚI",
       "description": "Lấy nội dung từ Google Sheet và đăng theo lịch lên Fanpage, YouTube, TikTok",
@@ -52,7 +52,7 @@
     },
     {
       "id": "codex-cli",
-      "name": "Codex CLI độc lập",
+      "name": "Codex CLI",
       "category": "core",
       "description": "Viết code, sửa lỗi & tự vận hành từ dòng lệnh",
       "version": "Bản chuẩn",
@@ -81,7 +81,7 @@
     },
     {
       "id": "antigravity-suite",
-      "name": "Antigravity IDE & Extension",
+      "name": "Antigravity IDE",
       "category": "core",
       "description": "Môi trường lập trình AI tích hợp sẵn Codex",
       "version": "Google IDE",
@@ -110,7 +110,7 @@
     },
     {
       "id": "zalo-personal",
-      "name": "Zalo cá nhân & Quét QR",
+      "name": "Kết Nối Zalo Cá Nhân",
       "category": "core",
       "description": "Kết nối Em Trợ Lý trực tiếp với Zalo cá nhân",
       "version": "Tích hợp sẵn",
@@ -137,7 +137,7 @@
     },
     {
       "id": "n8n-automation",
-      "name": "n8n Tự động hóa",
+      "name": "Tự Động Hóa n8n",
       "category": "automation",
       "badge": "SẮP RA MẮT",
       "description": "Quy trình tự động hóa chạy cục bộ ngay trên máy",
@@ -168,10 +168,10 @@
     },
     {
       "id": "video-factory-ai",
-      "name": "Xưởng Video AI",
+      "name": "Video Ngắn AI",
       "category": "media",
       "badge": "MỚI",
-      "description": "Tạo video 9:16/16:9/1:1 Full HD, lồng tiếng AI & tự đăng Sheet/FB/YouTube",
+      "description": "Tạo video dọc Reels/TikTok/Shorts đa cảnh nhân vật AI, lồng tiếng & tự đăng kênh",
       "version": "v2.2",
       "icon_bg": "#FFF1F2",
       "icon_fg": "#E11D48",
@@ -198,10 +198,10 @@
     },
     {
       "id": "mc-video",
-      "name": "MC Video",
+      "name": "Video Người Dẫn AI",
       "category": "media",
       "badge": "MỚI",
-      "description": "Dựng video quay thô, người dẫn AI và plugin OpenClaw chạy cục bộ",
+      "description": "Tạo video có người dẫn AI khẩu hình thuyết trình xen kẽ thẻ minh họa & dựng clip thô",
       "version": "0.2.0",
       "icon_bg": "#ECFEFF",
       "icon_fg": "#0891B2",
@@ -211,7 +211,7 @@
       "unix_script": "modules/mc-video/installer/install_mc_video.py",
       "detect_path": "%LOCALAPPDATA%\\EmTroLy\\Apps\\mc-video\\raw-editor\\server.py",
       "unix_detect_path": "~/.local/share/installer_emtroly/apps/mc-video/raw-editor/server.py",
-      "note": "Dùng MC mặc định của VideoAI, giọng Piper Quang Huy và font Be Vietnam Pro SemiBold. Đây là ứng dụng độc lập với Xưởng Video AI.",
+      "note": "Dùng MC mặc định của VideoAI, giọng Piper Quang Huy và font Be Vietnam Pro SemiBold. Đây là ứng dụng độc lập với Video Ngắn AI.",
       "api_keys": [
         { "env_key": "PBAI_CODEX_API_KEY", "label": "API Key 1 (Codex / tạo lời thoại và ảnh)" },
         { "env_key": "HEYGEN_API_KEY", "label": "API Key 2 (HeyGen Avatar tùy chọn)" },
@@ -233,10 +233,10 @@
     },
     {
       "id": "openmontage-video",
-      "name": "OpenMontageInc Video",
+      "name": "Video Đồ Họa Studio",
       "category": "media",
       "badge": "MỚI",
-      "description": "Studio sản xuất video AI đa pipeline (Remotion, HyperFrames, Backlot, 100+ công cụ)",
+      "description": "Thiết kế video đồ họa chuyển động 4 cảnh chuẩn Studio (Remotion, ảnh AI & lồng tiếng)",
       "version": "0.1.0",
       "icon_bg": "#FEF2F2",
       "icon_fg": "#D14A28",
@@ -267,7 +267,7 @@
     },
     {
       "id": "fanpage-auto-reply",
-      "name": "Auto Fanpage & Báo cáo",
+      "name": "Chăm Sóc Fanpage AI",
       "category": "automation",
       "badge": "SẮP RA MẮT",
       "description": "Tự trả lời bình luận, inbox & tổng hợp báo cáo",

@@ -1863,7 +1863,7 @@ def preview_script_draft(script_path: Path) -> dict:
     total_words = sum(len(str(sc.get("voice") or "").split()) for sc in scenes)
     est_seconds = round(total_words / 4.7 + 0.5, 1)
     lines_out = [
-        "📝 KỊCH BẢN XƯỞNG VIDEO AI (Chờ anh duyệt 1 lần trước khi dựng):",
+        "📝 KỊCH BẢN VIDEO NGẮN AI (Chờ anh duyệt 1 lần trước khi dựng):",
         f"• Tiêu đề: {title}",
         f"• Khung hình: {aspect} · Thời lượng dự kiến: ~{est_seconds}s" + (f" (mục tiêu {target_dur}s)" if target_dur else ""),
     ]

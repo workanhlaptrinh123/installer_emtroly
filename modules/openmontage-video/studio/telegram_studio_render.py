@@ -1172,7 +1172,7 @@ def format_studio_plan_for_approval(topic: str, duration: int, aspect: str, plan
     steps = plan_data.get("steps") or []
     narrs = plan_data.get("narrations") or []
     out = [
-        "📝 KỊCH BẢN OPENMONTAGE STUDIO (Chờ anh duyệt 1 lần trước khi dựng):",
+        "📝 KỊCH BẢN VIDEO ĐỒ HỌA STUDIO (Chờ anh duyệt 1 lần trước khi dựng):",
         f"• Chủ đề: {topic}",
         f"• Định dạng: {aspect} ({res}) · Thời lượng mục tiêu: ~{duration}s",
         f"• Cảnh 01 (Hook): [{plan_data.get('tag', 'TIÊU ĐIỂM')}] {plan_data.get('hookTitle', '')} {plan_data.get('hookHighlight', '')}",

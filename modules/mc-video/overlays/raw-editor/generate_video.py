@@ -764,7 +764,7 @@ def format_storyboard_for_approval(storyboard: dict) -> str:
     secs = storyboard.get("seconds") or round(sum(len(ln.split()) for ln in lines) / 4.2, 1)
     cutaways = (storyboard.get("visual") or {}).get("cutaways") or []
     out = [
-        "📝 KỊCH BẢN MC VIDEO (Chờ anh duyệt 1 lần trước khi dựng):",
+        "📝 KỊCH BẢN VIDEO NGƯỜI DẪN AI (Chờ anh duyệt 1 lần trước khi dựng):",
         f"• Tiêu đề: {title} (~{secs}s · 1080×1920)",
         "• Lời thoại người dẫn AI:",
     ]

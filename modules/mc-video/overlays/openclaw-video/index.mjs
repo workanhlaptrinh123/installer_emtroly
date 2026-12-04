@@ -17,24 +17,24 @@ const tgId = v => /^(?:telegram:)?(?:user:|direct:)?([1-9]\d*)$/.exec(String(v ?
 const CREATE = /^(?:(?:toi muon|anh muon|minh muon|toi can|anh can|hay|em oi|bot oi|em|lam on|cho anh|cho toi|cho minh|giup anh|giup toi)[,\s]+)*(?:tao|lam|dung|cho anh|cho toi|cho minh|giup anh|giup toi)\s+(?:(?:cho anh|cho toi|cho minh|giup anh|giup toi|lai|mot|cai|doan)[,\s]+)*(?:video|clip)\b/;
 const KEEP_ORIGINAL = /\b(?:giu (?:nguyen )?(?:giong|tieng)(?: noi)? goc|giu (?:nguyen )?nguoi (?:that|dan) trong clip)\b/;
 const NO_PRESENTER = /\b(?:chi (?:can|dung) chu|chi (?:anh|hinh) minh hoa|khong (?:can |co |dung |them )?(?:nguoi dan|nguoi ao|avatar|mc)|khong co nguoi)\b/;
-const OTHER_VIDEO_APPS = /\b(?:xuong video(?: ai)?|video[\s-]*factory|open\s*montage(?:inc)?|tao-video-reel)\b/;
-const EXPLICIT_MC_INTENT = /\b(?:mc[\s-]*video|video\s+mc|nguoi\s+dan|mc\s+ao|mc\s+ai|nguoi\s+ao|avatar|khau\s+hinh|video\s+tho|clip\s+tho|giu\s+(?:nguyen\s+)?giong\s+goc)\b/;
+const OTHER_VIDEO_APPS = /\b(?:video\s+ngan(?:\s+ai)?|xuong video(?: ai)?|video[\s-]*factory|video\s+do\s+hoa(?:\s+studio)?|open\s*montage(?:inc)?|tao-video-reel)\b/;
+const EXPLICIT_MC_INTENT = /\b(?:video\s+nguoi\s+dan(?:\s+ai)?|nguoi\s+dan\s+ai|mc[\s-]*video|video\s+mc|nguoi\s+dan|mc\s+ao|mc\s+ai|nguoi\s+ao|avatar|khau\s+hinh|video\s+tho|clip\s+tho|giu\s+(?:nguyen\s+)?giong\s+goc)\b/;
 const BRIEF_QUESTION = /^(?:(?:em oi|bot oi|em)[,\s]+)*(?:vi sao|tai sao|lam sao|co phai|co can|co the)\b/;
 const BRIEF_EDIT = /\b(?:video|clip) (?:nay|do|kia|vua (?:tao|dung|gui))\b/;
-const STATUS = /^(?:(?:mc[\s-]*video|video\s+mc) (?:xong chua|den dau roi|the nao roi)|(?:xem |kiem tra )?tien do (?:mc[\s-]*video|video\s+mc))[?.!\s]*$/;
-const RESEND = /^(?:gui|gui lai|cho anh xin lai) (?:anh |toi )?(?:video\s+mc|mc[\s-]*video|mp4\s+mc)(?: vua tao| vua dung| vua xong)?[?.!\s]*$/;
-const CLEAR = /^(?:bo|xoa) (?:tep dinh kem|tep da gui|anh va video da gui)(?:\s+mc(?:\s+video)?)?[?.!\s]*$/;
-const DRAFT = /^(?:(?:hay|em oi|em|giup anh)[,\s]+)*(?:viet|tao|lap|soan|len) (?:cho anh |giup anh |mot )?(?:kich ban(?: dung)?|ke hoach dung)\s+(?:mc[\s-]*video|video\s+mc|nguoi\s+dan)\b/;
-const USE_DRAFT = /^(?:(?:hay|em oi|em)[,\s]+)*(?:dung|tao|lam) (?:mc[\s-]*video|video\s+mc) (?:theo|tu|dung) (?:ban )?kich ban (?:nay|vua viet|vua gui|do)[?.!\s]*$/;
-const APPROVE_DRAFT = /^(?:(?:anh|toi|minh|uh|uk|u|da|vang)[,\s]+)*(?:duyet|ok|oke|okay|dong y|chot|lam di|dung di|lam luon|dung luon|bat dau(?: lam| dung)?|trien khai|tien hanh)(?:\s+(?:kich ban|video|mc(?:\s*video)?|ngay|luon|di|em|nhe|nha))*[!.?\s]*$/;
+const STATUS = /^(?:(?:video\s+nguoi\s+dan(?:\s+ai)?|mc[\s-]*video|video\s+mc) (?:xong chua|den dau roi|the nao roi)|(?:xem |kiem tra )?tien do (?:video\s+nguoi\s+dan(?:\s+ai)?|mc[\s-]*video|video\s+mc))[?.!\s]*$/;
+const RESEND = /^(?:gui|gui lai|cho anh xin lai) (?:anh |toi )?(?:video\s+nguoi\s+dan(?:\s+ai)?|video\s+mc|mc[\s-]*video|mp4\s+mc)(?: vua tao| vua dung| vua xong)?[?.!\s]*$/;
+const CLEAR = /^(?:bo|xoa) (?:tep dinh kem|tep da gui|anh va video da gui)(?:\s+(?:video\s+nguoi\s+dan|mc(?:\s+video)?))?[?.!\s]*$/;
+const DRAFT = /^(?:(?:hay|em oi|em|giup anh)[,\s]+)*(?:viet|tao|lap|soan|len) (?:cho anh |giup anh |mot )?(?:kich ban(?: dung)?|ke hoach dung)\s+(?:video\s+nguoi\s+dan(?:\s+ai)?|mc[\s-]*video|video\s+mc|nguoi\s+dan)\b/;
+const USE_DRAFT = /^(?:(?:hay|em oi|em)[,\s]+)*(?:dung|tao|lam) (?:video\s+nguoi\s+dan(?:\s+ai)?|mc[\s-]*video|video\s+mc) (?:theo|tu|dung) (?:ban )?kich ban (?:nay|vua viet|vua gui|do)[?.!\s]*$/;
+const APPROVE_DRAFT = /^(?:(?:anh|toi|minh|uh|uk|u|da|vang)[,\s]+)*(?:duyet|ok|oke|okay|dong y|chot|lam di|dung di|lam luon|dung luon|bat dau(?: lam| dung)?|trien khai|tien hanh)(?:\s+(?:kich ban|video(?:\s+nguoi\s+dan(?:\s+ai)?)?|mc(?:\s*video)?|ngay|luon|di|em|nhe|nha))*[!.?\s]*$/;
 const EDIT_DRAFT = /\b(?:sua|doi|thay|rut gon|ngan hon|dai hon|them|bo|chinh|cau\s*[1-9]|buoc\s*[1-9])\b/;
 const help =
-  "🎙️ MC Video (Người dẫn AI khẩu hình · 1080×1920 Full HD · Giọng Quang Huy)\n" +
+  "🎙️ Video Người Dẫn AI (Người dẫn khẩu hình · 1080×1920 Full HD · Giọng Quang Huy)\n" +
   "• Nhắn nhanh: /mcvideo 20s chia sẻ 3 mẹo làm việc hiệu quả với AI\n" +
-  "• Hoặc nhắn tự nhiên: Tạo video MC 20 giây có người dẫn chia sẻ 3 mẹo tự học\n" +
+  "• Hoặc nhắn tự nhiên: Dùng Video Người Dẫn AI tạo video 20 giây chia sẻ 3 mẹo tự học\n" +
   "• Quy trình chuẩn: Em sẽ gửi kịch bản để anh duyệt 1 lần trước → anh nhắn “Duyệt” là em dựng MP4 ngay.\n" +
   "• Có thể gửi ảnh chú thích “Ảnh người dẫn”, hoặc clip chú thích “Video thô” rồi nhắn “Dựng clip này, giữ giọng gốc”.\n" +
-  "• Hỏi “Tiến độ MC Video” hoặc “Gửi lại MC Video” bất kỳ lúc nào.";
+  "• Hỏi “Tiến độ Video Người Dẫn AI” hoặc “Gửi lại Video Người Dẫn AI” bất kỳ lúc nào.";
 
 function explicitMcVideoRequest(content, hasStagedMedia = false) {
   const {brief} = splitGenerationRequest(content);
@@ -188,7 +188,7 @@ const progress = {
 
 export default {
   id: "phongbanai-video",
-  name: "MC Video",
+  name: "Video Người Dẫn AI",
   register(api) {
     const accountId = api.pluginConfig?.accountId ?? "emtroly";
     const port = api.pluginConfig?.editorPort ?? 8183;
@@ -292,9 +292,9 @@ export default {
         String(current.error ?? "").split("\n", 1)[0].slice(0, 200) : failure(current);
       else if (current.state === "missing") text = "Trình dựng MC Video đã khởi động lại giữa chừng. Anh gửi lại yêu cầu nhé.";
       else if (current.state !== "done") return false;
-      else if (storyboard) text = "📝 KỊCH BẢN MC VIDEO (Chờ anh duyệt 1 lần trước khi dựng):\n\n" + current.text + '\n\n👉 Anh nhắn “Duyệt” (hoặc “OK” / “Làm đi”) để em bắt đầu dựng video ngay, hoặc nhắn nội dung muốn chỉnh sửa nhé!';
+      else if (storyboard) text = "📝 KỊCH BẢN VIDEO NGƯỜI DẪN AI (Chờ anh duyệt 1 lần trước khi dựng):\n\n" + current.text + '\n\n👉 Anh nhắn “Duyệt” (hoặc “OK” / “Làm đi”) để em bắt đầu dựng video ngay, hoặc nhắn nội dung muốn chỉnh sửa nhé!';
       else {
-        text = "✅ Video MC AI (1080×1920 Full HD · Giọng Piper Quang Huy) của anh đã xong.";
+        text = "✅ Video Người Dẫn AI (1080×1920 Full HD · Giọng Piper Quang Huy) của anh đã xong.";
         try { asset = await saveVideo(job, guard); }
         catch (e) { if (e.status !== 413) throw e; text = e.message; }
       }

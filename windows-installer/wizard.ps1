@@ -1648,14 +1648,14 @@ $xamlText = @'
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
                   <StackPanel Orientation="Horizontal">
-                    <TextBlock x:Name="StoreComboTitle" Text="Gói Combo 1 chạm: Bộ Lập Trình AI (3 món)" FontSize="14" FontWeight="Bold" Foreground="#1E3A8A"/>
+                    <TextBlock x:Name="StoreComboTitle" Text="Bộ Công Cụ Lập Trình AI (Trọn gói 3 trong 1)" FontSize="14" FontWeight="Bold" Foreground="#1E3A8A"/>
                     <Border Background="#DBEAFE" CornerRadius="6" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
                       <TextBlock x:Name="StoreComboBadge" Text="GÓI GỘP" FontSize="9.5" FontWeight="Bold" Foreground="#1D4ED8"/>
                     </Border>
                   </StackPanel>
                   <TextBlock x:Name="StoreComboDesc" Text="Cài gộp Codex CLI + Antigravity IDE + Codex Extension tự động trong 1 lần bấm" FontSize="12.5" Foreground="#3B82F6" Margin="0,2,0,0" TextWrapping="Wrap"/>
                 </StackPanel>
-                <Button x:Name="StoreComboBtn" Grid.Column="1" Style="{StaticResource PrimaryBtn}" Content="Cài cả gói (3 app)" Height="34" Padding="16,0" VerticalAlignment="Center"/>
+                <Button x:Name="StoreComboBtn" Grid.Column="1" Style="{StaticResource PrimaryBtn}" Content="Cài trọn gói (3 trong 1)" Height="34" Padding="16,0" VerticalAlignment="Center"/>
               </Grid>
             </Border>
 

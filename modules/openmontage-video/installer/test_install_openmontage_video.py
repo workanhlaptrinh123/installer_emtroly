@@ -27,7 +27,7 @@ class OpenMontageVideoModuleTests(unittest.TestCase):
         matches = [a for a in catalog["apps"] if a.get("id") == "openmontage-video"]
         self.assertEqual(len(matches), 1)
         app = matches[0]
-        self.assertEqual(app["name"], "OpenMontageInc Video")
+        self.assertEqual(app["name"], "Video Đồ Họa Studio")
         self.assertEqual(app["category"], "media")
         self.assertEqual(app["action_type"], "script")
         self.assertEqual(app["update_source_repo"], "https://github.com/OpenMontageInc/OpenMontage")
