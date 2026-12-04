@@ -1,27 +1,17 @@
-# OpenMontageInc Video module
+# Video Đồ Họa Studio Pro (`openmontage-video`)
 
-**OpenMontageInc Video** (`openmontage-video`) là ứng dụng sản xuất video độc lập
-trong Kho ứng dụng của Em Trợ Lý, tích hợp từ kho mã nguồn mở
-`https://github.com/OpenMontageInc/OpenMontage`. Ứng dụng tồn tại độc lập với
-`video-factory-ai` và `mc-video`, có thư mục runtime riêng, tệp `.env` riêng,
-skill điều phối cho Em Trợ Lý và bảng theo dõi trực quan **Backlot** chạy cục bộ
-tại `http://127.0.0.1:4750/`.
+Ứng dụng sản xuất **Motion Graphics Đa Phong Cách** & **Hậu Kỳ Ghép Nối Video Quay Sẵn** chuyên nghiệp tích hợp trong Kho ứng dụng **Em Trợ Lý** (nền tảng Remotion 4 + OpenMontage + FFmpeg + AI Art Director).
 
-## Kiến trúc cài đặt & cập nhật
+## Tính năng nổi bật (v2.0 Pro)
 
-- Thông tin commit nguồn và mã kiểm tra SHA-256 được ghim trong
-  `openmontage-video.lock.json`.
-- Khi bấm **Cài đặt** trong Kho ứng dụng:
-  1. Tải gói nguồn đã ghim từ GitHub (hoặc dùng `OPENMONTAGE_SOURCE_DIR` khi phát triển cục bộ) và đối chiếu SHA-256.
-  2. Giải nén an toàn vào `%LOCALAPPDATA%\EmTroLy\Apps\openmontage-video` (Windows) hoặc `~/.local/share/installer_emtroly/apps/openmontage-video` (macOS/Linux), hỗ trợ đường dẫn dài Windows (`\\?\`) và giữ nguyên tệp `.env` của người dùng.
-  3. Khởi tạo môi trường ảo Python `.venv`, cài `requirements.txt`, `piper-tts` (TTS offline miễn phí) và cài đặt `remotion-composer` (`npm install`).
-  4. Đồng bộ skill `openmontage-video` vào workspace của Em Trợ Lý (nếu đã cài OpenClaw) để trợ lý nắm rõ quy trình pipeline của OpenMontage.
-  5. Mở bảng điều khiển **Backlot Living Storyboard** (`python -m backlot open`).
-- Khi đã cài, nút **Mở** khởi chạy ngay Backlot mà không tải lại gói nguồn; nút
-  **Cập nhật từ GitHub** kiểm tra bản phát hành hoặc commit mới nhất trên nhánh
-  `main` của `OpenMontageInc/OpenMontage` để nâng cấp tại chỗ.
-
-## Biến môi trường phát triển & kiểm thử
-
-- `OPENMONTAGE_SOURCE_DIR`: Trỏ tới thư mục mã nguồn OpenMontage hoặc tệp `.zip` cục bộ để cài offline nhanh.
-- `OPENMONTAGE_SKIP_DEPENDENCIES=1`: Bỏ qua bước cài đặt gói Python/Node khi kiểm thử nhanh luồng cài đặt.
+1. **Đạo diễn Motion Graphics Đa Cảnh (`StudioProReel`)**:
+   - **5 Phong cách Studio**: Giải thích Công nghệ & AI, Điện ảnh B-Roll Vox, Quảng cáo Khóa học/Sản phẩm, Phân tích Số liệu Infographic, Bản tin nhanh 30s.
+   - **8 Loại cảnh Remotion chuyển động** kèm chuyển cảnh mượt `@remotion/transitions` (`slide`, `wipe`, `fade`), Live Counter nhảy số, Biểu đồ cột động, Mô phỏng cửa sổ lệnh `terminal_ui`, B-Roll Pexels/Pixabay Full HD & Ảnh AI đa cảnh.
+2. **Biên tập & Ghép nối Video Quay Sẵn (`StudioFootageReel`)**:
+   - Nhận 1 hoặc nhiều clip quay sẵn (`.mp4`, `.mov`, `.mkv`, `.webm` — điện thoại, máy ảnh, OBS quay màn hình).
+   - Tự động lọc tạp âm, bóc băng `faster-whisper` tiếng Việt, **cắt bỏ khoảng nghỉ im lặng (`> 0.4s`)**, **lược bỏ câu nói vấp/nháp lặp lại**, ghép mượt với **Punch-In Zoom**, tự chèn B-Roll xen kẽ (`cutaway`), chia đôi màn hình (`split_vertical`) hoặc ô góc dưới (`pip`).
+3. **Âm thanh Đạo diễn & Phụ đề Chuẩn Từng Từ**:
+   - Giọng đọc phân tầng thông minh: ElevenLabs `eleven_v3` (`/with-timestamps`) → Nam Minh / Hoài My Neural (`WordBoundary`) → OpenAI → Piper Quang Huy offline.
+   - Nhạc nền đa nhạc cụ theo tâm trạng + Hiệu ứng âm thanh SFX (`whoosh`, `pop`, `riser_hit`, `tick`) + `sidechaincompress` tự dìm nhạc dưới giọng nói chuẩn `-14 LUFS`.
+4. **Bàn Đạo Diễn Web Studio Tiếng Việt (`http://127.0.0.1:4750/`) & Telegram (`/videodohoa`)**:
+   - Quản lý **Brand Kit** (Logo thương hiệu bo góc chuẩn tỷ lệ không méo, màu thương hiệu, CTA riêng), cắt video bằng văn bản (Text-based Cut) và xuất MP4 1080p trực tiếp.

@@ -1,55 +1,48 @@
 ---
 name: openmontage-video
-description: Điều phối hệ thống sản xuất video chuyên nghiệp OpenMontageInc Video (Remotion Studio 4 cảnh + AI Hero Visual + giọng Piper Quang Huy speaker=2 khớp từng cảnh + phụ đề highlight từng từ + tiền kiểm --precheck) qua OpenClaw Telegram.
+description: Điều phối hệ thống Video Đồ Họa Studio Pro (Remotion đa phong cách 4-9 cảnh động + B-Roll Pexels HD + Ảnh AI đa cảnh + Giọng đọc Studio khớp từng từ + Nhạc nền & SFX Sidechain Ducking + Biên tập ghép nối nhiều video quay sẵn) qua OpenClaw Telegram và Web Studio.
 ---
 
-# Video Đồ Họa Studio (OpenMontage & Telegram)
+# Video Đồ Họa Studio Pro (OpenMontage & Telegram)
 
-Skill này kết nối Em Trợ Lý với ứng dụng **Video Đồ Họa Studio** (tên kỹ thuật: *OpenMontageInc Video*) trong Kho ứng dụng để sản xuất video Motion Graphics & Editorial Studio Full HD (`1920×1080` ngang `16:9` hoặc `1080×1920` dọc `9:16`).
+Skill này kết nối Em Trợ Lý với ứng dụng **Video Đồ Họa Studio** (`openmontage-video`) trong Kho ứng dụng để sản xuất video Motion Graphics, Explainer, Promo & Hậu kỳ Video Quay Sẵn Full HD (`1920×1080` ngang `16:9`, `1080×1920` dọc `9:16`, hoặc `1080×1080` vuông `1:1`).
 
-- Nếu người dùng yêu cầu **Video Ngắn AI** (*Xưởng Video AI* — video reel B-roll đa cảnh nhân vật AI xuyên suốt): dùng skill `tao-video-reel`.
+- Nếu người dùng yêu cầu **Video Ngắn AI** (*Xưởng Video AI* — video kể chuyện nhân vật AI xuyên suốt): dùng skill `tao-video-reel`.
 - Nếu người dùng yêu cầu **Video Người Dẫn AI** (*MC Video* — người dẫn AI khẩu hình nói chuyện): dùng skill `mc-video`.
 
-## 1. Chuẩn chất lượng Studio bắt buộc
+## 1. Hai chế độ sản xuất chuyên nghiệp
 
-- **Kịch bản AI 4 cảnh bám sát 100% chủ đề**:
-  1. `01 / 04` — **Hero Hook + Ảnh AI minh họa chủ đề** (`cx/gpt-image-2` có chuyển động Ken Burns mượt).
-  2. `02 / 04` — **3 Bước / 3 Trụ cột triển khai** (thẻ kính mờ giật cấp rõ ràng).
-  3. `03 / 04` — **Chỉ số trọng tâm & Đối chiếu Trước → Sau khi tối ưu**.
-  4. `04 / 04` — **Thông điệp đúc kết & Nhận diện Studio**.
-- **Giọng đọc mặc định**: **Piper Quang Huy** (`vi_VN-csa-voice-piper-v3-medium.onnx`, `speaker_id = 2`) thu riêng từng cảnh để điểm cắt hình khớp 100% điểm ngắt câu, chuẩn hóa âm lượng `-16 LUFS` kèm nhạc nền ambient ấm và phụ đề highlight từng từ.
+### Chế độ A — Tạo Mới Từ Ý Tưởng / Kịch Bản (`StudioProReel`)
+- **5 Phong cách Studio**: Giải thích Công nghệ & AI (`tech_explainer`), Điện ảnh B-Roll Vox (`cinematic_broll`), Quảng cáo Khóa học/Sản phẩm (`course_promo`), Số liệu Infographic (`data_infographic`), Bản tin nhanh (`fast_news`).
+- **8 Loại cảnh Remotion chuyển động** kèm `@remotion/transitions` (Slide, Wipe, Fade): `hero_cinematic`, `split_showcase`, `workflow_steps`, `metric_chart` (nhảy số live counter + biểu đồ cột động), `terminal_ui` (gõ lệnh trực tiếp), `before_after`, `broll_quote_focus`, `cta_outro` gắn **Brand Kit** (Logo bo góc giữ nguyên tỷ lệ).
+- **Giọng đọc & Âm thanh Studio**: Mặc định luôn sử dụng **Giọng Piper Quang Huy** (`vi_VN-csa-voice-piper-v3-medium.onnx`, `speaker_id = 2`, căn chỉnh mốc từng chữ qua `faster-whisper`, kèm tùy chọn ElevenLabs / Neural khi người dùng yêu cầu riêng); hòa âm nhạc nền đa nhạc cụ + hiệu ứng âm thanh SFX (`whoosh`, `pop`, `riser_hit`, `tick`) + `sidechaincompress` tự dìm nhạc dưới giọng đọc chuẩn `-14 LUFS`.
 
-## 2. Cách gọi nhanh qua Telegram Plugin
+### Chế độ B — Biên Tập & Ghép Nối Nhiều Video Quay Sẵn (`StudioFootageReel`)
+- Nhận 1 hoặc nhiều video quay sẵn (`.mp4`, `.mov`, `.mkv`, `.webm` — nhiều lần bấm máy điện thoại/camera hoặc 1 video quay mặt + 1 video quay màn hình).
+- Tự động lọc tạp âm, bóc băng `faster-whisper` tiếng Việt, **cắt bỏ khoảng nghỉ im lặng (`> 0.4s`)**, **lược bỏ câu nói vấp lặp lại**, ghép mượt với **Punch-In Zoom (`1.0x <-> 1.09x`)**, tự chèn B-Roll xen kẽ (`cutaway`) hoặc chia đôi màn hình (`split_vertical`) / ô góc dưới (`pip`), bắn thẻ đồ họa Callout, phụ đề khớp giọng thật & nhạc nền Auto-Ducking.
 
-- `/openmontage 18s 9:16 về 3 bí quyết quản lý thời gian hiệu quả`
-- Hoặc nhắn tự nhiên trong DM chủ bot: `Tạo video OpenMontage 18s về [chủ đề]` (thêm `dọc` hoặc `9:16` nếu muốn khung dọc Reels/TikTok).
+## 2. Cách gọi nhanh qua Telegram Plugin hoặc Dòng Lệnh
 
-## 3. Quy trình chuẩn của Agent (Bắt buộc Duyệt Kịch Bản Đúng 1 Lần Trước Khi Làm Video)
+- Tạo mới: `/videodohoa Tạo video 24s dọc về 5 cách tự động hóa báo cáo Excel với AI`
+- Ghép video quay sẵn: `/videodohoa Ghép video "D:\Videos\quay1.mp4" "D:\Videos\quay2.mp4" dọc`
 
-Mọi video tạo qua OpenMontageInc Video đều bắt buộc qua 2 lượt rõ ràng:
+## 3. Quy trình chuẩn của Agent (Duyệt Kịch Bản / Bản Dựng Đúng 1 Lần Trước Khi Xuất MP4)
 
-1. **Lượt 1 — Lên kịch bản 4 cảnh (`--plan-only`) & Xin duyệt đúng 1 lần**:
-   Chỉ sinh kịch bản AI 4 cảnh trong vài giây (chưa tạo ảnh Hero AI hay render video) để gửi người dùng duyệt:
+1. **Lượt 1 — Lên kịch bản phân cảnh hoặc phân tích điểm cắt video quay sẵn (`--plan-only`)**:
    ```powershell
    $omDir = "$env:LOCALAPPDATA\EmTroLy\Apps\openmontage-video"
-   & "$omDir\.venv\Scripts\python.exe" -X utf8 "$omDir\studio\telegram_studio_render.py" --job-id "om-<slug>" --prompt "<yeu_cau_cua_khach>" --plan-only
+   & "$omDir\.venv\Scripts\python.exe" -X utf8 "$omDir\studio\telegram_studio_render.py" --job-id "om-<slug>" --prompt "<yeu_cau>" --plan-only
    ```
-   - Gửi nội dung `formatted_script` cho người dùng xem và mời nhắn **“Duyệt”** (hoặc góp ý chỉnh sửa). Dừng lượt 1 tại đây để chờ phản hồi.
+   *(Nếu người dùng cung cấp danh sách file video quay sẵn hoặc gửi video vào phiên làm việc, có thể truyền thêm `--clips "<path1>" "<path2>"`)*
+   - Gửi nội dung `formatted_script` cho người dùng xem và mời nhắn **“Duyệt”**.
 
-2. **Lượt 2 — Sau khi người dùng nhắn “Duyệt” / “OK” / “Làm đi” (Chạy trọn gói Tiền kiểm → Render → Giao MP4, không hỏi lần 2)**:
-   - Bước 2a — Chạy tiền kiểm nội bộ với `--approved`:
-     ```powershell
-     $omDir = "$env:LOCALAPPDATA\EmTroLy\Apps\openmontage-video"
-     & "$omDir\.venv\Scripts\python.exe" -X utf8 "$omDir\studio\telegram_studio_render.py" --job-id "om-<slug>" --prompt "<yeu_cau_cua_khach>" --approved --precheck
-     ```
-     Kiểm tra `ok == true`, `warnings` trống và 4 khung hình `review_frames` cân đối, rõ nét.
-   - Bước 2b — Kết xuất MP4 Full HD (tận dụng 100% cache từ tiền kiểm):
-     ```powershell
-     $omDir = "$env:LOCALAPPDATA\EmTroLy\Apps\openmontage-video"
-     $outbound = "$env:USERPROFILE\openclaw\media\outbound\om-<slug>.mp4"
-     & "$omDir\.venv\Scripts\python.exe" -X utf8 "$omDir\studio\telegram_studio_render.py" --job-id "om-<slug>" --prompt "<yeu_cau_cua_khach>" --approved --outbound-mp4 "$outbound"
-     ```
+2. **Lượt 2 — Sau khi người dùng nhắn “Duyệt” / “OK” / “Làm đi”**:
+   ```powershell
+   $omDir = "$env:LOCALAPPDATA\EmTroLy\Apps\openmontage-video"
+   $outbound = "$env:USERPROFILE\openclaw\media\outbound\om-<slug>.mp4"
+   & "$omDir\.venv\Scripts\python.exe" -X utf8 "$omDir\studio\telegram_studio_render.py" --job-id "om-<slug>" --prompt "<yeu_cau>" --approved --outbound-mp4 "$outbound"
+   ```
 
 3. **Giao video qua Telegram**:
-   - Khi chạy `exec`, luôn đặt **`background: false, awaitResults: true, yieldMs: 120000, timeoutSeconds: 900`** để chờ lệnh hoàn tất đồng bộ trong cùng lượt chạy (tuyệt đối không đặt `background: true` và không gọi `sessions_yield`).
-   - Xác nhận `review_status == "pass"` và file `$outbound` `< 49 MB`, sau đó gửi bằng công cụ `message` (truyền tường minh `channel: "telegram"` và `target` là ID số thực của người nhận, tuyệt đối không dùng `target: "current"`), nhận `messageId` rồi kết thúc bằng đúng `NO_REPLY` (không viết thêm text trùng lặp).
+   - Khi chạy `exec`, luôn đặt **`background: false, awaitResults: true, yieldMs: 120000, timeoutSeconds: 900`**.
+   - Xác nhận `review_status == "pass"` và file `$outbound` `< 49 MB`, gửi bằng công cụ `message` (`channel: "telegram"`, `target` là ID số thực của người nhận), nhận `messageId` rồi kết thúc bằng `NO_REPLY`.

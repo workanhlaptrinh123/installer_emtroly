@@ -21,6 +21,7 @@ EXCLUDED_TOP_DIRS = {
     ".git",
     ".github",
     ".venv",
+    ".studio_config",
     "__pycache__",
     "node_modules",
     "projects",
@@ -365,10 +366,11 @@ def install_dependencies(target: Path) -> None:
     if requirements.is_file():
         run([str(py_bin), "-m", "pip", "install", "-r", str(requirements)], cwd=target, timeout=900)
 
-    try:
-        run([str(py_bin), "-m", "pip", "install", "piper-tts"], cwd=target, timeout=600)
-    except Exception as exc:
-        print(f"[Tùy chọn] Bỏ qua piper-tts offline ({exc}); có thể dùng TTS khác.", flush=True)
+    for extra_pkg in ("piper-tts", "edge-tts", "python-multipart", "faster-whisper"):
+        try:
+            run([str(py_bin), "-m", "pip", "install", extra_pkg], cwd=target, timeout=600)
+        except Exception as exc:
+            print(f"[Tùy chọn] Bỏ qua gói mở rộng {extra_pkg} ({exc}).", flush=True)
 
     composer_dir = target / "remotion-composer"
     remotion_cli = composer_dir / "node_modules" / "@remotion" / "cli"
@@ -479,9 +481,10 @@ def _restart_openclaw_gateway_soft(oc_root: Path) -> None:
             inst_ps1 = oc_root / "openclaw-instance.ps1"
             ps_exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
             if inst_ps1.is_file() and ps_exe.is_file():
-                subprocess.run(
+                flags = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | no_win
+                subprocess.Popen(
                     [str(ps_exe), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", str(inst_ps1), "gateway", "restart"],
-                    cwd=str(oc_root), stdin=subprocess.DEVNULL, capture_output=True, timeout=90, creationflags=no_win, check=False,
+                    cwd=str(oc_root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags,
                 )
                 return
         oc_bin = shutil.which("openclaw") or str(Path.home() / ".local/bin/openclaw")
@@ -536,7 +539,33 @@ def sync_openclaw_skill() -> None:
         print(f"Đã đồng bộ skill openmontage-video vào {dest}", flush=True)
 
 
+def ensure_studio_pro_packages(target: Path) -> None:
+    if os.environ.get("OPENMONTAGE_SKIP_DEPENDENCIES", "").strip() == "1":
+        return
+    py_bin = venv_python_path(target)
+    if not py_bin.is_file():
+        return
+    probe = subprocess.run(
+        [str(py_bin), "-c", "import edge_tts, multipart, faster_whisper"],
+        capture_output=True,
+        timeout=20,
+        stdin=subprocess.DEVNULL,
+    )
+    if probe.returncode == 0:
+        return
+    for pkg in ("edge-tts", "python-multipart", "faster-whisper"):
+        subprocess.run(
+            [str(py_bin), "-m", "pip", "install", "--quiet", pkg],
+            cwd=str(target),
+            capture_output=True,
+            timeout=300,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+
+
 def open_backlot(target: Path, port: int = 4750) -> None:
+    ensure_studio_pro_packages(target)
     py_bin = venv_python_path(target)
     runner = str(py_bin) if py_bin.is_file() else sys.executable
     env = os.environ.copy()
@@ -553,9 +582,13 @@ def open_backlot(target: Path, port: int = 4750) -> None:
     else:
         kwargs["start_new_session"] = True
     try:
-        subprocess.Popen([runner, "-m", "backlot", "open"], **kwargs)
+        studio_srv = target / "studio" / "studio_server.py"
+        if studio_srv.is_file():
+            subprocess.Popen([runner, str(studio_srv), "open", "--port", str(port)], **kwargs)
+        else:
+            subprocess.Popen([runner, "-m", "backlot", "open"], **kwargs)
     except Exception as exc:
-        print(f"Không thể mở tự động Backlot ({exc}). Có thể mở thủ công tại http://127.0.0.1:{port}/", flush=True)
+        print(f"Không thể mở tự động Video Đồ Họa Studio ({exc}). Có thể mở thủ công tại http://127.0.0.1:{port}/", flush=True)
 
 
 def is_already_installed(target: Path) -> bool:
