@@ -219,10 +219,10 @@ window.__timelines.cards = tl;
 
 def build_alternating_cutaways(project_dir: Path, project: dict, cues: list[tuple[int, dict]], duration: float, visual: dict) -> tuple[list[dict], list[dict]]:
     """Alternate Presenter <-> Full-frame Cutaway across spoken sentences, with hidden 2-camera zooms."""
-    if len(cues) < 4:
+    if len(cues) < 3:
         return [], []
     # Pick odd cue indices strictly between opening hook (0) and closing line (len-1)
-    cut_indices = [i for i in range(1, len(cues) - 1, 2)][:3]
+    cut_indices = [1] if len(cues) == 3 else [i for i in range(1, len(cues) - 1, 2)][:3]
     if not cut_indices:
         return [], []
 

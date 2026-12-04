@@ -47,18 +47,29 @@
         }
       }
 
-      // Scene-to-scene transitions (slide / zoom / fade on inner media wrapper, never colliding with .clip visibility)
+      // Scene-to-scene transitions + smooth cinema micro-motion on self-recorded clips
       (motionSpec.scenes || []).forEach(function (sc) {
         var el = document.getElementById(sc.id);
-        if (!el || sc.index === 1) return;
+        if (!el) return;
         var t0 = sc.start;
+        var sDur = Math.max(0.5, sc.duration || 3.5);
+        if (sc.is_user_video && sDur >= 1.2) {
+          var fromScale = sc.index % 2 === 1 ? 1.0 : 1.048;
+          var toScale = sc.index % 2 === 1 ? 1.048 : 1.0;
+          tl.fromTo(el, { scale: fromScale }, { scale: toScale, duration: sDur, ease: "sine.inOut", immediateRender: false }, t0);
+        }
+        if (sc.index === 1) return;
         var mode = sc.transition || "fade";
         if (mode === "slide_left") {
           tl.fromTo(el, { x: sc.width * 0.14, opacity: 0 }, { x: 0, opacity: 1, duration: sc.overlap, ease: "power3.out" }, t0);
         } else if (mode === "slide_up") {
           tl.fromTo(el, { y: sc.height * 0.08, opacity: 0 }, { y: 0, opacity: 1, duration: sc.overlap, ease: "power3.out" }, t0);
         } else if (mode === "zoom_cut") {
-          tl.fromTo(el, { scale: 1.09, opacity: 0 }, { scale: 1, opacity: 1, duration: sc.overlap, ease: "power2.out" }, t0);
+          if (sc.is_user_video) {
+            tl.fromTo(el, { opacity: 0 }, { opacity: 1, duration: sc.overlap, ease: "power2.out" }, t0);
+          } else {
+            tl.fromTo(el, { scale: 1.09, opacity: 0 }, { scale: 1, opacity: 1, duration: sc.overlap, ease: "power2.out" }, t0);
+          }
         } else {
           tl.fromTo(el, { opacity: 0 }, { opacity: 1, duration: sc.overlap, ease: "power2.inOut" }, t0);
         }

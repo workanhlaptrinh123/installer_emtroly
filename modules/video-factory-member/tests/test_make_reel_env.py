@@ -333,6 +333,64 @@ class MakeReelEnvTests(unittest.TestCase):
             self.assertIn("sidechaincompress=", fc)
             self.assertIn("adelay=", fc)
 
+    def test_user_self_recorded_video_priority_and_progressive_slicing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            oc_dir = tmp_path / "openclaw"
+            inbound = oc_dir / "media" / "inbound"
+            inbound.mkdir(parents=True)
+            user_clip = inbound / "tg_self_recorded.mp4"
+            user_clip.write_bytes(b"0" * 16384)
+
+            unified_ctx = oc_dir / "unified-app-context.json"
+            unified_ctx.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "sessions": {
+                            "emtroly:6980864856": {
+                                "clips": [{"path": str(user_clip), "expires": 9999999999999}],
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with mock.patch.object(make_reel, "OPENCLAW_DIR", oc_dir), mock.patch.object(
+                make_reel.Path, "home", return_value=tmp_path
+            ):
+                found = make_reel.discover_recent_telegram_videos()
+                self.assertEqual(found, [str(user_clip.resolve())])
+
+            scenes = [
+                {"voice": "Câu một mở đầu.", "image_prompt": "AI prompt 1"},
+                {"voice": "Câu hai triển khai.", "image_prompt": "AI prompt 2"},
+                {"voice": "Câu ba minh họa AI riêng.", "image_prompt": "AI prompt 3", "use_ai_broll": True},
+                {"voice": "Câu bốn kết luận.", "image_prompt": "AI prompt 4"},
+            ]
+            script = {"source_videos": [str(user_clip)], "scenes": scenes}
+            prioritized = make_reel._apply_user_video_priority_to_scenes(script, scenes)
+            self.assertEqual(prioritized, [user_clip.resolve()])
+            self.assertEqual(scenes[0]["video"], str(user_clip.resolve()))
+            self.assertEqual(scenes[1]["video"], str(user_clip.resolve()))
+            self.assertNotIn("video", scenes[2])
+            self.assertEqual(scenes[3]["video"], str(user_clip.resolve()))
+
+            timeline = [
+                {"index": 1, "start": 0.0, "duration": 4.0, "scene": scenes[0]},
+                {"index": 2, "start": 4.0, "duration": 4.0, "scene": scenes[1]},
+                {"index": 3, "start": 8.0, "duration": 4.0, "scene": scenes[2]},
+                {"index": 4, "start": 12.0, "duration": 4.0, "scene": scenes[3]},
+            ]
+            with mock.patch.object(
+                make_reel, "_probe_video_geometry", return_value={"width": 1080, "height": 1920, "duration": 20.0, "has_audio": True}
+            ):
+                offsets = make_reel._plan_local_video_slices(timeline)
+            self.assertLess(offsets[1], offsets[2])
+            self.assertLess(offsets[2], offsets[4])
+            self.assertNotIn(3, offsets)
+
 
 if __name__ == "__main__":
     unittest.main()

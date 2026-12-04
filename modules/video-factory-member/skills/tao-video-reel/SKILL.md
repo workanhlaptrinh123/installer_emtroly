@@ -35,10 +35,15 @@ Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, v
          - Cảnh 2, 4: gắn thẻ KPI `stat` góc trên phải, ví dụ `{"value": "3x", "label": "Tốc độ xử lý"}` hoặc `{"value": "80%", "label": "Giảm việc lặp lại"}`.
          - Cảnh 3, 5: gắn `lower_third` góc dưới trái, ví dụ `{"title": "Tự Động Hóa Quy Trình", "subtitle": "Tổng hợp dữ liệu · Lên lịch · Báo cáo"}`.
        - Luân phiên `transition` (`"zoom_cut"`, `"slide_left"`, `"slide_up"`, `"fade"`) và `motion` (`"zoom_in"`, `"pan_right"`, `"zoom_out"`, `"pan_left"`).
-     - **Nguồn hình ảnh & Quy tắc đồng nhất xuyên suốt**:
-       - `video`: đường dẫn MP4/MOV do khách gửi hoặc có sẵn trên máy.
+     - **Nguồn hình ảnh & Quy tắc ƯU TIÊN SỐ 1 cho Video tự quay từ Telegram**:
+       - **ƯU TIÊN SỐ 1 — Video tự quay người dùng gửi vào Telegram (`source_videos`)**:
+         - Trước khi lên kịch bản, luôn kiểm tra xem người dùng có gửi kèm video tự quay (`.mp4`, `.mov`, `.m4v`, `.webm`, `.mkv`) trong tin nhắn hiện tại hoặc các tin nhắn gần đây trên Telegram không (kiểm tra đường dẫn `<media:...>` hoặc chạy nhanh `& "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 "{{VIDEO_FACTORY_DIR}}\make_reel.py" --find-recent-videos`).
+         - **Nếu có video tự quay của người dùng**: **BẮT BUỘC ưu tiên tuyệt đối sử dụng video đó** bằng cách khai báo `"source_videos": ["<duong_dan_clip_1>", ...]` ở cấp cao nhất của file JSON kịch bản (không sinh ảnh AI đè lên video thật của khách trừ khi khách yêu cầu rõ chèn thêm cảnh AI minh họa bằng `"use_ai_broll": true`).
+           - Nếu video tự quay là **clip người thật đang nói chuyện** và khách không yêu cầu lồng giọng AI thay thế: bật `"keep_original_audio": true` để giữ nguyên giọng thật đã lọc ồn Studio EQ (`-16 LUFS`), tự cắt khoảng lặng thừa, tự chuyển góc máy gần/xa mượt mà, đồng bộ phụ đề Karaoke từng từ + thẻ đồ họa `stat` / `lower_third` + nhạc nền auto-ducking & SFX.
+           - Nếu video tự quay là **cảnh quay sản phẩm / không gian / thao tác (B-roll)** hoặc khách muốn **lồng tiếng AI Piper Quang Huy**: giữ `"keep_original_audio": false` (mặc định); `make_reel.py` tự động chia đều các đoạn hình đẹp không trùng lặp xuyên suốt các cảnh, chỉnh màu sắc nét chuẩn Studio Pro và ghép giọng đọc `piper-quang-huy` mượt mà.
+       - `video`: đường dẫn MP4/MOV riêng cho từng cảnh (có thể kèm `"clip_start"` giây bắt đầu hoặc `"fit_mode": "cinema_blur"` cho video quay ngang).
        - `image`: đường dẫn ảnh tĩnh do khách gửi hoặc có sẵn trên máy.
-       - `image_prompt` (mặc định khi khách không gửi ảnh/video): mô tả chi tiết bằng tiếng Anh cho `cx/gpt-image-2`. **Bắt buộc giữ đồng nhất cùng 1 nhân vật Việt Nam + cùng trang phục + cùng bảng màu ánh sáng** (ví dụ nắng ấm tự nhiên qua cửa kính văn phòng hiện đại kết hợp ánh màn hình xanh teal) xuyên suốt mọi cảnh; chỉ thay đổi cỡ cảnh và góc máy giữa các cảnh (`Medium close-up` → `Over-the-shoulder` → `Wide medium shot` → `Medium two-shot` → `Hero portrait golden hour`). Tuyệt đối không yêu cầu chữ, biển hiệu hay watermark trong ảnh.
+       - `image_prompt` (chỉ dùng khi khách **KHÔNG** gửi video tự quay hoặc ảnh): mô tả chi tiết bằng tiếng Anh cho `cx/gpt-image-2`. **Bắt buộc giữ đồng nhất cùng 1 nhân vật Việt Nam + cùng trang phục + cùng bảng màu ánh sáng** (ví dụ nắng ấm tự nhiên qua cửa kính văn phòng hiện đại kết hợp ánh màn hình xanh teal) xuyên suốt mọi cảnh; chỉ thay đổi cỡ cảnh và góc máy giữa các cảnh (`Medium close-up` → `Over-the-shoulder` → `Wide medium shot` → `Medium two-shot` → `Hero portrait golden hour`). Tuyệt đối không yêu cầu chữ, biển hiệu hay watermark trong ảnh.
        - `pixabay_query`: từ khóa tiếng Anh tìm video/ảnh nền miễn phí từ Pixabay (khi `.env` có `PIXABAY_API_KEY`).
 
    - **Quy tắc BẮT BUỘC: Duyệt kịch bản đúng 1 lần trước khi dựng video**:
@@ -47,7 +52,10 @@ Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, v
        & "{{VIDEO_FACTORY_DIR}}\.venv\Scripts\python.exe" -X utf8 "{{VIDEO_FACTORY_DIR}}\make_reel.py" --script "{{VIDEO_FACTORY_DIR}}\scripts_in\<job_id>-<version>.json" --draft-only
        ```
        Gửi nội dung `formatted_script` trả về cho người dùng qua Telegram (hoặc trả lời trực tiếp trên phiên chat) để người dùng xem tiêu đề, thời lượng dự kiến và lời thoại từng cảnh, kèm lời mời nhắn **“Duyệt”** (hoặc nhắn điểm muốn chỉnh sửa). Kết thúc Lượt 1 tại đây để chờ phản hồi.
-     - **Lượt 2 (Sau khi người dùng nhắn “Duyệt” / “OK” / “Làm đi” — Duyệt 1 lần là chạy trọn gói đến khi giao MP4)**:
+     - **Lượt 2 (AI Hiểu Ngữ Cảnh Tự Nhiên — Duyệt 1 lần là chạy trọn gói đến khi giao MP4)**:
+       - Hiểu linh hoạt mọi câu xác nhận tự nhiên của người dùng (*“A duyệt nhé”*, *“Ổn đó triển thôi”*, *“Quất luôn đi em”*...) — không bắt gõ từ khóa cứng nhắc.
+       - **Gộp ý sửa + duyệt trong 1 câu (`edit_and_approve`)**: Nếu người dùng vừa dặn sửa nhẹ vừa chốt làm luôn (*“Rút gọn câu 2 chút rồi xuất video luôn cho anh nhé”*), tự cập nhật kịch bản sang `v2` (`"approved": true`) rồi chạy thẳng tiền kiểm + render MP4 luôn, không hỏi duyệt lại lần 2!
+       - **Kế thừa ngữ cảnh liên ứng dụng**: Nếu người dùng chuyển từ **Video Người Dẫn AI** hoặc **Video Đồ Họa Studio** sang, đọc `{{OPENCLAW_STATE_DIR}}\unified-app-context.json` để lấy sẵn chủ đề và ảnh/video đính kèm gần nhất.
        - Báo đúng 1 tin nhắn tiến độ ngắn bằng công cụ `message` (truyền tường minh `channel: "telegram"` và `target` là ID số của người nhận/nhóm, tuyệt đối không dùng `target: "current"`). Không lặp lại lời báo tiến độ ở text trả về.
        - Khi gọi `exec` chạy `--review-only` hoặc `worker.py`, luôn đặt **`background: false, awaitResults: true, yieldMs: 120000, timeoutSeconds: 900`** (tuyệt đối không đặt `background: true` và không gọi `sessions_yield`) để lệnh chạy đồng bộ đến lúc xong rồi gửi video ngay trong lượt mà **KHÔNG hỏi duyệt thêm lần thứ 2**.
 

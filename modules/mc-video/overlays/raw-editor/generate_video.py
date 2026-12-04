@@ -42,6 +42,70 @@ CREATE = re.compile(r"^(?:(?:toi muon|anh muon|toi can|anh can|hay|em oi|em|anh|
 VOICE_GENDER = re.compile(r"\bgiong (?:(?:doc|noi|thuyet minh) )?(?:cua )?(nam|nu)\b")
 PRESENTER_GENDER = re.compile(r"\b(?:nguoi dan|mc|nguoi thuyet minh)(?: chuong trinh)?(?: ao| ai)? (?:la )?(?:mot )?(nam|nu|nguoi dan ong|nguoi phu nu)\b")
 NEW_PRESENTER = re.compile(r"\b(?:tao|dung|doi sang) (?:mot )?(?:nguoi dan|mc)(?: ao| ai)? moi\b")
+FORCE_AI_PRESENTER = re.compile(
+    r"\b(?:thay\s+bang\s+(?:mc|nguoi\s+dan)\s+(?:ao|ai)|dung\s+(?:mc|nguoi\s+dan)\s+(?:ao|ai)\s+thay|"
+    r"tao\s+(?:mot\s+)?(?:nguoi\s+dan|mc)\s+(?:ao|ai)\s+moi|khong\s+giu\s+(?:nguoi\s+that|giong\s+goc))\b"
+)
+
+
+def wants_ai_presenter_replacement(brief: str) -> bool:
+    return bool(FORCE_AI_PRESENTER.search(plain(brief or "")))
+
+
+def discover_recent_telegram_videos(max_age_seconds: int = 2700) -> list[str]:
+    """Find self-recorded videos recently sent into Telegram."""
+    now = time.time()
+    found: dict[str, float] = {}
+    video_exts = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
+    bases = [Path.home() / "openclaw", Path.home() / ".openclaw", *sorted(Path.home().glob(".openclaw-member-*"))]
+    for base in bases:
+        inbound = base / "media" / "inbound"
+        if inbound.is_dir():
+            for f in inbound.iterdir():
+                try:
+                    if f.is_file() and f.suffix.lower() in video_exts:
+                        st = f.stat()
+                        fresh_ts = max(st.st_mtime, getattr(st, "st_ctime", 0.0))
+                        if st.st_size >= 8192 and (now - fresh_ts) <= max_age_seconds:
+                            rp = str(f.resolve())
+                            found[rp] = max(found.get(rp, 0.0), fresh_ts)
+                except OSError:
+                    continue
+        unified_f = base / "unified-app-context.json"
+        if unified_f.is_file():
+            try:
+                u_doc = json.loads(unified_f.read_text(encoding="utf-8-sig"))
+                for sess in (u_doc.get("sessions") or {}).values():
+                    if not isinstance(sess, dict):
+                        continue
+                    for item in (sess.get("clips") or []):
+                        p_str = item.get("path") if isinstance(item, dict) else str(item or "")
+                        exp_ms = float(item.get("expires") or 0) if isinstance(item, dict) else (now + 600) * 1000
+                        if p_str and exp_ms > now * 1000:
+                            cand = Path(p_str).expanduser()
+                            if cand.is_file() and cand.suffix.lower() in video_exts and cand.stat().st_size >= 8192:
+                                rp = str(cand.resolve())
+                                found[rp] = max(found.get(rp, 0.0), cand.stat().st_mtime)
+            except Exception:
+                pass
+        for sub in ("phongbanai-video", "openmontage-video"):
+            ctx_dir = base / sub
+            if not ctx_dir.is_dir():
+                continue
+            for ctx_f in ctx_dir.glob("*.context.json"):
+                try:
+                    data = json.loads(ctx_f.read_text(encoding="utf-8-sig"))
+                    for item in (data.get("clips") or data.get("videos") or []):
+                        p_str = item.get("path") if isinstance(item, dict) else str(item or "")
+                        exp_ms = float(item.get("expires") or 0) if isinstance(item, dict) else (now + 600) * 1000
+                        if p_str and exp_ms > now * 1000:
+                            cand = Path(p_str).expanduser()
+                            if cand.is_file() and cand.suffix.lower() in video_exts and cand.stat().st_size >= 8192:
+                                rp = str(cand.resolve())
+                                found[rp] = max(found.get(rp, 0.0), cand.stat().st_mtime)
+                except Exception:
+                    continue
+    return [p for p, _ in sorted(found.items(), key=lambda kv: kv[1])]
 GENDERS = {"nam": "male", "nu": "female", "nguoi dan ong": "male", "nguoi phu nu": "female"}
 ENGLISH_GENDER = re.compile(r"\b(man|male|woman|female)\b", re.I)
 _MOJIBAKE_CONT = (
@@ -419,8 +483,203 @@ def plan(key, brief, seconds, has_clip):
         raise ValueError("Kịch bản trả về chưa dùng được. Thử mô tả ngắn gọn hơn.") from None
 
 
-def prepare_storyboard(destination, key, brief, seconds):
+def _proofread_asr_words_with_codex(key: str, words: list[dict], brief: str = "") -> list[dict]:
+    """Fix Vietnamese phonetic/homophone ASR typos via 1:1 index mapping without altering word timestamps."""
+    if not key or not words:
+        return words
+    indexed = [f"{i}:{w['word']}" for i, w in enumerate(words[:260])]
+    instruction = (
+        "You are a Vietnamese broadcast subtitle proofreader fixing Whisper speech-to-text homophone/phonetic typos "
+        "(e.g. 'Một nhớ bài'->'Muốn nhớ bài', 'Mẹ một'->'Mẹo một', 'mặc môn từ'->'bằng ngôn từ', "
+        "'lập lại ngắc quãng'->'lặp lại ngắt quãng', 'trong lận'->'trong lần', 'trở lý ai'->'trợ lý AI'). "
+        "Given indexed tokens `index:token` and topic context, output ONLY JSON `{\"fixes\": {\"index\": \"corrected_token\"}}`. "
+        "CRITICAL RULES: Each replacement MUST correspond 1-to-1 to that single spoken syllable/token at that exact index "
+        "(keep trailing punctuation like commas/periods attached to the token). Never merge or split tokens. "
+        "Capitalize acronyms like AI, ChatGPT, API, KPI, CSKH."
+    )
+    user_msg = json.dumps({"context": brief or "", "tokens": " ".join(indexed)}, ensure_ascii=False)
+    try:
+        raw_txt = _request_script_json_text(key, instruction, user_msg)
+        raw_txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_txt, flags=re.I)
+        bs, be = raw_txt.find("{"), raw_txt.rfind("}")
+        if bs >= 0 and be > bs:
+            parsed = repair_mojibake_tree(json.loads(raw_txt[bs : be + 1]))
+            fixes = parsed.get("fixes") if isinstance(parsed, dict) else None
+            if isinstance(fixes, dict) and fixes:
+                healed = [dict(w) for w in words]
+                for k_idx, new_tok in fixes.items():
+                    idx = int(k_idx) if str(k_idx).isdigit() else -1
+                    clean_tok = str(new_tok or "").strip()
+                    if 0 <= idx < len(healed) and clean_tok and len(clean_tok.split()) <= 2:
+                        healed[idx]["word"] = clean_tok
+                return healed
+    except Exception:
+        pass
+    return words
+
+
+def _group_words_to_sentences(words: list[dict], duration: float) -> list[tuple[int, dict]]:
+    """Group Whisper word timestamps into natural spoken clauses on the source clock."""
+    if not words:
+        return []
+    clauses: list[list[dict]] = []
+    cur: list[dict] = []
+    for w in words:
+        txt = str(w.get("word") or "").strip()
+        if not txt:
+            continue
+        if cur:
+            gap = float(w["start"]) - float(cur[-1]["end"])
+            ends_punct = bool(re.search(r"[.!?…;:]$", cur[-1]["word"]))
+            ends_comma = cur[-1]["word"].endswith(",") and len(cur) >= 7
+            if gap >= 0.52 or ends_punct or ends_comma or len(cur) >= 15:
+                clauses.append(cur)
+                cur = []
+        cur.append(w)
+    if cur:
+        clauses.append(cur)
+
+    # Merge tiny trailing fragments (< 3 words) into neighbor
+    merged: list[list[dict]] = []
+    for cl in clauses:
+        if merged and len(cl) < 3 and (float(cl[0]["start"]) - float(merged[-1][-1]["end"])) < 0.45:
+            merged[-1].extend(cl)
+        else:
+            merged.append(cl)
+
+    out: list[tuple[int, dict]] = []
+    for idx, cl in enumerate(merged):
+        a = round(max(0.0, float(cl[0]["start"])), 3)
+        b = round(min(duration, max(a + 0.15, float(cl[-1]["end"]))), 3)
+        text = " ".join(str(x["word"]).strip() for x in cl if str(x["word"]).strip())
+        if text:
+            out.append((idx, {"text": text, "start": a, "end": b}))
+    return out
+
+
+def _fallback_original_plan(brief: str, sentence_cues: list[tuple[int, dict]]) -> dict:
+    lines = [c["text"] for _, c in sentence_cues] or ["Chia sẻ thực tế"]
+    raw_head = social_video.label(brief) if brief and not re.search(r"\b(?:video|clip|dung|lam|tao)\b", plain(brief)[:18]) else ""
+    title = (raw_head or social_video.label(lines[0]) or "Chia sẻ thực tế")[:46]
+    visual = social_video.visual_plan((brief or "") + " " + " ".join(lines))
+    cut_indices = [1] if len(sentence_cues) == 3 else [i for i in range(1, len(sentence_cues) - 1, 2)][:3]
+    cutaways = []
+    for pos, ci in enumerate(cut_indices):
+        txt = sentence_cues[ci][1]["text"].strip(" .,!?;:")
+        words = txt.split()
+        head = " ".join(words[:7]) if len(words) > 7 else txt
+        chunks = [c.strip(" .,!?;:") for c in textwrap.wrap(txt, 34, break_long_words=False)[:2] if c.strip()]
+        cutaways.append({
+            "tag": f"ĐIỂM CHÍNH 0{pos + 1}",
+            "headline": head[:46],
+            "items": chunks if len(chunks) >= 2 else [head[:36], "Áp dụng ngay thực tế"],
+        })
+    if cutaways:
+        visual["cutaways"] = cutaways
+    beats = {}
+    if len(lines) >= 2:
+        lbl = social_video.label(lines[-1])
+        if lbl:
+            beats[len(lines) - 1] = {"label": lbl[:42], "role": "takeaway"}
+    return {"title": title, "lines": lines, "beats": beats, "visual": visual}
+
+
+def plan_original_visuals(key: str, brief: str, sentence_cues: list[tuple[int, dict]], duration: float) -> dict:
+    """Design broadcast Hook, Glassmorphic Cutaway Cards, and Callout Badges grounded in real spoken speech."""
+    fallback = _fallback_original_plan(brief, sentence_cues)
+    lines = fallback["lines"]
+    if not key or len(lines) < 2:
+        return fallback
+    instruction = (
+        "You are a senior Vietnamese broadcast video director designing motion graphics overlays for a speaker's REAL recorded video. "
+        "Do NOT rewrite their spoken lines. Output ONLY JSON with keys: "
+        "title (punchy Vietnamese hook headline grounded in the transcript, max 42 chars), "
+        "beats (array of at most 4 objects with line: 1-based index into spoken_lines >= 2, label: 2-6 word Vietnamese key point max 36 chars, role: 'point' or 'takeaway'), "
+        "visual (object with theme: education/food/finance/health/real_estate/technology/beauty/fitness/shop/general, "
+        "accent: #RRGGBB optional, motion: slide/rise/pop, transition: fade/slide/wipe, sceneMood: Vietnamese max 70 chars, "
+        "cutaways: array of 1-3 objects for middle spoken points, each with tag max 26 chars like 'BƯỚC 01 · CỐT LÕI', "
+        "headline max 44 chars summarizing that spoken point, and items array of 2-3 concise Vietnamese takeaways max 34 chars each)."
+    )
+    payload = json.dumps({"brief": brief, "duration": round(duration, 1), "spoken_lines": lines}, ensure_ascii=False)
+    try:
+        raw_txt = _request_script_json_text(key, instruction, payload)
+        raw_txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_txt, flags=re.I)
+        bs, be = raw_txt.find("{"), raw_txt.rfind("}")
+        if bs >= 0 and be > bs:
+            raw_txt = raw_txt[bs : be + 1]
+        data = repair_mojibake_tree(json.loads(raw_txt))
+        title = edit.clean_text(str(data.get("title") or fallback["title"]), 90) or fallback["title"]
+        beats = {}
+        for beat in (data.get("beats") or [])[:4]:
+            if isinstance(beat, dict):
+                ln, lbl = beat.get("line"), beat.get("label")
+                if type(ln) is int and 2 <= ln <= len(lines) and isinstance(lbl, str) and 2 <= len(lbl.split()) <= 7:
+                    clean_lbl = social_video.label(lbl)
+                    if clean_lbl:
+                        beats[ln - 1] = {"label": clean_lbl[:42], "role": "takeaway" if beat.get("role") == "takeaway" else "point"}
+        visual = social_video.visual_plan((brief or "") + " " + " ".join(lines), data.get("visual"))
+        raw_cuts = (data.get("visual") or {}).get("cutaways") if isinstance(data.get("visual"), dict) else None
+        if isinstance(raw_cuts, list) and raw_cuts:
+            visual["cutaways"] = raw_cuts[:3]
+        elif fallback["visual"].get("cutaways"):
+            visual["cutaways"] = fallback["visual"]["cutaways"]
+        return {"title": title, "lines": lines, "beats": beats or fallback["beats"], "visual": visual}
+    except Exception:
+        return fallback
+
+
+def prepare_storyboard(destination, key, brief, seconds, *, source_clips=None):
+    valid_clips = [Path(c) for c in (source_clips or []) if c and Path(c).is_file()]
+    if valid_clips and not wants_ai_presenter_replacement(brief):
+        work_parent = destination.parent
+        work_parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".sb-orig-", dir=work_parent) as tmp:
+            stage = Path(tmp) / "proj"
+            stage.mkdir()
+            p = edit.import_videos(stage, valid_clips, "Video tự quay Studio Pro", polish=True)
+            duration = float(p["source"]["duration"])
+            words = []
+            if p["source"].get("hasAudio", True):
+                try:
+                    words = edit.words_from_video(stage, "vi", initial_prompt=brief).get("words") or []
+                    if words and key:
+                        words = _proofread_asr_words_with_codex(key, words, brief)
+                except Exception:
+                    words = []
+            if len(words) >= 4:
+                plan_seg = edit.speech_plan(words, duration)
+                kept_words = [
+                    w for w in words
+                    if any(s["keep"] and s["start"] <= w["start"] + 0.03 and w["end"] - 0.03 <= s["end"] for s in plan_seg["segments"])
+                ] or words
+                kept_dur = round(sum(s["end"] - s["start"] for s in plan_seg["segments"] if s["keep"]), 1)
+                sentence_cues = _group_words_to_sentences(kept_words, duration)
+                vis_plan = plan_original_visuals(key, brief, sentence_cues, duration)
+                draft = {
+                    "mode": "self_recorded_speaker",
+                    "clipCount": len(valid_clips),
+                    "title": vis_plan["title"],
+                    "portrait": "Real speaker in user self-recorded video",
+                    "lines": vis_plan["lines"],
+                    "beats": vis_plan["beats"],
+                    "visual": vis_plan["visual"],
+                    "brief": brief,
+                    "seconds": max(3.0, kept_dur),
+                    "rawDuration": round(duration, 2),
+                    "words": words,
+                }
+                edit.write_json(destination, draft)
+                return
+        # Silent / B-Roll self-recorded clip: keep user's video as #1 hero scenes + Piper Quang Huy voiceover
+        effective_brief = brief.strip() or "Giới thiệu nổi bật và chia sẻ giá trị thực tế từ cảnh quay thực tế"
+        draft = plan(key, effective_brief, seconds or 18, True)
+        draft["mode"] = "self_recorded_broll"
+        draft["clipCount"] = len(valid_clips)
+        edit.write_json(destination, draft)
+        return
+
     draft = plan(key, brief, seconds, False)
+    draft["mode"] = "ai_presenter"
     edit.write_json(destination, draft)
 
 
@@ -442,22 +701,135 @@ def portrait_image(key, description, path):
         raise ValueError("Codex không trả về ảnh người dẫn hợp lệ.") from None
 
 
-def build_original(destination, clip, brief, progress):
-    """Edit the actual speaker's video and audio with no avatar or gateway."""
+def _make_non_overlapping(rows: list[dict], duration: float, min_len: float = 0.25) -> list[dict]:
+    cleaned = []
+    for r in sorted(rows, key=lambda x: (float(x["start"]), float(x["end"]))):
+        a = round(max(0.0, float(r["start"])), 3)
+        b = round(min(duration, float(r["end"])), 3)
+        if cleaned and a < cleaned[-1]["end"]:
+            a = round(cleaned[-1]["end"], 3)
+        if round(b - a, 3) >= min_len:
+            cleaned.append({**r, "start": a, "end": b})
+    return cleaned
+
+
+def build_original(destination, clip, brief, progress, *, extra_clips=None, storyboard=None):
+    """Studio Pro Post-Production for user's self-recorded video(s):
+    1080x1920 Lanczos + Cinema Color Grade, Silence/Filler Jump-Cuts, Broadcast Glassmorphic Cutaway Cards,
+    2-Camera Close-Up Cuts, Studio Voice Denoise/-16 LUFS, Auto-Ducked Ambient BGM + SFX & Karaoke Subtitles.
+    """
+    all_clips = [Path(c) for c in [clip, *(extra_clips or [])] if c and Path(c).is_file()]
+    if not all_clips:
+        raise ValueError("Không tìm thấy video tự quay để hậu kỳ.")
+
     with tempfile.TemporaryDirectory(prefix=".generate-", dir=destination.parent) as folder:
-        project = Path(folder)/"project"
+        project = Path(folder) / "project"
         project.mkdir()
         progress("transcribe")
-        p = edit.import_video(project, clip, "Video · Giữ giọng gốc")
+        init_title = (storyboard or {}).get("title") or "Video tự quay · Studio Pro"
+        p = edit.import_videos(project, all_clips, init_title, polish=True)
+        duration = float(p["source"]["duration"])
+
+        cached_words = (storyboard or {}).get("words")
+        if (
+            isinstance(cached_words, list)
+            and cached_words
+            and abs(float((storyboard or {}).get("rawDuration") or duration) - duration) <= 0.6
+        ):
+            words = cached_words
+            edit.write_json(project / "transcript.json", {"engine": "faster-whisper", "language": "vi", "words": words})
+        elif p["source"].get("hasAudio", True):
+            words = edit.words_from_video(project, "vi", initial_prompt=brief or "").get("words") or []
+            key_asr = configured_key()
+            if words and key_asr:
+                words = _proofread_asr_words_with_codex(key_asr, words, brief or "")
+                edit.write_json(project / "transcript.json", {"engine": "faster-whisper+codex", "language": "vi", "words": words})
+        else:
+            words = []
+
+        # If the user's self-recorded clip has no spoken dialogue (silent B-roll), seamlessly narrate with Piper Quang Huy over hero slices of their clip!
+        if len(words) < 4:
+            eff_brief = (brief or "").strip() or "Chia sẻ điểm nổi bật từ video thực tế"
+            cfg = settings(eff_brief)
+            shutil.rmtree(project, ignore_errors=True)
+            build(destination, cfg, all_clips[0], progress, storyboard=storyboard if (storyboard or {}).get("mode") == "self_recorded_broll" else None, extra_clips=all_clips[1:])
+            return
+
+        plan_data = edit.speech_plan(words, duration)
+        p.update(plan_data)
         p["generated"] = True
-        edit.write_json(project/"project.json", p)
-        edit.analyze(project, "vi", brief=brief)
+        kept_words = [
+            w for w in words
+            if any(s["keep"] and s["start"] <= w["start"] + 0.03 and w["end"] - 0.03 <= s["end"] for s in p["segments"])
+        ] or words
+        sentence_cues = _group_words_to_sentences(kept_words, duration)
+
+        progress("script")
+        if storyboard and storyboard.get("mode") == "self_recorded_speaker":
+            title = storyboard.get("title") or init_title
+            labels = {int(k): v for k, v in (storyboard.get("beats") or {}).items()}
+            visual = storyboard.get("visual") or social_video.visual_plan(brief)
+        else:
+            key = configured_key()
+            vis_plan = plan_original_visuals(key, brief, sentence_cues, duration)
+            title = vis_plan["title"]
+            labels = {int(k): v for k, v in (vis_plan.get("beats") or {}).items()}
+            visual = vis_plan["visual"]
+
+        p["title"] = edit.clean_text(title, 160)
+        visual = {**visual, "closing": "overlay"}
+        multi_zooms = []
+        if not social_video.opted_out(plain(brief or ""), "canh tram|canh minh hoa|minh hoa") and len(sentence_cues) >= 3:
+            try:
+                edit.write_json(project / "project.json", p)
+                multi_brolls, multi_zooms = multi_cutaway.build_alternating_cutaways(
+                    project, p, sentence_cues, duration, visual
+                )
+                if multi_brolls:
+                    p["brolls"] = _make_non_overlapping(multi_brolls, duration, min_len=0.4)
+            except Exception:
+                p["brolls"] = []
+
+        filtered_labels = {
+            cue_idx: beat
+            for cue_idx, beat in labels.items()
+            if not any(
+                row.get("mode") != "inset"
+                and cue_idx < len(sentence_cues)
+                and row["start"] < sentence_cues[cue_idx][1]["end"] - 0.15
+                and row["end"] > sentence_cues[cue_idx][1]["start"] + 0.15
+                for row in p["brolls"]
+            )
+        }
+        social_video.apply(p, sentence_cues, headline=title, beats=filtered_labels, brief=brief or "", theme=visual)
+        if multi_zooms and not social_video.opted_out(plain(brief or ""), "zoom"):
+            p["zooms"] = _make_non_overlapping(multi_zooms, duration, min_len=0.4)
+        elif p.get("zooms"):
+            p["zooms"] = _make_non_overlapping(p["zooms"], duration, min_len=0.4)
+        for layer_name in ("titles", "graphics"):
+            for item in p.get(layer_name, []):
+                shortened = multi_cutaway.short_badge(item.get("text", ""))
+                if shortened:
+                    item["text"] = shortened
+        p["audioClean"] = not social_video.opted_out(plain(brief or ""), "loc on|khu on")
+        p["socialBgm"] = not social_video.opted_out(plain(brief or ""), "nhac nen|bgm")
+        p["revision"] = p.get("revision", 1) + 1
+        validated = edit.validate(p, p)
+        for extra_k in ("generated", "style", "theme", "scenePlan", "visualObjects", "socialSound", "socialBgm", "audioClean"):
+            if extra_k in p:
+                validated[extra_k] = p[extra_k]
+        edit.write_json(project / "project.json", validated)
+        spoken_lines = [c["text"] for _, c in sentence_cues]
+        (project / "Mo-Ta-Va-Kich-Ban.txt").write_text(
+            (brief or "Video tự quay Studio Pro") + "\n\n" + "\n".join(spoken_lines) + "\n",
+            encoding="utf-8",
+        )
         progress("render")
         render(project)
         shutil.move(str(project), str(destination))
 
 
-def build(destination, config, clip, progress, *, storyboard=None):
+def build(destination, config, clip, progress, *, storyboard=None, extra_clips=None):
     key, brief, script, photo = config.key, config.brief, config.script, config.photo
     seconds, runtime, python = config.seconds, config.runtime, config.python
     ffmpeg = edit.tool("ffmpeg")
@@ -584,7 +956,40 @@ def build(destination, config, clip, progress, *, storyboard=None):
         multi_zooms = []
         if not social_video.opted_out(plain(brief), "canh tram|canh minh hoa|minh hoa"):
             inset_only = bool(re.search(r"\b(?:canh (?:tram|minh hoa) (?:trong o|o goc)|o minh hoa)\b", plain(brief)))
-            if clip is None and not inset_only and len(cues) >= 4:
+            user_clips = [Path(c) for c in [clip, *(extra_clips or [])] if c and Path(c).is_file()]
+            if user_clips and not inset_only and len(cues) >= 3:
+                # Prioritize user's self-recorded B-roll across multiple progressive windows + 1 summary cutaway card!
+                slot_indices = [1] if len(cues) == 3 else [i for i in range(1, len(cues) - 1, 2)][:3]
+                n_slots = len(slot_indices)
+                for s_pos, cue_pos in enumerate(slot_indices):
+                    chosen_src = user_clips[min(len(user_clips) - 1, (s_pos * len(user_clips)) // max(1, n_slots))]
+                    _, src_total, _ = edit.probe(chosen_src)
+                    prev_end = cues[cue_pos - 1][1]["end"]
+                    cur_start = cues[cue_pos][1]["start"]
+                    cur_end = cues[cue_pos][1]["end"]
+                    next_start = cues[cue_pos + 1][1]["start"]
+                    w_start = round((prev_end + cur_start) / 2, 3)
+                    w_end = round(min(duration - 0.7, (cur_end + next_start) / 2), 3)
+                    win_len = max(1.0, w_end - w_start)
+                    seek_at = 0.0
+                    if len(user_clips) == 1 and src_total > win_len + 1.0 and n_slots > 1:
+                        seek_at = round(((src_total - win_len - 0.2) * s_pos) / max(1, n_slots - 1), 3)
+                    asset = edit.add_asset(
+                        project, chosen_src, f"Video tự quay {s_pos + 1}", ".mp4",
+                        start_offset=seek_at, max_seconds=win_len + 0.5,
+                    )
+                    if asset and asset["duration"] >= 0.4:
+                        if all(a.get("id") != asset["id"] for a in p["assets"]):
+                            p["assets"].append(asset)
+                        actual_end = min(w_end, round(w_start + asset["duration"], 3))
+                        if actual_end - w_start >= 0.4:
+                            p["brolls"].append({"asset": asset["id"], "start": w_start, "end": actual_end, "mode": "full"})
+                p["brolls"] = _make_non_overlapping(p["brolls"], duration, min_len=0.4)
+                for idx_z, pos_z in enumerate(range(2, len(cues), 4)):
+                    mc_cue = cues[pos_z][1]
+                    if mc_cue["end"] - mc_cue["start"] >= 1.1:
+                        multi_zooms.append({"start": round(mc_cue["start"], 3), "end": round(mc_cue["end"], 3), "scale": 1.07 if idx_z == 0 else 1.08, "mode": "cut"})
+            elif clip is None and not inset_only and len(cues) >= 3:
                 multi_brolls, multi_zooms = multi_cutaway.build_alternating_cutaways(project, p, cues, duration, visual)
                 if multi_brolls:
                     p["brolls"].extend(multi_brolls)
@@ -758,44 +1163,82 @@ def _clear_mc_approval_marker() -> None:
             pass
 
 
-def format_storyboard_for_approval(storyboard: dict) -> str:
-    title = storyboard.get("title") or "MC Video"
+def format_storyboard_body(storyboard: dict) -> str:
+    """Format storyboard body text (used by HTTP /api/storyboards/<id> and CLI)."""
+    mode = storyboard.get("mode") or "ai_presenter"
+    title = storyboard.get("title") or "Video Studio Pro"
     lines = storyboard.get("lines") or []
     secs = storyboard.get("seconds") or round(sum(len(ln.split()) for ln in lines) / 4.2, 1)
     cutaways = (storyboard.get("visual") or {}).get("cutaways") or []
-    out = [
-        "📝 KỊCH BẢN VIDEO NGƯỜI DẪN AI (Chờ anh duyệt 1 lần trước khi dựng):",
-        f"• Tiêu đề: {title} (~{secs}s · 1080×1920)",
-        "• Lời thoại người dẫn AI:",
-    ]
+    clip_cnt = int(storyboard.get("clipCount") or 1)
+    out = [f"• Tiêu đề Hook: {title} (~{secs}s · 1080×1920 Full HD)"]
+    if mode == "self_recorded_speaker":
+        out.append(
+            f"• Nguồn ưu tiên #1: 📹 Video tự quay của anh ({clip_cnt} clip · Giữ người thật & giọng gốc)"
+        )
+        out.append(
+            "• Hậu kỳ Studio Pro: Lọc ồn EQ -16 LUFS · Tự cắt khoảng lặng · Zoom nhịp 2 máy quay · Nhạc nền Auto-Ducking & Phụ đề Karaoke"
+        )
+        out.append("• Lời nói nhận diện từ video tự quay:")
+    elif mode == "self_recorded_broll":
+        out.append(
+            f"• Nguồn ưu tiên #1: 📹 Cảnh quay tự quay của anh ({clip_cnt} clip · Chia cảnh nối tiếp sắc nét) kết hợp Người dẫn AI (Giọng Piper Quang Huy)"
+        )
+        out.append("• Lời thoại thuyết minh:")
+    else:
+        out.append("• Lời thoại người dẫn AI (Giọng Piper Quang Huy):")
     for idx, ln in enumerate(lines, 1):
         out.append(f"  {idx}) {ln}")
     if cutaways:
-        out.append("• Thẻ minh họa xen kẽ:")
+        out.append("• Thẻ đồ họa kính mờ xen kẽ:")
         for c in cutaways:
             if isinstance(c, dict):
                 items_txt = " · ".join(c.get("items") or [])
                 out.append(f"  - [{c.get('tag', 'THẺ')}] {c.get('headline', '')}" + (f" ({items_txt})" if items_txt else ""))
-    out.append("")
-    out.append("👉 Anh nhắn “Duyệt” (hoặc “OK” / “Làm đi”) để em bắt đầu dựng khẩu hình MC & gửi MP4 ngay, hoặc nhắn điểm cần sửa nhé!")
     return "\n".join(out)
 
 
-def run_draft_only(brief: str, out_dir: Path) -> dict:
-    cfg = settings(brief)
+def format_storyboard_for_approval(storyboard: dict) -> str:
+    mode = storyboard.get("mode") or "ai_presenter"
+    header = (
+        "📝 KẾ HOẠCH HẬU KỲ VIDEO TỰ QUAY PRO — VIDEO NGƯỜI DẪN AI (Chờ anh duyệt 1 lần):"
+        if mode in ("self_recorded_speaker", "self_recorded_broll")
+        else "📝 KỊCH BẢN VIDEO NGƯỜI DẪN AI (Chờ anh duyệt 1 lần trước khi dựng):"
+    )
+    cta = (
+        "👉 Anh nhắn “Duyệt” (hoặc “OK” / “Làm đi”) để em bắt đầu hậu kỳ video tự quay chuẩn Studio Pro & gửi MP4 ngay, hoặc nhắn điểm cần sửa nhé!"
+        if mode in ("self_recorded_speaker", "self_recorded_broll")
+        else "👉 Anh nhắn “Duyệt” (hoặc “OK” / “Làm đi”) để em bắt đầu dựng khẩu hình MC & gửi MP4 ngay, hoặc nhắn điểm cần sửa nhé!"
+    )
+    return f"{header}\n{format_storyboard_body(storyboard)}\n\n{cta}"
+
+
+def run_draft_only(brief: str, out_dir: Path, *, source_clips: list[Path] | None = None) -> dict:
+    valid_clips = [Path(c).resolve() for c in (source_clips or []) if c and Path(c).is_file()]
     out_dir.mkdir(parents=True, exist_ok=True)
-    storyboard = repair_mojibake_tree(plan(cfg.key, cfg.brief, cfg.seconds, False))
-    storyboard["approved"] = False
     sb_path = out_dir / "storyboard.json"
+    if valid_clips and not wants_ai_presenter_replacement(brief):
+        key = configured_key()
+        secs = requested_seconds(brief or "Video tự quay", 18)
+        prepare_storyboard(sb_path, key, brief or "Hậu kỳ chuyên nghiệp video tự quay", secs, source_clips=valid_clips)
+        storyboard = repair_mojibake_tree(json.loads(sb_path.read_text(encoding="utf-8-sig")))
+        storyboard["sourceClips"] = [str(c) for c in valid_clips]
+    else:
+        cfg = settings(brief)
+        storyboard = repair_mojibake_tree(plan(cfg.key, cfg.brief, cfg.seconds, False))
+        storyboard["mode"] = "ai_presenter"
+    storyboard["approved"] = False
     edit.write_json(sb_path, storyboard)
     _write_mc_approval_marker(sb_path, storyboard["title"])
     return {
         "ok": True,
         "stage": "draft-ready",
         "approved": False,
+        "mode": storyboard.get("mode", "ai_presenter"),
         "title": storyboard["title"],
-        "target_seconds": cfg.seconds,
+        "target_seconds": storyboard.get("seconds"),
         "lines": storyboard["lines"],
+        "source_clips": storyboard.get("sourceClips", []),
         "storyboard_file": str(sb_path.resolve()),
         "formatted_script": format_storyboard_for_approval(storyboard),
     }
@@ -806,19 +1249,31 @@ def _cli_main() -> int:
     import shutil
     import uuid
     parser = argparse.ArgumentParser(description="MC Video CLI (Draft Approval, Pre-check & Headless Render)")
+    parser.add_argument("--find-recent-videos", action="store_true", help="List recent self-recorded videos staged from Telegram")
+    parser.add_argument("--source-videos", "--clips", dest="source_videos", nargs="*", default=None, help="User self-recorded video path(s) to prioritize")
     parser.add_argument("--draft", "--plan-only", dest="draft", action="store_true", help="Generate script storyboard only for 1-time user approval before rendering")
     parser.add_argument("--approved", action="store_true", help="Confirm user approved the script (1-time approval)")
     parser.add_argument("--precheck", action="store_true", help="Run fast storyboard + voice + cutaway card snapshot check before render")
     parser.add_argument("--render", action="store_true", help="Render full 1080x1920 MC Video MP4")
-    parser.add_argument("--brief", required=True, help="Vietnamese video brief")
+    parser.add_argument("--brief", default="", help="Vietnamese video brief")
     parser.add_argument("--storyboard-file", default="", help="Optional verified storyboard.json from --draft/--precheck")
     parser.add_argument("--out-dir", default="", help="Working/output directory for draft/precheck")
     parser.add_argument("--output-mp4", default="", help="Destination MP4 file for --render")
     args = parser.parse_args()
 
+    if args.find_recent_videos:
+        vids = discover_recent_telegram_videos()
+        print(json.dumps({"ok": True, "count": len(vids), "videos": vids}, ensure_ascii=False, indent=2), flush=True)
+        return 0
+
+    cli_clips = [Path(c).expanduser().resolve() for c in (args.source_videos or []) if str(c or "").strip() and Path(c).expanduser().is_file()]
+    if not args.brief and not cli_clips:
+        parser.error("--brief is required unless --source-videos or --find-recent-videos is provided")
+    eff_brief = args.brief or "Hậu kỳ chuyên nghiệp video tự quay"
+
     target_dir = Path(args.out_dir).resolve() if args.out_dir else (edit.HERE / "working" / f"precheck-{uuid.uuid4().hex[:8]}")
     if args.draft:
-        rep = run_draft_only(args.brief, target_dir)
+        rep = run_draft_only(eff_brief, target_dir, source_clips=cli_clips)
         print(json.dumps(rep, ensure_ascii=False, indent=2), flush=True)
         return 0
 
@@ -826,10 +1281,12 @@ def _cli_main() -> int:
     sb_file = Path(args.storyboard_file).resolve() if args.storyboard_file else (target_dir / "storyboard.json")
     if sb_file.is_file():
         existing_sb = repair_mojibake_tree(json.loads(sb_file.read_text(encoding="utf-8-sig")))
+        if not cli_clips and isinstance(existing_sb.get("sourceClips"), list):
+            cli_clips = [Path(c).resolve() for c in existing_sb["sourceClips"] if Path(c).is_file()]
 
     is_approved = bool(args.approved or (existing_sb and existing_sb.get("approved") is True) or os.environ.get("MC_VIDEO_AUTO_APPROVE") == "1")
     if (args.precheck or args.render) and not is_approved:
-        draft_rep = run_draft_only(args.brief, target_dir) if not existing_sb else {
+        draft_rep = run_draft_only(eff_brief, target_dir, source_clips=cli_clips) if not existing_sb else {
             "storyboard_file": str(sb_file),
             "formatted_script": format_storyboard_for_approval(existing_sb),
         }
@@ -861,18 +1318,38 @@ def _cli_main() -> int:
     _clear_mc_approval_marker()
 
     if args.precheck:
-        rep = run_precheck(args.brief, target_dir, storyboard_override=existing_sb)
+        if cli_clips and (not existing_sb or existing_sb.get("mode") == "self_recorded_speaker") and not wants_ai_presenter_replacement(eff_brief):
+            sb_ready = existing_sb or run_draft_only(eff_brief, target_dir, source_clips=cli_clips)
+            print(json.dumps({
+                "ok": True,
+                "stage": "precheck-ready",
+                "mode": "self_recorded_speaker",
+                "title": (existing_sb or sb_ready).get("title", "Video tự quay"),
+                "source_clips": [str(c) for c in cli_clips],
+                "storyboard_file": str(sb_file),
+                "warnings": [],
+            }, ensure_ascii=False, indent=2), flush=True)
+            return 0
+        rep = run_precheck(eff_brief, target_dir, storyboard_override=existing_sb)
         print(json.dumps(rep, ensure_ascii=False, indent=2), flush=True)
         return 0
 
     if args.render:
-        cfg = settings(args.brief)
         sb = existing_sb
         jobs_dir = edit.HERE / "jobs"
         jobs_dir.mkdir(parents=True, exist_ok=True)
         job_id = uuid.uuid4().hex
         dest_proj = jobs_dir / job_id
-        build(dest_proj, cfg, None, lambda st: print(f"[stage] {st}", file=sys.stderr, flush=True), storyboard=sb)
+        stage_cb = lambda st: print(f"[stage] {st}", file=sys.stderr, flush=True)
+        if cli_clips and not wants_ai_presenter_replacement(eff_brief):
+            if sb and sb.get("mode") == "self_recorded_broll":
+                cfg = settings(eff_brief)
+                build(dest_proj, cfg, cli_clips[0], stage_cb, storyboard=sb, extra_clips=cli_clips[1:])
+            else:
+                build_original(dest_proj, cli_clips[0], eff_brief, stage_cb, extra_clips=cli_clips[1:], storyboard=sb)
+        else:
+            cfg = settings(eff_brief)
+            build(dest_proj, cfg, None, stage_cb, storyboard=sb)
         rendered_mp4 = dest_proj / "export.mp4"
         final_mp4 = Path(args.output_mp4).resolve() if args.output_mp4 else rendered_mp4
         if final_mp4 != rendered_mp4:
@@ -882,6 +1359,7 @@ def _cli_main() -> int:
         print(json.dumps({
             "ok": True,
             "job_id": job_id,
+            "mode": (sb or {}).get("mode", "self_recorded_speaker" if cli_clips else "ai_presenter"),
             "mp4_path": str(final_mp4),
             "project_dir": str(dest_proj),
             "duration_seconds": round(dur, 2),
