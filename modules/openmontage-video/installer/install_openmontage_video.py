@@ -41,6 +41,43 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 
+def _prepend_emtroly_toolchain_path() -> None:
+    extra_dirs: list[Path] = []
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if os.name == "nt" and local_app:
+        dep_base = Path(local_app) / "MemberInstaller" / "dependencies"
+        if dep_base.is_dir():
+            for d in sorted(dep_base.iterdir(), reverse=True):
+                if not d.is_dir():
+                    continue
+                if d.name.startswith(("node-v", "python")):
+                    extra_dirs.append(d)
+                elif d.name.startswith("ffmpeg-") and (d / "bin").is_dir():
+                    extra_dirs.append(d / "bin")
+    else:
+        unix_dep = Path.home() / ".local" / "share" / "installer_emtroly" / "dependencies"
+        if unix_dep.is_dir():
+            for d in sorted(unix_dep.iterdir(), reverse=True):
+                if not d.is_dir():
+                    continue
+                extra_dirs.append(d / "bin" if (d / "bin").is_dir() else d)
+        for sys_dir in (Path.home() / ".local/bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")):
+            if sys_dir.is_dir():
+                extra_dirs.append(sys_dir)
+
+    cur_parts = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    normal = [p for p in cur_parts if "windowsapps" not in p.lower()]
+    winapps = [p for p in cur_parts if "windowsapps" in p.lower()]
+    merged: list[str] = []
+    seen: set[str] = set()
+    for item in [str(p) for p in extra_dirs] + normal + winapps:
+        key = item.lower() if os.name == "nt" else item
+        if item and key not in seen:
+            seen.add(key)
+            merged.append(item)
+    os.environ["PATH"] = os.pathsep.join(merged)
+
+
 def app_root() -> Path:
     local_app = os.environ.get("LOCALAPPDATA", "").strip()
     if local_app:
@@ -109,7 +146,10 @@ def fetch_latest_upstream(lock: dict) -> dict:
                 }
 
     branch = str(lock.get("source_branch") or "main").strip() or "main"
-    commit_data = _http_json(GITHUB_COMMIT_URL_TMPL.format(branch=branch))
+    try:
+        commit_data = _http_json(GITHUB_COMMIT_URL_TMPL.format(branch=branch))
+    except Exception:
+        return dict(lock)
     if not isinstance(commit_data, dict):
         raise RuntimeError("Không đọc được thông tin commit mới nhất từ GitHub OpenMontage.")
     sha = str(commit_data.get("sha") or "").strip().lower()
@@ -253,6 +293,32 @@ def stage_source_into_target(lock: dict, target: Path, allow_local_override: boo
 
 
 def find_compatible_python() -> str:
+    _prepend_emtroly_toolchain_path()
+    direct_paths: list[Path] = []
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if os.name == "nt" and local_app:
+        dep_base = Path(local_app) / "MemberInstaller" / "dependencies"
+        direct_paths.extend([
+            dep_base / "python312" / "python.exe",
+            dep_base / "python313" / "python.exe",
+            Path(local_app) / "Programs" / "Python" / "Python312" / "python.exe",
+            Path(local_app) / "Programs" / "Python" / "Python313" / "python.exe",
+        ])
+    else:
+        unix_dep = Path.home() / ".local" / "share" / "installer_emtroly" / "dependencies"
+        if unix_dep.is_dir():
+            for d in sorted(unix_dep.glob("python*"), reverse=True):
+                direct_paths.extend([d / "bin" / "python3.12", d / "bin" / "python3"])
+
+    for cand in direct_paths:
+        if cand.is_file() and "windowsapps" not in str(cand).lower():
+            try:
+                res = subprocess.run([str(cand), "-c", "import sqlite3,sys; sys.exit(0 if sys.version_info >= (3,10) else 1)"], capture_output=True, timeout=15)
+                if res.returncode == 0:
+                    return str(cand)
+            except (OSError, subprocess.SubprocessError):
+                continue
+
     candidates: list[list[str]] = []
     if os.name == "nt":
         candidates.extend([
@@ -269,10 +335,11 @@ def find_compatible_python() -> str:
         except (OSError, subprocess.SubprocessError):
             continue
         path = result.stdout.strip()
-        if result.returncode == 0 and path and Path(path).is_file():
+        if result.returncode == 0 and path and "windowsapps" not in path.lower() and Path(path).is_file():
             return path
-    if sys.version_info >= (3, 10) and Path(sys.executable).is_file():
-        return str(Path(sys.executable))
+    if not getattr(sys, "frozen", False) and sys.version_info >= (3, 10) and Path(sys.executable).is_file():
+        if "windowsapps" not in sys.executable.lower():
+            return str(Path(sys.executable))
     raise RuntimeError("OpenMontageInc Video cần Python 3.10 trở lên.")
 
 
@@ -281,6 +348,7 @@ def venv_python_path(target: Path) -> Path:
 
 
 def install_dependencies(target: Path) -> None:
+    _prepend_emtroly_toolchain_path()
     if os.environ.get("OPENMONTAGE_SKIP_DEPENDENCIES", "").strip() == "1":
         print("Bỏ qua cài dependency vì OPENMONTAGE_SKIP_DEPENDENCIES=1.", flush=True)
         return
@@ -399,6 +467,29 @@ def register_openclaw_plugin(target: Path) -> None:
             tmp.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             os.replace(tmp, resolved_cfg)
             print(f"Đã đăng ký plugin Telegram openmontage-video trong {resolved_cfg} (backup: {backup.name})", flush=True)
+            _restart_openclaw_gateway_soft(resolved_cfg.parent)
+
+
+def _restart_openclaw_gateway_soft(oc_root: Path) -> None:
+    if os.environ.get("OPENMONTAGE_SKIP_DEPENDENCIES", "").strip() == "1":
+        return
+    no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        if os.name == "nt":
+            inst_ps1 = oc_root / "openclaw-instance.ps1"
+            ps_exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+            if inst_ps1.is_file() and ps_exe.is_file():
+                subprocess.run(
+                    [str(ps_exe), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", str(inst_ps1), "gateway", "restart"],
+                    cwd=str(oc_root), stdin=subprocess.DEVNULL, capture_output=True, timeout=90, creationflags=no_win, check=False,
+                )
+                return
+        oc_bin = shutil.which("openclaw") or str(Path.home() / ".local/bin/openclaw")
+        if oc_bin and Path(oc_bin).is_file():
+            env = dict(os.environ, OPENCLAW_STATE_DIR=str(oc_root), OPENCLAW_CONFIG_PATH=str(oc_root / "openclaw.json"))
+            subprocess.run([oc_bin, "gateway", "restart"], cwd=str(oc_root), env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=90, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def sync_openclaw_skill() -> None:
@@ -450,15 +541,19 @@ def open_backlot(target: Path, port: int = 4750) -> None:
     runner = str(py_bin) if py_bin.is_file() else sys.executable
     env = os.environ.copy()
     env["BACKLOT_PORT"] = str(port)
+    kwargs = {
+        "cwd": str(target),
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+    else:
+        kwargs["start_new_session"] = True
     try:
-        subprocess.run(
-            [runner, "-m", "backlot", "open"],
-            cwd=str(target),
-            env=env,
-            stdin=subprocess.DEVNULL,
-            timeout=25,
-            check=False,
-        )
+        subprocess.Popen([runner, "-m", "backlot", "open"], **kwargs)
     except Exception as exc:
         print(f"Không thể mở tự động Backlot ({exc}). Có thể mở thủ công tại http://127.0.0.1:{port}/", flush=True)
 

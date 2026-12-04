@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 
+import python_exec
 import store_env
 
 
@@ -752,7 +753,8 @@ def main():
         ]
         if re.fullmatch(r"[1-9][0-9]*", owner_target):
             cmd.extend(["--owner-id", owner_target])
-        qr_proc = subprocess.Popen(cmd, cwd=str(inst_root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        qr_env = python_exec.restore_library_path(os.environ.copy())
+        qr_proc = subprocess.Popen(cmd, cwd=str(inst_root), env=qr_env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         def _watch_qr(local_dir: Path, st_path: Path, img_path: Path, proc_ref: subprocess.Popen):
             while proc_ref.poll() is None and local_dir.exists():
@@ -993,6 +995,7 @@ def main():
                     str(workspace),
                     "-",
                 ]
+                env = python_exec.restore_library_path(os.environ.copy())
                 codex_proc = subprocess.Popen(
                     cmd,
                     cwd=str(workspace),
@@ -1500,9 +1503,13 @@ def main():
                 "openclaw": "openclaw",
             }
             return bool(comps) and all(st_map.get(key_map.get(c, ""), {}).get("installed") for c in comps)
-        if act_type == "zalo-plugin":
+        if act_type in ("zalo-plugin",):
             inst_root = find_installed_instance_root(variables["member"].get().strip() or "emtroly")
             return bool(inst_root and (inst_root / "workspace/skills/telegram-zalo-owner-login/SKILL.md").is_file())
+        if act_type == "video-factory":
+            inst_root = find_installed_instance_root(variables["member"].get().strip() or "emtroly")
+            if inst_root and (inst_root / "video-factory/make_reel.py").is_file():
+                return True
         detect_path = (app_item.get("unix_detect_path") or app_item.get("detect_path") or "").strip()
         if detect_path:
             dp_norm = detect_path.replace("%USERPROFILE%", str(Path.home())).replace("\\", "/")
@@ -1513,6 +1520,39 @@ def main():
             return True
         return False
 
+    def _resolve_unix_store_python() -> list[str]:
+        dep_root = Path.home() / ".local/share/installer_emtroly/dependencies"
+        if dep_root.is_dir():
+            for d in sorted(dep_root.glob("python*"), reverse=True):
+                for py_cand in (d / "bin/python3.12", d / "bin/python3"):
+                    if py_cand.is_file():
+                        return [str(py_cand)]
+        if not getattr(sys, "frozen", False) and Path(sys.executable).is_file():
+            return [str(sys.executable)]
+        for sys_py in ("python3.12", "python3"):
+            found = shutil.which(sys_py)
+            if found:
+                return [found]
+        return python_exec.command("")[:-1]
+
+    def _build_unix_store_env(extra_pythonpath: str = "") -> dict[str, str]:
+        env_copy = python_exec.restore_library_path(os.environ.copy())
+        dep_root = Path.home() / ".local/share/installer_emtroly/dependencies"
+        extra_bins: list[str] = []
+        if dep_root.is_dir():
+            for d in sorted(dep_root.iterdir(), reverse=True):
+                if d.is_dir():
+                    extra_bins.append(str(d / "bin" if (d / "bin").is_dir() else d))
+        for p in (Path.home() / ".local/bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")):
+            if p.is_dir():
+                extra_bins.append(str(p))
+        cur_path = env_copy.get("PATH", "")
+        env_copy["PATH"] = os.pathsep.join([*extra_bins, *([cur_path] if cur_path else [])])
+        env_copy["PYTHONUTF8"] = "1"
+        if extra_pythonpath:
+            env_copy["PYTHONPATH"] = extra_pythonpath
+        return env_copy
+
     def invoke_store_app(app_item, installed, force_reinstall=False):
         act_type = (app_item.get("action_type") or "coming_soon").strip().lower()
         if act_type == "coming_soon":
@@ -1522,12 +1562,31 @@ def main():
             )
             return
         if installed and not force_reinstall:
+            if app_item.get("open_view") in ("store-env", "social-publisher"):
+                open_store_env_editor(app_item)
+                return
             if app_item.get("open_view") == "codex":
                 notebook.select(tab_codex)
                 return
             if act_type == "zalo-plugin":
                 notebook.select(tab_zalo_qr)
                 return
+        if act_type == "video-factory":
+            vf_gui = source / "modules/video-factory-member/installer/app_gui.py"
+            if vf_gui.is_file():
+                py_prefix = _resolve_unix_store_python()
+                env_vf = _build_unix_store_env(str(vf_gui.parent))
+                if py_prefix == [sys.executable] and getattr(sys, "frozen", False):
+                    cmd_vf = python_exec.command(vf_gui)
+                else:
+                    cmd_vf = [*py_prefix, str(vf_gui)]
+                subprocess.Popen(cmd_vf, cwd=str(vf_gui.parent), env=env_vf)
+            else:
+                messagebox.showinfo(
+                    "Xưởng Video AI",
+                    "Hãy cấu hình API Key (.env) của Xưởng Video AI tại nút 'API Key & URL' bên cạnh.",
+                )
+            return
         if act_type == "modular":
             comps = [c for c in (app_item.get("components") or []) if c]
             if comps:
@@ -1542,15 +1601,59 @@ def main():
             rel_script = (app_item.get("unix_script") or app_item.get("install_script") or "").strip().replace("\\", "/")
             script_path = source / rel_script if rel_script else None
             if script_path and script_path.is_file():
-                env_copy = os.environ.copy()
-                env_copy["PYTHONPATH"] = str(script_path.parent)
-                command = [sys.executable, str(script_path)]
-                supports_gh_update = app_item.get("id") in ("mc-video", "openmontage-video") or bool(app_item.get("update_source_repo"))
+                env_copy = _build_unix_store_env(str(script_path.parent))
+                supports_gh_update = app_item.get("id") in ("mc-video", "openmontage-video", "social-auto-publisher") or bool(app_item.get("update_source_repo"))
+                extra_args: list[str] = []
+                is_open_only = installed and not force_reinstall and app_item.get("id") == "openmontage-video"
                 if installed and force_reinstall and supports_gh_update:
-                    command.append("--update")
-                elif installed and not force_reinstall and app_item.get("id") == "openmontage-video":
-                    command.append("--open-only")
-                subprocess.Popen(command, cwd=str(script_path.parent.parent), env=env_copy)
+                    extra_args.append("--update")
+                elif is_open_only:
+                    extra_args.append("--open-only")
+
+                py_prefix = _resolve_unix_store_python()
+                if py_prefix == [sys.executable] and getattr(sys, "frozen", False):
+                    command = python_exec.command(script_path, *extra_args)
+                else:
+                    command = [*py_prefix, str(script_path), *extra_args]
+
+                if is_open_only:
+                    subprocess.Popen(command, cwd=str(script_path.parent.parent), env=env_copy)
+                    return
+
+                app_title = app_item.get("name", "Ứng dụng")
+
+                def _run_store_script_bg():
+                    try:
+                        proc = subprocess.run(
+                            command,
+                            cwd=str(script_path.parent.parent),
+                            env=env_copy,
+                            stdin=subprocess.DEVNULL,
+                            capture_output=True,
+                            text=True,
+                            encoding="utf-8",
+                            errors="replace",
+                            timeout=1800,
+                        )
+                        ok = proc.returncode == 0
+                        detail = (proc.stderr or proc.stdout or "").strip()[-700:]
+                    except Exception as exc:
+                        ok = False
+                        detail = str(exc)
+
+                    def _on_done():
+                        refresh_store_view()
+                        if ok:
+                            messagebox.showinfo(f"{app_title} · Hoàn tất", f"✓ Đã cài đặt / cập nhật hoàn tất {app_title}!")
+                            if app_item.get("open_view") in ("store-env", "social-publisher") and not force_reinstall:
+                                open_store_env_editor(app_item)
+                        else:
+                            messagebox.showerror(f"Lỗi cài đặt {app_title}", f"Không thể hoàn tất {app_title}:\n\n{detail}")
+
+                    window.after(0, _on_done)
+
+                threading.Thread(target=_run_store_script_bg, daemon=True).start()
+                messagebox.showinfo(app_title, f"Đang cài đặt/cập nhật {app_title} ở chế độ nền. Hệ thống sẽ thông báo ngay khi hoàn tất!")
             else:
                 messagebox.showerror("Không tìm thấy module", f"Không tìm thấy tệp khởi chạy: {rel_script}")
 
@@ -1914,6 +2017,10 @@ def main():
                     qr_canvas_lbl.configure(image="", text="✓ ĐÃ KẾT NỐI ZALO\nTRỰC TUYẾN!", fg="#065F46", bg="#ECFDF5")
                     stop_qr_session()
                     messagebox.showinfo("Đăng nhập Zalo thành công", "Em Trợ Lý đã kết nối Zalo cá nhân thành công!")
+            elif qkind == "done":
+                if qval not in (0, None) and qr_photo_ref["mtime"] == 0.0:
+                    qr_canvas_lbl.configure(image="", text="Chưa tạo được mã QR\nBấm Tạo lại để thử")
+                    qr_status_var.set("Không tạo được mã QR Zalo (hãy kiểm tra Gateway đang chạy rồi bấm Tạo & Gửi mã QR Zalo).")
 
         while True:
             try:

@@ -42,6 +42,52 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 
+def _prepend_emtroly_toolchain_path() -> None:
+    extra_dirs: list[Path] = []
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if os.name == "nt" and local_app:
+        dep_base = Path(local_app) / "MemberInstaller" / "dependencies"
+        if dep_base.is_dir():
+            for d in sorted(dep_base.iterdir(), reverse=True):
+                if not d.is_dir():
+                    continue
+                if d.name.startswith(("node-v", "python")):
+                    extra_dirs.append(d)
+                elif d.name.startswith("ffmpeg-") and (d / "bin").is_dir():
+                    extra_dirs.append(d / "bin")
+    else:
+        unix_dep = Path.home() / ".local" / "share" / "installer_emtroly" / "dependencies"
+        if unix_dep.is_dir():
+            for d in sorted(unix_dep.iterdir(), reverse=True):
+                if not d.is_dir():
+                    continue
+                extra_dirs.append(d / "bin" if (d / "bin").is_dir() else d)
+        for sys_dir in (Path.home() / ".local/bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")):
+            if sys_dir.is_dir():
+                extra_dirs.append(sys_dir)
+
+    cur_parts = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    normal = [p for p in cur_parts if "windowsapps" not in p.lower()]
+    winapps = [p for p in cur_parts if "windowsapps" in p.lower()]
+    merged: list[str] = []
+    seen: set[str] = set()
+    for item in [str(p) for p in extra_dirs] + normal + winapps:
+        key = item.lower() if os.name == "nt" else item
+        if item and key not in seen:
+            seen.add(key)
+            merged.append(item)
+    os.environ["PATH"] = os.pathsep.join(merged)
+
+
+def _win_fs_path(path: Path) -> str:
+    resolved = str(path.resolve())
+    if os.name != "nt" or resolved.startswith("\\\\?\\"):
+        return resolved
+    if resolved.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + resolved[2:]
+    return "\\\\?\\" + resolved
+
+
 def app_root() -> Path:
     local_app = os.environ.get("LOCALAPPDATA", "").strip()
     if local_app:
@@ -74,13 +120,16 @@ def _version_key(raw: str) -> tuple[int, ...]:
 
 
 def fetch_latest_release(lock: dict) -> dict:
-    """Find the newest MC Video release or source snapshot in VideoAI."""
+    """Find the newest MC Video release or source snapshot in VideoAI (gracefully falls back to lock on rate-limit)."""
     request = urllib.request.Request(
         GITHUB_RELEASES_URL,
         headers={"Accept": "application/vnd.github+json", "User-Agent": "EmTroLy-MCVideo/1.0"},
     )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        releases = json.load(response)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            releases = json.load(response)
+    except Exception:
+        return dict(lock)
     candidates = []
     for release in releases if isinstance(releases, list) else []:
         tag = str(release.get("tag_name") or "").strip()
@@ -200,7 +249,12 @@ def download_source(lock: dict, temp_root: Path) -> Path:
             target = (extract_root / item.filename).resolve()
             if not target.is_relative_to(extract_root.resolve()):
                 raise RuntimeError("Archive MC Video chứa đường dẫn không an toàn.")
-            bundle.extract(item, extract_root)
+            if item.is_dir() or item.filename.endswith("/"):
+                os.makedirs(_win_fs_path(target), exist_ok=True)
+            else:
+                os.makedirs(_win_fs_path(target.parent), exist_ok=True)
+                with bundle.open(item, "r") as src_fp, open(_win_fs_path(target), "wb") as dst_fp:
+                    shutil.copyfileobj(src_fp, dst_fp)
     candidates = [p for p in extract_root.iterdir() if p.is_dir()]
     for candidate in candidates:
         if (candidate / "raw-editor" / "server.py").is_file():
@@ -259,25 +313,59 @@ def ignore_runtime(_path: str, names: list[str]) -> set[str]:
 
 
 def find_python312() -> str:
+    _prepend_emtroly_toolchain_path()
+    direct_paths: list[Path] = []
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if os.name == "nt" and local_app:
+        dep_base = Path(local_app) / "MemberInstaller" / "dependencies"
+        direct_paths.extend([
+            dep_base / "python312" / "python.exe",
+            Path(local_app) / "Programs" / "Python" / "Python312" / "python.exe",
+            Path(r"C:\Program Files\Python312\python.exe"),
+            dep_base / "python313" / "python.exe",
+            Path(local_app) / "Programs" / "Python" / "Python313" / "python.exe",
+        ])
+    else:
+        unix_dep = Path.home() / ".local" / "share" / "installer_emtroly" / "dependencies"
+        if unix_dep.is_dir():
+            for d in sorted(unix_dep.glob("python*"), reverse=True):
+                direct_paths.extend([d / "bin" / "python3.12", d / "bin" / "python3"])
+
+    for cand in direct_paths:
+        if cand.is_file() and "windowsapps" not in str(cand).lower():
+            try:
+                res = subprocess.run([str(cand), "-c", "import sqlite3,sys; sys.exit(0 if sys.version_info >= (3,11) else 1)"], capture_output=True, timeout=15)
+                if res.returncode == 0:
+                    return str(cand)
+            except (OSError, subprocess.SubprocessError):
+                continue
+
     candidates: list[list[str]] = []
     if os.name == "nt":
-        candidates.append(["py", "-3.12", "-c", "import sys; print(sys.executable)"])
-    candidates.extend([["python3.12", "-c", "import sys; print(sys.executable)"]])
+        candidates.extend([
+            ["py", "-3.12", "-c", "import sys; print(sys.executable)"],
+            ["py", "-3", "-c", "import sys; assert sys.version_info >= (3, 11); print(sys.executable)"],
+        ])
+    candidates.extend([
+        ["python3.12", "-c", "import sys; print(sys.executable)"],
+        ["python3", "-c", "import sys; assert sys.version_info >= (3, 11); print(sys.executable)"],
+    ])
     for command in candidates:
         try:
             result = subprocess.run(command, capture_output=True, text=True, timeout=15)
         except (OSError, subprocess.SubprocessError):
             continue
         path = result.stdout.strip()
-        if result.returncode == 0 and path and Path(path).is_file():
+        if result.returncode == 0 and path and "windowsapps" not in path.lower() and Path(path).is_file():
             return path
     current = Path(sys.executable)
-    if sys.version_info[:2] == (3, 12):
+    if not getattr(sys, "frozen", False) and sys.version_info >= (3, 11) and "windowsapps" not in str(current).lower():
         return str(current)
-    raise RuntimeError("MC Video cần Python 3.12. Hãy cài Python 3.12 rồi thử lại.")
+    raise RuntimeError("MC Video cần Python 3.11 trở lên. Hãy cài Em Trợ Lý hoặc Python 3.12 rồi thử lại.")
 
 
 def install_dependencies(raw_editor: Path) -> None:
+    _prepend_emtroly_toolchain_path()
     if os.environ.get("MC_VIDEO_SKIP_DEPENDENCIES", "").strip() == "1":
         print("Bỏ qua cài dependency vì MC_VIDEO_SKIP_DEPENDENCIES=1.", flush=True)
         return
@@ -291,11 +379,11 @@ def install_dependencies(raw_editor: Path) -> None:
     if requirements.is_file():
         run([str(python), "-m", "pip", "install", "-r", str(requirements)], cwd=raw_editor)
     node_modules = raw_editor / "node_modules" / "hyperframes" / "dist" / "cli.js"
+    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm") or shutil.which("npm") or ("npm.cmd" if os.name == "nt" else "npm")
+    node = shutil.which("node.exe" if os.name == "nt" else "node") or shutil.which("node") or ("node.exe" if os.name == "nt" else "node")
     if not node_modules.is_file():
-        npm = "npm.cmd" if os.name == "nt" else "npm"
         run([npm, "ci", "--no-audit", "--no-fund"], cwd=raw_editor)
     browser_cli = raw_editor / "node_modules" / "hyperframes" / "dist" / "cli.js"
-    node = "node.exe" if os.name == "nt" else "node"
     if browser_cli.is_file():
         run([node, str(browser_cli), "browser", "ensure"], cwd=raw_editor, timeout=600)
 
@@ -392,6 +480,29 @@ def merge_plugin_config(config_path: Path, target: Path, lock: dict) -> None:
     temporary.replace(config_path)
     print(f"Đã đăng ký plugin MC Video, backup tại {backup}", flush=True)
     sync_openclaw_skill(config_path)
+    _restart_openclaw_gateway_soft(config_path.parent)
+
+
+def _restart_openclaw_gateway_soft(oc_root: Path) -> None:
+    if os.environ.get("MC_VIDEO_SKIP_DEPENDENCIES", "").strip() == "1":
+        return
+    no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        if os.name == "nt":
+            inst_ps1 = oc_root / "openclaw-instance.ps1"
+            ps_exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+            if inst_ps1.is_file() and ps_exe.is_file():
+                subprocess.run(
+                    [str(ps_exe), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", str(inst_ps1), "gateway", "restart"],
+                    cwd=str(oc_root), stdin=subprocess.DEVNULL, capture_output=True, timeout=90, creationflags=no_win, check=False,
+                )
+                return
+        oc_bin = shutil.which("openclaw") or str(Path.home() / ".local/bin/openclaw")
+        if oc_bin and Path(oc_bin).is_file():
+            env = dict(os.environ, OPENCLAW_STATE_DIR=str(oc_root), OPENCLAW_CONFIG_PATH=str(oc_root / "openclaw.json"))
+            subprocess.run([oc_bin, "gateway", "restart"], cwd=str(oc_root), env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=90, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def start_editor(raw_editor: Path) -> None:

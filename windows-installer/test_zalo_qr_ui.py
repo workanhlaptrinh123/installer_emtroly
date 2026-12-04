@@ -342,5 +342,81 @@ class LatestModelsValidationTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
 
+class SmoothZeroErrorRegressionTests(unittest.TestCase):
+    @unittest.skipUnless(SHELL and os.name == "nt", "Requires Windows PowerShell")
+    def test_expired_zalo_status_clears_stale_credentials_lockout(self):
+        with tempfile.TemporaryDirectory(prefix="emtroly-zalo-expired-") as temporary:
+            temp = Path(temporary)
+            oc_root = temp / "openclaw"
+            (oc_root / "credentials/zalouser").mkdir(parents=True)
+            (oc_root / "credentials/zalouser/old-session.json").write_text("{}", encoding="utf-8")
+            (oc_root / "state").mkdir(parents=True)
+            (oc_root / "state/emtroly-zalo-status.json").write_text(
+                json.dumps({"linked": False, "connected": False, "running": False}),
+                encoding="utf-8",
+            )
+            (oc_root / "openclaw.json").write_text(
+                json.dumps({"commands": {"ownerAllowFrom": ["telegram:123456789"]}, "gateway": {"port": 19789}}),
+                encoding="utf-8",
+            )
+            probe = temp / "probe-expired.ps1"
+            manage_ps1 = ROOT / "windows-installer/manage-instance.ps1"
+            helpers_ps1 = ROOT / "windows-installer/wizard-helpers.ps1"
+            probe.write_text(
+                f'$env:USERPROFILE = "{temp}"\n'
+                f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{manage_ps1}", [Text.Encoding]::UTF8)))\n'
+                f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{helpers_ps1}", [Text.Encoding]::UTF8)))\n'
+                "$d = Get-EmTroLyLiveDashboardStatus\n"
+                "if ($d.ZaloLinked -or $d.ZaloConnected) { throw 'stale-zalo-lockout-not-cleared' }\n",
+                encoding="utf-8-sig",
+            )
+            res = subprocess.run(
+                [SHELL, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(probe)],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_social_auto_publisher_installer_syncs_skills_and_catalog_detects_installed(self):
+        installer_py = ROOT / "modules/social-auto-publisher/installer/install_social_publisher.py"
+        with tempfile.TemporaryDirectory(prefix="emtroly-social-pub-") as temporary:
+            temp = Path(temporary)
+            home = temp / "home"
+            local_app = temp / "local"
+            oc_root = home / "openclaw"
+            (oc_root / "workspace").mkdir(parents=True)
+            (oc_root / "openclaw.json").write_text(
+                json.dumps({"commands": {"ownerAllowFrom": ["telegram:123456789"]}}),
+                encoding="utf-8",
+            )
+            env = {
+                **os.environ,
+                "USERPROFILE": str(home),
+                "HOME": str(home),
+                "LOCALAPPDATA": str(local_app),
+                "OPENCLAW_CONFIG_PATH": str(oc_root / "openclaw.json"),
+            }
+            res = subprocess.run(
+                [sys.executable, str(installer_py), "--no-restart"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            for skill_name in (
+                "core-social-publishing",
+                "facebook-youtube-auto-publisher",
+                "tiktok-auto-publisher",
+            ):
+                self.assertTrue((oc_root / "workspace/skills" / skill_name / "SKILL.md").is_file())
+            if os.name == "nt":
+                rt_meta = local_app / "EmTroLy/Apps/social-auto-publisher/social-auto-publisher.runtime.json"
+            else:
+                rt_meta = home / ".local/share/installer_emtroly/apps/social-auto-publisher/social-auto-publisher.runtime.json"
+            self.assertTrue(rt_meta.is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

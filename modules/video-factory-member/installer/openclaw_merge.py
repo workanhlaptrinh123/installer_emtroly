@@ -101,7 +101,10 @@ def _apply_global_owner_access(cfg: dict, owner_ids: list[str], group_ids: list[
         account_exec["approvers"] = list(owners)
         account_exec.setdefault("enabled", "auto")
         account_exec["target"] = "dm"
-        account["groupAllowFrom"] = list(group_ids)
+        if group_ids:
+            account["groupAllowFrom"] = list(group_ids)
+        else:
+            account.setdefault("groupAllowFrom", [])
         account["groupPolicy"] = "allowlist"
         _apply_telegram_no_mention_groups(account, group_ids)
 

@@ -178,6 +178,7 @@ def resolve_codex_credentials(om_root: Path) -> tuple[str, str]:
     if not api_key:
         for secret_file in (
             Path.home() / "openclaw" / "member-provider.secret",
+            *[p / "member-provider.secret" for p in sorted(Path.home().glob(".openclaw-member-*"))],
             Path.home() / ".openclaw" / "member-provider.secret",
         ):
             if secret_file.is_file():
@@ -200,6 +201,7 @@ def resolve_piper_quang_huy_model(om_root: Path) -> Path:
     search_dirs = [
         om_root / "models" / "piper",
         home / "openclaw" / "media" / "piper",
+        *[p / "media" / "piper" for p in sorted(home.glob(".openclaw-member-*"))],
         home / ".openclaw" / "media" / "piper",
     ]
     if local_app:
@@ -571,13 +573,59 @@ def generate_hero_image(om_root: Path, prompt: str, aspect: str, dest_jpg: Path)
         return False
 
 
+def _resolve_media_bin(name: str) -> str:
+    found = shutil.which(name)
+    if found:
+        return found
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    dirs: list[Path] = []
+    if os.name == "nt" and local_app:
+        deps = Path(local_app) / "MemberInstaller" / "dependencies"
+        if deps.is_dir():
+            dirs.extend(sorted(deps.glob("ffmpeg-*/bin"), reverse=True))
+    else:
+        unix_deps = Path.home() / ".local" / "share" / "installer_emtroly" / "dependencies"
+        if unix_deps.is_dir():
+            for d in sorted(unix_deps.glob("ffmpeg*"), reverse=True):
+                dirs.append(d / "bin" if (d / "bin").is_dir() else d)
+        dirs.extend([Path.home() / ".local/bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")])
+    names = [f"{name}.exe", name] if os.name == "nt" else [name]
+    for d in dirs:
+        for exe in names:
+            cand = d / exe
+            if cand.is_file():
+                return str(cand)
+    return name
+
+
 def probe_duration(path: Path) -> float:
-    out = subprocess.check_output(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
+    ffprobe_bin = shutil.which("ffprobe") or _resolve_media_bin("ffprobe")
+    if Path(ffprobe_bin).is_file() or shutil.which(ffprobe_bin):
+        try:
+            out = subprocess.check_output(
+                [ffprobe_bin, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
+                text=True,
+                stdin=subprocess.DEVNULL,
+            ).strip()
+            return float(out)
+        except Exception:
+            pass
+    ffmpeg_bin = _resolve_media_bin("ffmpeg")
+    probe = subprocess.run(
+        [ffmpeg_bin, "-hide_banner", "-i", str(path)],
+        capture_output=True,
         text=True,
         stdin=subprocess.DEVNULL,
-    ).strip()
-    return float(out)
+        timeout=30,
+    )
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", probe.stderr or "")
+    if m:
+        return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    if str(path).lower().endswith(".wav"):
+        import wave
+        with wave.open(str(path), "rb") as wf:
+            return wf.getnframes() / float(wf.getframerate() or 1)
+    raise RuntimeError(f"Không đọc được thời lượng tệp âm thanh/video: {path}")
 
 
 def _build_word_tokens(text: str, start_sec: float, end_sec: float) -> list[dict]:

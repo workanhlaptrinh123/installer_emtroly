@@ -29,12 +29,41 @@ function Install-EmTroLyWindows {
 
   Write-Host '==> Dang kiem tra phien ban moi nhat cua Em Tro Ly tren GitHub...' -ForegroundColor Cyan
   $headers = @{ 'User-Agent' = 'AnhLapTrinh-EmTroLy-WindowsBootstrap/1.0'; 'Accept' = 'application/vnd.github+json' }
-  $release = Invoke-RestMethod -UseBasicParsing -Uri $apiUrl -Headers $headers -TimeoutSec 30
+  $tagResolved = ''
+  $exeDownloadUrl = ''
+  $shaDownloadUrl = ''
+  try {
+    $release = Invoke-RestMethod -UseBasicParsing -Uri $apiUrl -Headers $headers -TimeoutSec 25
+    $exeAsset = @($release.assets | Where-Object { $_.name -eq 'emtroly.exe' } | Select-Object -First 1)
+    $shaAsset = @($release.assets | Where-Object { $_.name -eq 'emtroly.exe.sha256' } | Select-Object -First 1)
+    if ($exeAsset.Count -gt 0 -and $shaAsset.Count -gt 0) {
+      $tagResolved = [string]$release.tag_name
+      $exeDownloadUrl = [string]$exeAsset[0].browser_download_url
+      $shaDownloadUrl = [string]$shaAsset[0].browser_download_url
+    }
+  } catch {
+    if ($env:EMTROLY_BOOTSTRAP_API_BASE) { throw }
+  }
 
-  $exeAsset = @($release.assets | Where-Object { $_.name -eq 'emtroly.exe' } | Select-Object -First 1)
-  $shaAsset = @($release.assets | Where-Object { $_.name -eq 'emtroly.exe.sha256' } | Select-Object -First 1)
-  if ($exeAsset.Count -eq 0 -or $shaAsset.Count -eq 0) {
-    throw "Khong tim thay emtroly.exe tren phien ban $($release.tag_name). Vui long doi GitHub Actions dong goi xong roi thu lai."
+  if (-not $exeDownloadUrl -or -not $shaDownloadUrl) {
+    if ($env:EMTROLY_BOOTSTRAP_API_BASE) {
+      throw "Khong tim thay emtroly.exe tren phien ban $($release.tag_name). Vui long doi GitHub Actions dong goi xong roi thu lai."
+    }
+    $cdnBase = if ($Version -eq 'latest') {
+      "https://github.com/$repo/releases/latest/download"
+    } else {
+      $t = if ($Version.StartsWith('v')) { $Version } else { "v$Version" }
+      "https://github.com/$repo/releases/download/$t"
+    }
+    try {
+      $mfRaw = (Invoke-WebRequest -UseBasicParsing -Uri "$cdnBase/MANIFEST.txt" -Headers @{ 'User-Agent' = 'AnhLapTrinh-EmTroLy-WindowsBootstrap/1.0' } -TimeoutSec 20).Content
+      $mfText = if ($mfRaw -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($mfRaw) } else { [string]$mfRaw }
+      $verM = [regex]::Match($mfText, '(?m)^installer_version=([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)\r?$')
+      if ($verM.Success) { $tagResolved = 'v' + $verM.Groups[1].Value }
+    } catch { }
+    if (-not $tagResolved) { $tagResolved = if ($Version -eq 'latest') { 'latest' } else { $Version } }
+    $exeDownloadUrl = "$cdnBase/emtroly.exe"
+    $shaDownloadUrl = "$cdnBase/emtroly.exe.sha256"
   }
 
   $workDir = if ($OutFile) {
@@ -43,8 +72,8 @@ function Install-EmTroLyWindows {
     Join-Path $env:LOCALAPPDATA 'AnhLapTrinh\EmTroLy\bootstrap'
   }
   [void][IO.Directory]::CreateDirectory($workDir)
-  $targetExe = if ($OutFile) { [IO.Path]::GetFullPath($OutFile) } else { Join-Path $workDir "emtroly-$($release.tag_name).exe" }
-  $shaRaw = (Invoke-WebRequest -UseBasicParsing -Uri $shaAsset[0].browser_download_url -Headers $headers -TimeoutSec 30).Content
+  $targetExe = if ($OutFile) { [IO.Path]::GetFullPath($OutFile) } else { Join-Path $workDir "emtroly-$tagResolved.exe" }
+  $shaRaw = (Invoke-WebRequest -UseBasicParsing -Uri $shaDownloadUrl -Headers $headers -TimeoutSec 30).Content
   $shaText = if ($shaRaw -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($shaRaw) } else { [string]$shaRaw }
   $shaMatch = [regex]::Match($shaText, '(?i)\b([a-f0-9]{64})\b')
   if (-not $shaMatch.Success) {
@@ -60,11 +89,11 @@ function Install-EmTroLyWindows {
   }
 
   if ($needDownload) {
-    Write-Host "==> Dang tai Em Tro Ly $($release.tag_name) (xac thuc SHA-256, khong dinh nhan SmartScreen trinh duyet)..." -ForegroundColor Cyan
+    Write-Host "==> Dang tai Em Tro Ly $tagResolved (xac thuc SHA-256, khong dinh nhan SmartScreen trinh duyet)..." -ForegroundColor Cyan
     $tmpExe = "$targetExe.part"
     if (Test-Path -LiteralPath $tmpExe -PathType Leaf) { Remove-Item -LiteralPath $tmpExe -Force -ErrorAction SilentlyContinue }
 
-    $req = [System.Net.HttpWebRequest]::Create([uri]$exeAsset[0].browser_download_url)
+    $req = [System.Net.HttpWebRequest]::Create([uri]$exeDownloadUrl)
     $req.Method = 'GET'
     $req.AllowAutoRedirect = $true
     $req.UserAgent = 'AnhLapTrinh-EmTroLy-WindowsBootstrap/1.0'

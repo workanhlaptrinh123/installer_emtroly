@@ -206,12 +206,16 @@ function Write-ManageStatus([string]$Path, [string]$Text) {
 }
 
 function Protect-EmTroLySecretFile([string]$FilePath) {
-  $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+  $accountPrincipal = try {
+    '*' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  } catch {
+    [Security.Principal.WindowsIdentity]::GetCurrent().Name
+  }
   $prevAclEap = $ErrorActionPreference
   $aclExit = 1
   try {
     $ErrorActionPreference = 'Continue'
-    & icacls $FilePath /inheritance:r /grant:r "${currentUser}:(F)" '*S-1-5-18:(F)' *> $null
+    & icacls $FilePath /inheritance:r /grant:r "${accountPrincipal}:(F)" '*S-1-5-18:(F)' *> $null
     $aclExit = $LASTEXITCODE
   } finally {
     $ErrorActionPreference = $prevAclEap
@@ -1428,6 +1432,13 @@ try {
 
       $env:Path = "$nodeDir;$env:Path"
       $rtTarget = Join-Path $root ("runtime\$targetVer")
+      if (Test-Path -LiteralPath (Join-Path $rtTarget 'node_modules') -PathType Container) {
+        Write-ManageStatus $StatusPath 'Đang tạm dừng dịch vụ hiện tại để tránh khóa tệp khi sửa cùng phiên bản...'
+        try { [IO.File]::WriteAllText((Join-Path $root 'user-gateway.stop'), 'stop', $utf8NoBom) } catch { }
+        if (Test-Path -LiteralPath (Join-Path $root 'openclaw-instance.ps1') -PathType Leaf) {
+          try { [void](Invoke-EmTroLyGatewayInstance -Root $root -CliArgs @('gateway', 'stop')) } catch { }
+        }
+      }
       New-Item -ItemType Directory -Path $rtTarget -Force | Out-Null
       $rtPkg = @{ name='member-openclaw-runtime'; version='1.0.0'; private=$true }
       [IO.File]::WriteAllText((Join-Path $rtTarget 'package.json'), ($rtPkg | ConvertTo-Json -Depth 4), $utf8NoBom)
@@ -1747,6 +1758,19 @@ try {
           try { [void](Invoke-SafeSubProcess -FilePath $nodeExe -ArgumentList @($newCliEntry, 'gateway', 'install', '--port', ([string]$gwPort), '--force') -TimeoutSeconds 120) } catch { }
           try { [void](Invoke-SafeSubProcess -FilePath $nodeExe -ArgumentList @($newCliEntry, 'gateway', 'restart') -TimeoutSeconds 120) } catch { }
         }
+      }
+      $rtParentDir = Join-Path $root 'runtime'
+      if (Test-Path -LiteralPath $rtParentDir -PathType Container) {
+        try {
+          $oldRuntimes = @(Get-ChildItem -LiteralPath $rtParentDir -Directory -ErrorAction SilentlyContinue | Where-Object {
+            $_.Name -ne $targetVer -and -not $_.Name.StartsWith('.')
+          } | Sort-Object LastWriteTimeUtc -Descending)
+          if ($oldRuntimes.Count -gt 1) {
+            foreach ($staleRt in @($oldRuntimes | Select-Object -Skip 1)) {
+              Remove-Item -LiteralPath $staleRt.FullName -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+        } catch { }
       }
       $fromLabel = if ($curVer) { "v$curVer " } else { '' }
       Write-ManageStatus $StatusPath "Hoàn tất: Đã nâng cấp Em Trợ Lý (OpenClaw) từ ${fromLabel}lên v$targetVer thành công (giữ nguyên cấu hình, Telegram & Zalo)!$zaloUpgradeNote"

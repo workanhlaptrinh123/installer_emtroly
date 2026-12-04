@@ -332,21 +332,92 @@ def _send_install_completion_notice(
     return delivered
 
 
+def _prepend_emtroly_toolchain_path() -> None:
+    extra_dirs: List[Path] = []
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if os.name == "nt" and local_app:
+        dep_base = Path(local_app) / "MemberInstaller" / "dependencies"
+        if dep_base.is_dir():
+            for d in sorted(dep_base.iterdir(), reverse=True):
+                if not d.is_dir():
+                    continue
+                if d.name.startswith(("node-v", "python")):
+                    extra_dirs.append(d)
+                elif d.name.startswith("ffmpeg-") and (d / "bin").is_dir():
+                    extra_dirs.append(d / "bin")
+    else:
+        unix_dep = Path.home() / ".local" / "share" / "installer_emtroly" / "dependencies"
+        if unix_dep.is_dir():
+            for d in sorted(unix_dep.iterdir(), reverse=True):
+                if not d.is_dir():
+                    continue
+                if (d / "bin").is_dir():
+                    extra_dirs.append(d / "bin")
+                else:
+                    extra_dirs.append(d)
+        for sys_dir in (Path.home() / ".local/bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")):
+            if sys_dir.is_dir():
+                extra_dirs.append(sys_dir)
+
+    cur_parts = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    normal_parts = [p for p in cur_parts if "windowsapps" not in p.lower()]
+    winapps_parts = [p for p in cur_parts if "windowsapps" in p.lower()]
+    merged: List[str] = []
+    seen: set[str] = set()
+    for item in [str(p) for p in extra_dirs] + normal_parts + winapps_parts:
+        key = item.lower() if os.name == "nt" else item
+        if item and key not in seen:
+            seen.add(key)
+            merged.append(item)
+    os.environ["PATH"] = os.pathsep.join(merged)
+
+
+def _venv_python_path(vf_dir: Path) -> Path:
+    return vf_dir / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
 def _find_python312() -> str:
-    local_app = Path(os.environ.get("LOCALAPPDATA", ""))
-    candidates = [
-        local_app / "Programs" / "Python" / "Python312" / "python.exe",
-        Path(r"C:\Program Files\Python312\python.exe"),
-    ]
+    _prepend_emtroly_toolchain_path()
+    candidates: List[Path] = []
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if os.name == "nt" and local_app:
+        dep_base = Path(local_app) / "MemberInstaller" / "dependencies"
+        candidates.extend([
+            dep_base / "python312" / "python.exe",
+            Path(local_app) / "Programs" / "Python" / "Python312" / "python.exe",
+            Path(r"C:\Program Files\Python312\python.exe"),
+            dep_base / "python313" / "python.exe",
+            Path(local_app) / "Programs" / "Python" / "Python313" / "python.exe",
+        ])
+    else:
+        unix_dep = Path.home() / ".local" / "share" / "installer_emtroly" / "dependencies"
+        if unix_dep.is_dir():
+            for d in sorted(unix_dep.glob("python*"), reverse=True):
+                candidates.extend([d / "bin" / "python3.12", d / "bin" / "python3"])
+
     for c in candidates:
-        if c.is_file():
-            return str(c)
-    if shutil.which("py"):
-        r = _run(["py", "-3.12", "-c", "import sys; print(sys.executable)"], timeout=15)
-        if r.returncode == 0 and r.stdout.strip() and Path(r.stdout.strip()).is_file():
-            return r.stdout.strip()
-    py = shutil.which("python")
-    return py or ""
+        if c.is_file() and "windowsapps" not in str(c).lower():
+            r = _run([str(c), "-c", "import sqlite3,sys; sys.exit(0 if sys.version_info >= (3,11) else 1)"], timeout=15)
+            if r.returncode == 0:
+                return str(c)
+
+    if os.name == "nt" and shutil.which("py"):
+        for flag in ("-3.12", "-3"):
+            r = _run(["py", flag, "-c", "import sys; assert sys.version_info >= (3,11); print(sys.executable)"], timeout=15)
+            if r.returncode == 0 and r.stdout.strip() and Path(r.stdout.strip()).is_file():
+                return r.stdout.strip()
+
+    for name in ("python3.12", "python3", "python"):
+        found = shutil.which(name)
+        if found and "windowsapps" not in found.lower() and Path(found).is_file():
+            r = _run([found, "-c", "import sqlite3,sys; sys.exit(0 if sys.version_info >= (3,11) else 1)"], timeout=15)
+            if r.returncode == 0:
+                return found
+
+    if not getattr(sys, "frozen", False) and sys.version_info >= (3, 11) and Path(sys.executable).is_file():
+        if "windowsapps" not in sys.executable.lower():
+            return sys.executable
+    return ""
 
 
 def _sync_brand_logo_config(
@@ -391,6 +462,19 @@ def _ensure_worker_started(vf_dir: Path, state_dir: Path, on_log: Callable[[str]
     env = dict(os.environ, OPENCLAW_STATE_DIR=str(state_dir), PYTHONUTF8="1")
     try:
         if os.name == "nt" and launcher_ps1.is_file():
+            appdata = os.environ.get("APPDATA", "").strip()
+            if appdata:
+                startup_dir = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+                if startup_dir.is_dir():
+                    try:
+                        vbs_file = startup_dir / "OpenClaw-VideoWorker.vbs"
+                        ps_exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+                        cmd_line = f'"{ps_exe}" -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{launcher_ps1}"'
+                        vbs_escaped = cmd_line.replace('"', '""')
+                        vbs_body = f'CreateObject("WScript.Shell").Run "{vbs_escaped}", 0, False\r\n'
+                        vbs_file.write_bytes(b"\xff\xfe" + vbs_body.encode("utf-16-le"))
+                    except OSError:
+                        pass
             res = _run(
                 ["powershell", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(launcher_ps1)],
                 cwd=vf_dir,
@@ -508,19 +592,20 @@ def run_install(
 
         exec_with_heal(0, s1)
 
-        # Step 2: Check Python 3.12, Node, FFmpeg
+        # Step 2: Check Python, Node, FFmpeg
         def s2():
+            _prepend_emtroly_toolchain_path()
             py = _find_python312()
             if opts.update_only:
                 if not py:
                     raise RuntimeError("Không tìm thấy Python hiện có để cập nhật Xưởng Video AI.")
                 py_exe["path"] = py
-                venv_py = vf_dir / ".venv" / "Scripts" / "python.exe"
+                venv_py = _venv_python_path(vf_dir)
                 if not venv_py.is_file():
                     raise RuntimeError("Chưa tìm thấy môi trường Xưởng Video AI. Hãy cài mới một lần trước.")
                 on_log("  Cập nhật tại chỗ: giữ nguyên Python, npm, FFmpeg và thư viện đã cài.")
                 return
-            if not py:
+            if not py and os.name == "nt" and shutil.which("winget"):
                 on_log("  Không thấy Python 3.12 — đang cài tự động qua winget...")
                 r = _run(["winget", "install", "-e", "--id", "Python.Python.3.12", "--scope", "user",
                           "--accept-package-agreements", "--accept-source-agreements"], timeout=300)
@@ -528,7 +613,7 @@ def run_install(
                     raise RuntimeError("Không cài được Python 3.12: " + (r.stderr or r.stdout)[-300:])
                 py = _find_python312()
             if not py:
-                raise RuntimeError("Không tìm thấy python.exe sau khi cài.")
+                raise RuntimeError("Không tìm thấy môi trường Python 3.11+ trên máy.")
             py_exe["path"] = py
             on_log(f"  Python: {py}")
 
@@ -539,14 +624,16 @@ def run_install(
                 on_log(f"  Node:   {node}")
 
                 ffmpeg = shutil.which("ffmpeg")
-                if not ffmpeg:
+                if not ffmpeg and os.name == "nt" and shutil.which("winget"):
                     on_log("  Không thấy FFmpeg — đang cài tự động qua winget...")
                     r = _run(["winget", "install", "-e", "--id", "Gyan.FFmpeg",
                               "--accept-package-agreements", "--accept-source-agreements"], timeout=300)
                     if r.returncode != 0:
                         raise RuntimeError("Không cài được FFmpeg: " + (r.stderr or r.stdout)[-300:])
-                else:
-                    on_log(f"  FFmpeg: {ffmpeg}")
+                    ffmpeg = shutil.which("ffmpeg")
+                if not ffmpeg:
+                    raise RuntimeError("Không tìm thấy FFmpeg trên máy.")
+                on_log(f"  FFmpeg: {ffmpeg}")
 
         exec_with_heal(1, s2)
 
@@ -673,7 +760,7 @@ def run_install(
 
             # Merge .env without overwriting pre-existing or custom 3-slot API keys
             if opts.install_video_core:
-                if opts.api_key.strip():
+                if opts.api_key.strip() and os.name == "nt":
                     ps_val = opts.api_key.strip().replace("'", "''")
                     subprocess.run(
                         ["powershell", "-NoLogo", "-NoProfile", "-Command",
@@ -753,7 +840,7 @@ def run_install(
                 else:
                     on_log("  Bỏ qua cài lại thư viện vì đây là cập nhật cấu hình tại chỗ.")
                 return
-            venv_py = vf_dir / ".venv" / "Scripts" / "python.exe"
+            venv_py = _venv_python_path(vf_dir)
             if not venv_py.is_file():
                 on_log("  Đang tạo môi trường ảo Python (.venv)...")
                 r = _run([py_exe["path"], "-m", "venv", str(vf_dir / ".venv")], timeout=120)
@@ -762,7 +849,7 @@ def run_install(
 
             pkgs = ["requests", "python-dotenv"]
             if opts.install_video_core:
-                pkgs += ["piper-tts==1.8.0", "edge-tts", "gTTS", "Pillow"]
+                pkgs += ["piper-tts", "edge-tts", "gTTS", "Pillow"]
             if opts.install_google:
                 pkgs += ["gspread", "google-auth"]
             if opts.install_youtube:
@@ -815,7 +902,7 @@ def run_install(
                     raise RuntimeError("openclaw.json không hợp lệ (đã tự khôi phục backup): " + (r.stderr or r.stdout)[-400:])
                 on_log("  openclaw config validate: HỢP LỆ ✓")
 
-                if opts.env.has_instance_ps1:
+                if os.name == "nt" and opts.env.has_instance_ps1:
                     on_log("  Đang dừng gateway cũ và khởi chạy lại ở chế độ chạy nền...")
                     _run(["powershell", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
                           "-File", str(sd / "openclaw-instance.ps1"), "gateway", "stop"], timeout=45)

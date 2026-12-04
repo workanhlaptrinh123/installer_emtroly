@@ -6,7 +6,8 @@ param(
   [Parameter(Mandatory=$true)][string]$ConfigureScript,
   [Parameter(Mandatory=$true)][string]$QrScript,
   [switch]$Quick,
-  [switch]$PreGateway
+  [switch]$PreGateway,
+  [switch]$PrivateAccess
 )
 $ErrorActionPreference = 'Stop'
 function Set-ZaloInstallStage([string]$Stage) {
@@ -292,7 +293,11 @@ if (-not $PreGateway) {
 try {
   Set-ZaloInstallStage 'zalo-config'
   $env:OPENCLAW_CONFIG_PATH = $configPath
-  & $pythonExe $ConfigureScript --root $Root --private-access
+  if ($PrivateAccess) {
+    & $pythonExe $ConfigureScript --root $Root --private-access
+  } else {
+    & $pythonExe $ConfigureScript --root $Root --open-groups 0
+  }
   if ($LASTEXITCODE -ne 0) { throw 'Zalo configuration validation failed.' }
   $ownerQrInstaller = Join-Path $Root 'workspace\skills\telegram-zalo-owner-login\scripts\deploy-native.py'
   Set-ZaloInstallStage 'qr-install'

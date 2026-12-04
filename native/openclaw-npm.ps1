@@ -1668,8 +1668,32 @@ function Expand-PrebuiltOpenClawRuntime {
         throw 'prebuilt-runtime-unsafe-archive'
       }
     }
-    & $tarPath -xzf $ArchivePath -C $staging 2>$null
-    if ($LASTEXITCODE -ne 0) { throw 'prebuilt-runtime-extract-failed' }
+    if ($StatusCallback) {
+      try { & $StatusCallback "Đang giải nén gói OpenClaw v$OpenClawVersion (~30–90 giây, Windows Defender đang kiểm tra tệp an toàn)..." } catch { }
+    }
+    $tarPsi = New-Object System.Diagnostics.ProcessStartInfo
+    $tarPsi.FileName = $tarPath
+    $tarPsi.Arguments = '-xzf "' + $ArchivePath + '" -C "' + $staging + '"'
+    $tarPsi.UseShellExecute = $false
+    $tarPsi.CreateNoWindow = $true
+    $tarPsi.RedirectStandardError = $true
+    $tarProc = [System.Diagnostics.Process]::Start($tarPsi)
+    $tarSw = [System.Diagnostics.Stopwatch]::StartNew()
+    $lastTarTick = 0
+    while (-not $tarProc.WaitForExit(1500)) {
+      $secNow = [int]$tarSw.Elapsed.TotalSeconds
+      if ($StatusCallback -and ($secNow - $lastTarTick) -ge 3) {
+        $lastTarTick = $secNow
+        try { & $StatusCallback "Đang giải nén hệ thống OpenClaw v$OpenClawVersion vào ổ cứng (đã chạy ${secNow}s · vui lòng không tắt cửa sổ)..." } catch { }
+      }
+      if ($secNow -gt 600) {
+        try { $tarProc.Kill() } catch { }
+        throw 'prebuilt-runtime-extract-failed'
+      }
+    }
+    $tarExit = $tarProc.ExitCode
+    try { $tarProc.Dispose() } catch { }
+    if ($tarExit -ne 0) { throw 'prebuilt-runtime-extract-failed' }
     $stagedRuntime = Test-OpenClawRuntimeArtifacts -RuntimeDir $staging
     if (-not $stagedRuntime.Ok) { throw 'prebuilt-runtime-artifacts-missing' }
     $package = Get-Content -LiteralPath $stagedRuntime.PackageJsonPath -Raw | ConvertFrom-Json

@@ -78,7 +78,7 @@ jobs:
             ubuntu:22.04 /bin/bash -euc '
               apt-get update -qq
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /pkg/caidattroly-ubuntu-x64-PREVIEW.deb
-              /usr/lib/installer-emtroly/caidattroly --run-python-script /tmp/frozen_smoke.py
+              /usr/bin/emtroly --run-python-script /tmp/frozen_smoke.py
             '
 
       - name: Smoke-test packaged helper and payload

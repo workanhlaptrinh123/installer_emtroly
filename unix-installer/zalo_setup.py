@@ -44,7 +44,7 @@ def _cli_json(node, entry, env, arguments):
         raise RuntimeError("OpenClaw returned invalid plugin information") from None
 
 
-def configure(root, home, node, entry, env, member, owners, source, enable_zalo=True):
+def configure(root, home, node, entry, env, member, owners, source, enable_zalo=True, private_access=False):
     root, home, node, entry, source = (Path(item) for item in (root, home, node, entry, source))
     if not (root / "openclaw.json").is_file() or root.resolve() != root or root not in entry.parents:
         raise ValueError("A private OpenClaw instance is required")
@@ -97,7 +97,8 @@ def configure(root, home, node, entry, env, member, owners, source, enable_zalo=
     typing = root / "workspace/skills/openclaw-zalouser-typing-fix/bundle/check-active.py"
     print(_run(python_command(typing, plugin["source"], root),
                environment, 90, "Zalo typing check").strip())
-    _run(python_command(source / "zalo/configure-zalo.py", "--root", root, "--private-access"),
+    zalo_cfg_args = ["--root", root, "--private-access"] if private_access else ["--root", root, "--open-groups", "0"]
+    _run(python_command(source / "zalo/configure-zalo.py", *zalo_cfg_args),
          environment, 120, "Zalo configuration")
     qr = root / "workspace/skills/telegram-zalo-owner-login/scripts/deploy-native.py"
     _run(python_command(qr, "--root", root, "--home", home, "--node", node, "--cli-entry", entry,
