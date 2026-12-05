@@ -1,0 +1,64 @@
+{
+  "job_id": "loi-ich-cua-ai-demo",
+  "version": "v2",
+  "title": "Lợi Ích Thật Sự Của AI",
+  "caption": "AI không thay thế bạn — AI giải phóng bạn khỏi việc lặp lại để tập trung sáng tạo và bứt phá hiệu suất mỗi ngày! #AI #LoiIchAI #TuDongHoa #AnhLapTrinh #EmTroLy",
+  "voice": "piper-quang-huy",
+  "rate": "-3%",
+  "aspect_ratio": "9:16",
+  "engine": "pro",
+  "tag": "TIÊU ĐIỂM A.I",
+  "show_chapters": true,
+  "bgm": true,
+  "sfx": true,
+  "quality": "looks",
+  "scenes": [
+    {
+      "text": "AI Tiết Kiệm Hàng Giờ Mỗi Ngày",
+      "voice": "Mỗi ngày bạn vẫn mất hàng giờ đồng hồ cho những công việc văn phòng lặp đi lặp lại?",
+      "transition": "zoom_cut",
+      "motion": "zoom_in",
+      "image_prompt": "Medium close-up of a young Vietnamese male office professional in a crisp white shirt looking slightly overwhelmed beside stacks of documents and a busy spreadsheet on his laptop screen, warm natural morning sunlight through modern Ho Chi Minh City office windows, subtle teal monitor glow"
+    },
+    {
+      "voice": "Với AI, việc đọc hiểu tài liệu dài và soạn thảo phản hồi chuyên nghiệp chỉ mất vài giây.",
+      "stat": {
+        "value": "3x",
+        "label": "Tốc độ xử lý"
+      },
+      "transition": "slide_left",
+      "motion": "pan_right",
+      "image_prompt": "Over-the-shoulder shot of the same young Vietnamese male professional in a white shirt smiling calmly at a sleek dual-monitor desk displaying clean structured summaries and visual charts, warm daylight with soft cyan studio accents"
+    },
+    {
+      "voice": "Từ tổng hợp bảng biểu, phân tích số liệu đến lên lịch hẹn, mọi quy trình đều chạy tự động.",
+      "lower_third": {
+        "title": "Tự Động Hóa Quy Trình",
+        "subtitle": "Tổng hợp dữ liệu · Lên lịch · Báo cáo"
+      },
+      "transition": "slide_up",
+      "motion": "zoom_out",
+      "image_prompt": "Wide medium shot of the same young Vietnamese male professional in a white shirt holding a cup of Vietnamese iced coffee relaxedly at a tidy minimalist wooden desk while clean workflow dashboards run smoothly on his laptop, bright modern office"
+    },
+    {
+      "voice": "Nhờ giảm bớt việc tay chân, bạn có thêm thời gian sáng tạo ý tưởng và chăm sóc khách hàng.",
+      "stat": {
+        "value": "80%",
+        "label": "Giảm việc lặp lại"
+      },
+      "transition": "fade",
+      "motion": "pan_left",
+      "image_prompt": "Medium two-shot of the same young Vietnamese male professional in a white shirt enthusiastically discussing creative ideas with a smiling Vietnamese female colleague in a sunlit glass meeting room, warm natural lighting, shallow depth of field"
+    },
+    {
+      "voice": "Hãy áp dụng AI từ những việc nhỏ nhất ngay hôm nay để bứt phá hiệu suất làm việc!",
+      "lower_third": {
+        "title": "Làm Chủ AI Ngay Hôm Nay",
+        "subtitle": "Biến AI thành trợ lý đắc lực mỗi ngày"
+      },
+      "transition": "zoom_cut",
+      "motion": "zoom_in",
+      "image_prompt": "Hero portrait shot of the same confident young Vietnamese male professional in a crisp white shirt smiling warmly toward the camera in a modern sunlit workspace at golden hour, clean shallow depth of field"
+    }
+  ]
+}

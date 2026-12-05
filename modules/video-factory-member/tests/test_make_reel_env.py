@@ -391,6 +391,49 @@ class MakeReelEnvTests(unittest.TestCase):
             self.assertLess(offsets[2], offsets[4])
             self.assertNotIn(3, offsets)
 
+    def test_cross_machine_portable_toolchain_hyperframes_env_and_pro_skill_bundle(self):
+        repo_root = VIDEO_FACTORY_DIR.parents[2]
+        self.assertTrue((repo_root / "native/skills/xuong-video-ai-pro/SKILL.md").is_file())
+        self.assertTrue((repo_root / "modules/video-factory-member/skills/xuong-video-ai-pro/SKILL.md").is_file())
+        self.assertTrue((repo_root / "native/skills/xuong-video-ai-pro/examples/script-20s-template.json").is_file())
+        skill_map = json.loads((repo_root / "native/module-skills.json").read_text(encoding="utf-8"))
+        self.assertIn("xuong-video-ai-pro", skill_map.get("video-factory-member", []))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            node_dir = tmp_path / "MemberInstaller" / "dependencies" / "node-v22.14.0-win-x64"
+            wg_ff_dir = (
+                tmp_path
+                / "Microsoft"
+                / "WinGet"
+                / "Packages"
+                / "Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe"
+                / "ffmpeg-9.1-full_build"
+                / "bin"
+            )
+            node_dir.mkdir(parents=True)
+            wg_ff_dir.mkdir(parents=True)
+            node_exe = node_dir / ("node.exe" if os.name == "nt" else "node")
+            ff_exe = wg_ff_dir / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+            node_exe.write_bytes(b"")
+            ff_exe.write_bytes(b"")
+
+            with mock.patch.object(make_reel.shutil, "which", return_value=None), mock.patch.dict(
+                os.environ,
+                {
+                    "LOCALAPPDATA": str(tmp_path),
+                    "TOKEN_CODEX_API_KEY": "sk-secret-must-not-leak-to-browser",
+                },
+            ):
+                if os.name == "nt":
+                    self.assertEqual(make_reel.find_bin("node"), str(node_exe))
+                    self.assertEqual(make_reel.find_bin("ffmpeg"), str(ff_exe))
+                env_out = make_reel._hyperframes_env(str(ff_exe), [str(node_exe), "cli.js"])
+                self.assertIn(str(wg_ff_dir), env_out["PATH"])
+                self.assertIn(str(node_dir), env_out["PATH"])
+                self.assertEqual(env_out["DO_NOT_TRACK"], "1")
+                self.assertNotIn("TOKEN_CODEX_API_KEY", env_out)
+
 
 if __name__ == "__main__":
     unittest.main()

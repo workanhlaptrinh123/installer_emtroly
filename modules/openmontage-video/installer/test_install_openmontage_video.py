@@ -364,6 +364,67 @@ console.log("AI_ROUTER_SUITE_OK");
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertIn("AI_ROUTER_SUITE_OK", res.stdout)
 
+    def test_cross_machine_offline_fonts_portable_ffmpeg_ai_visual_fallback_and_mc_video_autonomy(self):
+        from unittest import mock
+        import media_harvester
+
+        # 1. Bundled offline Vietnamese fonts in OpenMontage Studio (no @remotion/google-fonts runtime dependency)
+        self.assertTrue((STUDIO_DIR / "fonts/BeVietnamPro-Regular.ttf").is_file())
+        self.assertTrue((STUDIO_DIR / "fonts/BeVietnamPro-Bold.ttf").is_file())
+        shared_tsx = (STUDIO_DIR / "atelier/StudioShared.tsx").read_text(encoding="utf-8")
+        minimal_tsx = (STUDIO_DIR / "atelier/MinimalStudioReel.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("@remotion/google-fonts", shared_tsx)
+        self.assertNotIn("@remotion/google-fonts", minimal_tsx)
+        self.assertIn("_fonts/BeVietnamPro-Regular.ttf", shared_tsx)
+        self.assertIn("_fonts/BeVietnamPro-Bold.ttf", shared_tsx)
+
+        # 2. Portable FFmpeg resolution when system PATH lacks ffmpeg on a fresh Windows PC
+        with tempfile.TemporaryDirectory(prefix="om-port-ff-") as td:
+            tmp_p = Path(td)
+            ff_dir = tmp_p / "MemberInstaller/dependencies/ffmpeg-9.1/bin"
+            ff_dir.mkdir(parents=True)
+            fake_ff = ff_dir / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+            fake_ff.write_bytes(b"")
+            with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(tmp_p), "PATH": ""}, clear=False):
+                audio_studio.ensure_studio_toolchain_path()
+                if os.name == "nt":
+                    self.assertIn(str(ff_dir).lower(), os.environ["PATH"].lower())
+
+            # 3. AI visual fallback synthesizes prompts from brollQuery when Pexels/Pixabay keys are absent
+            captured_prompts: list[str] = []
+
+            def fake_gen_img(prompt_en, fallback_query, aspect, out_jpg, ai_cfg, env_vars, used_ids):
+                captured_prompts.append(prompt_en)
+                out_jpg.parent.mkdir(parents=True, exist_ok=True)
+                out_jpg.write_bytes(b"\xff\xd8\xff\xe0" + b"0" * 3000)
+                return True
+
+            scenes_no_img_prompt = [
+                {"kind": "hero_cinematic", "headline": "Tự động hóa AI", "brollQuery": "vietnamese team collaborating office"},
+                {"kind": "broll_quote_focus", "headline": "Tiết kiệm 3 giờ", "brollQuery": "modern laptop analytics dashboard"},
+            ]
+            with mock.patch.object(media_harvester, "generate_scene_image", side_effect=fake_gen_img):
+                enriched = media_harvester.harvest_scene_visuals(
+                    scenes_no_img_prompt,
+                    [4.0, 4.0],
+                    "9:16",
+                    tmp_p / "pub_ai_fallback",
+                    ai_cfg={"api_key": "sk-test", "base_url": "https://codex.anhlaptrinh.vn/v1", "image_model": "cx/gpt-image-2"},
+                    env_vars={},
+                    user_images=[],
+                )
+            self.assertEqual(len(captured_prompts), 2)
+            self.assertEqual(enriched[0].get("imageFile"), "visual_1.jpg")
+            self.assertEqual(enriched[1].get("imageFile"), "visual_2.jpg")
+
+        # 4. MC Video overlay includes portable generate_voice.py and Ditto-free Presenter fallback
+        mc_overlay = ROOT / "modules/mc-video/overlays/raw-editor"
+        self.assertTrue((mc_overlay / "generate_voice.py").is_file())
+        gen_vid_txt = (mc_overlay / "generate_video.py").read_text(encoding="utf-8")
+        self.assertIn("def has_ditto_runtime(", gen_vid_txt)
+        self.assertIn("def _render_cinematic_presenter_fallback(", gen_vid_txt)
+        self.assertNotIn('raise ValueError("Máy chưa cài bộ tạo người dẫn Ditto', gen_vid_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

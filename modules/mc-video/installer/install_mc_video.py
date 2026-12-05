@@ -55,6 +55,17 @@ def _prepend_emtroly_toolchain_path() -> None:
                     extra_dirs.append(d)
                 elif d.name.startswith("ffmpeg-") and (d / "bin").is_dir():
                     extra_dirs.append(d / "bin")
+        wg_links = Path(local_app) / "Microsoft" / "WinGet" / "Links"
+        if wg_links.is_dir():
+            extra_dirs.append(wg_links)
+        wg_pkgs = Path(local_app) / "Microsoft" / "WinGet" / "Packages"
+        if wg_pkgs.is_dir():
+            for ff_bin in sorted(wg_pkgs.glob("Gyan.FFmpeg*/*/bin"), reverse=True):
+                if ff_bin.is_dir():
+                    extra_dirs.append(ff_bin)
+        for win_sys in (Path(r"C:\Program Files\nodejs"), Path(r"C:\ffmpeg\bin")):
+            if win_sys.is_dir():
+                extra_dirs.append(win_sys)
     else:
         unix_dep = Path.home() / ".local" / "share" / "installer_emtroly" / "dependencies"
         if unix_dep.is_dir():
@@ -385,11 +396,45 @@ def find_python312() -> str:
     raise RuntimeError("MC Video cần Python 3.11 trở lên. Hãy cài Em Trợ Lý hoặc Python 3.12 rồi thử lại.")
 
 
+def _ensure_host_media_prereqs() -> None:
+    """Ensure Windows VC++ Redistributable and FFmpeg exist on a fresh PC for Piper ONNX, Whisper & HyperFrames."""
+    _prepend_emtroly_toolchain_path()
+    if os.name == "nt":
+        sys_root = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+        vc_dlls = ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")
+        if not all((sys_root / d).is_file() for d in vc_dlls) and shutil.which("winget"):
+            print("Đang kiểm tra & cài bổ sung Microsoft VC++ Redistributable x64...", flush=True)
+            subprocess.run(
+                [
+                    "winget", "install", "-e", "--id", "Microsoft.VCRedist.2015+.x64",
+                    "--accept-package-agreements", "--accept-source-agreements", "--silent",
+                ],
+                capture_output=True,
+                timeout=300,
+                stdin=subprocess.DEVNULL,
+                check=False,
+            )
+        if not shutil.which("ffmpeg") and shutil.which("winget"):
+            print("Đang cài đặt FFmpeg chuẩn Studio qua winget...", flush=True)
+            subprocess.run(
+                [
+                    "winget", "install", "-e", "--id", "Gyan.FFmpeg",
+                    "--accept-package-agreements", "--accept-source-agreements",
+                ],
+                capture_output=True,
+                timeout=300,
+                stdin=subprocess.DEVNULL,
+                check=False,
+            )
+            _prepend_emtroly_toolchain_path()
+
+
 def install_dependencies(raw_editor: Path) -> None:
     _prepend_emtroly_toolchain_path()
     if os.environ.get("MC_VIDEO_SKIP_DEPENDENCIES", "").strip() == "1":
         print("Bỏ qua cài dependency vì MC_VIDEO_SKIP_DEPENDENCIES=1.", flush=True)
         return
+    _ensure_host_media_prereqs()
     python = raw_editor / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not python.is_file():
         base_python = find_python312()
@@ -399,14 +444,31 @@ def install_dependencies(raw_editor: Path) -> None:
     requirements = raw_editor / "requirements.txt"
     if requirements.is_file():
         run([str(python), "-m", "pip", "install", "-r", str(requirements)], cwd=raw_editor)
+    try:
+        run([str(python), "-m", "pip", "install", "--quiet", "edge-tts"], cwd=raw_editor, timeout=300)
+    except Exception:
+        pass
     node_modules = raw_editor / "node_modules" / "hyperframes" / "dist" / "cli.js"
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm") or shutil.which("npm") or ("npm.cmd" if os.name == "nt" else "npm")
     node = shutil.which("node.exe" if os.name == "nt" else "node") or shutil.which("node") or ("node.exe" if os.name == "nt" else "node")
     if not node_modules.is_file():
         run([npm, "ci", "--no-audit", "--no-fund"], cwd=raw_editor)
     browser_cli = raw_editor / "node_modules" / "hyperframes" / "dist" / "cli.js"
-    if browser_cli.is_file():
+    if browser_cli.is_file() and os.environ.get("MC_VIDEO_SKIP_BROWSER_ENSURE") != "1":
         run([node, str(browser_cli), "browser", "ensure"], cwd=raw_editor, timeout=600)
+    if (raw_editor / "generate_voice.py").is_file() and os.environ.get("MC_VIDEO_SKIP_MODEL_PREWARM") != "1":
+        try:
+            print("Đang tải & kiểm tra model giọng chuẩn Studio (Piper Quang Huy)...", flush=True)
+            run(
+                [
+                    str(python), "-X", "utf8", "-c",
+                    "import generate_voice as gv; rt = gv.presenter_runtime(); print(gv.require_model(rt, 'male'))",
+                ],
+                cwd=raw_editor,
+                timeout=300,
+            )
+        except Exception as exc:
+            print(f"[Lưu ý] Sẽ tải model giọng Piper Quang Huy ở lần dựng đầu tiên ({exc}).", flush=True)
 
 
 def find_openclaw_config() -> Path:

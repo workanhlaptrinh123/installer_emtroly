@@ -55,6 +55,17 @@ def _prepend_emtroly_toolchain_path() -> None:
                     extra_dirs.append(d)
                 elif d.name.startswith("ffmpeg-") and (d / "bin").is_dir():
                     extra_dirs.append(d / "bin")
+        wg_links = Path(local_app) / "Microsoft" / "WinGet" / "Links"
+        if wg_links.is_dir():
+            extra_dirs.append(wg_links)
+        wg_pkgs = Path(local_app) / "Microsoft" / "WinGet" / "Packages"
+        if wg_pkgs.is_dir():
+            for ff_bin in sorted(wg_pkgs.glob("Gyan.FFmpeg*/*/bin"), reverse=True):
+                if ff_bin.is_dir():
+                    extra_dirs.append(ff_bin)
+        for win_sys in (Path(r"C:\Program Files\nodejs"), Path(r"C:\ffmpeg\bin")):
+            if win_sys.is_dir():
+                extra_dirs.append(win_sys)
     else:
         unix_dep = Path.home() / ".local" / "share" / "installer_emtroly" / "dependencies"
         if unix_dep.is_dir():
@@ -348,11 +359,45 @@ def venv_python_path(target: Path) -> Path:
     return target / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+def _ensure_host_media_prereqs() -> None:
+    """Ensure FFmpeg and Windows VC++ Runtime exist on a fresh PC for Remotion, Piper ONNX & Whisper."""
+    _prepend_emtroly_toolchain_path()
+    if os.name == "nt":
+        sys_root = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+        vc_dlls = ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")
+        if not all((sys_root / d).is_file() for d in vc_dlls) and shutil.which("winget"):
+            print("Đang kiểm tra & cài bổ sung Microsoft VC++ Redistributable x64...", flush=True)
+            subprocess.run(
+                [
+                    "winget", "install", "-e", "--id", "Microsoft.VCRedist.2015+.x64",
+                    "--accept-package-agreements", "--accept-source-agreements", "--silent",
+                ],
+                capture_output=True,
+                timeout=300,
+                stdin=subprocess.DEVNULL,
+                check=False,
+            )
+        if not shutil.which("ffmpeg") and shutil.which("winget"):
+            print("Đang cài đặt FFmpeg chuẩn Studio qua winget...", flush=True)
+            subprocess.run(
+                [
+                    "winget", "install", "-e", "--id", "Gyan.FFmpeg",
+                    "--accept-package-agreements", "--accept-source-agreements",
+                ],
+                capture_output=True,
+                timeout=300,
+                stdin=subprocess.DEVNULL,
+                check=False,
+            )
+            _prepend_emtroly_toolchain_path()
+
+
 def install_dependencies(target: Path) -> None:
     _prepend_emtroly_toolchain_path()
     if os.environ.get("OPENMONTAGE_SKIP_DEPENDENCIES", "").strip() == "1":
         print("Bỏ qua cài dependency vì OPENMONTAGE_SKIP_DEPENDENCIES=1.", flush=True)
         return
+    _ensure_host_media_prereqs()
 
     py_bin = venv_python_path(target)
     if not py_bin.is_file():
@@ -374,11 +419,36 @@ def install_dependencies(target: Path) -> None:
 
     composer_dir = target / "remotion-composer"
     remotion_cli = composer_dir / "node_modules" / "@remotion" / "cli"
+    npm_cmd = shutil.which("npm.cmd" if os.name == "nt" else "npm") or shutil.which("npm")
+    npx_cmd = shutil.which("npx.cmd" if os.name == "nt" else "npx") or shutil.which("npx")
     if composer_dir.is_dir() and not remotion_cli.exists():
-        npm_cmd = shutil.which("npm.cmd" if os.name == "nt" else "npm") or shutil.which("npm")
         if not npm_cmd:
             raise RuntimeError("Cần cài Node.js (npm) để kết xuất video Remotion trong OpenMontageInc Video.")
         run([npm_cmd, "install", "--no-audit", "--no-fund"], cwd=composer_dir, timeout=900)
+    if composer_dir.is_dir() and remotion_cli.exists() and npx_cmd and os.environ.get("OPENMONTAGE_SKIP_BROWSER_ENSURE") != "1":
+        try:
+            print("Đang chuẩn bị trình duyệt kết xuất Headless cho Remotion Studio...", flush=True)
+            run([npx_cmd, "remotion", "browser", "ensure"], cwd=composer_dir, timeout=600)
+        except Exception as exc:
+            print(f"[Lưu ý] Chưa tải trước được trình duyệt Remotion ({exc}); sẽ tự tải khi xuất video.", flush=True)
+
+    studio_audio = target / "studio" / "audio_studio.py"
+    if studio_audio.is_file() and os.environ.get("OPENMONTAGE_SKIP_MODEL_PREWARM") != "1":
+        try:
+            print("Đang tải & kiểm tra model giọng chuẩn Studio (Piper Quang Huy)...", flush=True)
+            run(
+                [
+                    str(py_bin), "-X", "utf8", "-c",
+                    "import pathlib, sys; sys.path.insert(0, sys.argv[1]); "
+                    "import audio_studio; print(audio_studio.ensure_piper_quang_huy(pathlib.Path(sys.argv[2])))",
+                    str(target / "studio"),
+                    str(target),
+                ],
+                cwd=target,
+                timeout=300,
+            )
+        except Exception as exc:
+            print(f"[Lưu ý] Sẽ tải model giọng Piper Quang Huy ở lần xuất đầu tiên ({exc}).", flush=True)
 
 
 def sync_emtroly_addons(target: Path) -> None:
@@ -530,7 +600,8 @@ def sync_openclaw_skill() -> None:
             "  2. Lượt 1 khi tạo video mới chỉ lên kịch bản nháp (`--draft-only` / `--draft` / `--plan-only`) gửi duyệt đúng 1 lần trước.\n"
             "  3. Lượt 2 khi người dùng chốt tự nhiên (*“A duyệt nhé”*, *“Ổn đó làm thôi”*), truyền `--approved` chạy trọn gói đến khi giao xong MP4. Nếu người dùng **vừa dặn chỉnh sửa nhẹ vừa bảo làm luôn trong 1 câu** (*“Sửa câu 2 ngắn lại rồi xuất luôn nhé”*), tự cập nhật bản nháp và chạy thẳng ra kết quả luôn, không hỏi duyệt lần 2.\n"
             "  4. Đọc `unified-app-context.json` trong thư mục state OpenClaw để kế thừa chủ đề & tệp đính kèm khi người dùng hỏi ngắn (*“Xong chưa?”*) hoặc đổi giữa các ứng dụng.\n"
-            "  5. Tuyệt đối không trả về `NO_REPLY` trống không trừ khi đã gửi thành công phản hồi/tệp qua công cụ `message` (có `messageId`).\n"
+            "  5. **Ưu tiên số 1 Video tự quay trong Telegram**: Nếu người dùng gửi kèm hoặc vừa gửi video tự quay vào Telegram (`unified-app-context.json` / `--find-recent-videos`), BẮT BUỘC ưu tiên sử dụng video tự quay đó (`source_videos` / `--source-videos` / `--clips`), hậu kỳ màu sắc, lọc ồn `-16 LUFS`, nhạc nền auto-ducking, thẻ đồ họa kính mờ & phụ đề Karaoke thật đẹp và chuyên nghiệp.\n"
+            "  6. Tuyệt đối không trả về `NO_REPLY` trống không trừ khi đã gửi thành công phản hồi/tệp qua công cụ `message` (có `messageId`).\n"
             "<!-- emtroly-video-script-approval:end -->\n"
         )
         try:

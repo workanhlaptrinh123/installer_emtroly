@@ -3,27 +3,52 @@ import {
   AbsoluteFill,
   Img,
   OffthreadVideo,
+  continueRender,
+  delayRender,
   interpolate,
   spring,
   staticFile,
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
-import { loadFont as loadBeVietnamPro } from "@remotion/google-fonts/BeVietnamPro";
-import { loadFont as loadJetBrainsMono } from "@remotion/google-fonts/JetBrainsMono";
 
-const { fontFamily: mainFont } = loadBeVietnamPro("normal", {
-  weights: ["400", "500", "600", "700", "800"],
-  subsets: ["vietnamese", "latin"],
-});
+const LOCAL_SANS_FAMILY = "BeVietnamProStudio";
 
-const { fontFamily: monoFont } = loadJetBrainsMono("normal", {
-  weights: ["500", "700"],
-  subsets: ["vietnamese", "latin"],
-});
+if (typeof window !== "undefined" && typeof FontFace !== "undefined" && document?.fonts) {
+  const fontHandle = delayRender("Loading bundled Vietnamese BeVietnamPro fonts");
+  const loadBundledFonts = async () => {
+    try {
+      const specs: Array<[string, string]> = [
+        [staticFile("_fonts/BeVietnamPro-Regular.ttf"), "400"],
+        [staticFile("_fonts/BeVietnamPro-Regular.ttf"), "500"],
+        [staticFile("_fonts/BeVietnamPro-Bold.ttf"), "600"],
+        [staticFile("_fonts/BeVietnamPro-Bold.ttf"), "700"],
+        [staticFile("_fonts/BeVietnamPro-Bold.ttf"), "800"],
+      ];
+      await Promise.race([
+        Promise.all(
+          specs.map(async ([url, weight]) => {
+            const face = new FontFace(LOCAL_SANS_FAMILY, `url(${url})`, {
+              style: "normal",
+              weight,
+            });
+            const loaded = await face.load();
+            document.fonts.add(loaded);
+          })
+        ),
+        new Promise((resolve) => setTimeout(resolve, 2500)),
+      ]);
+    } catch {
+      // Gracefully fall back to system Vietnamese fonts if _fonts/ was not staged
+    } finally {
+      continueRender(fontHandle);
+    }
+  };
+  void loadBundledFonts();
+}
 
-export const FONT_SANS = `${mainFont}, "Segoe UI", system-ui, sans-serif`;
-export const FONT_MONO = `${monoFont}, Consolas, monospace`;
+export const FONT_SANS = `"${LOCAL_SANS_FAMILY}", "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif`;
+export const FONT_MONO = `"JetBrains Mono", "Cascadia Mono", Consolas, monospace`;
 
 export interface StudioTheme {
   id: string;

@@ -13,6 +13,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from audio_studio import find_media_bin
+
 
 def _normalize_broll_clip(raw_mp4: Path, out_mp4: Path, aspect: str, duration_sec: float) -> bool:
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
@@ -21,7 +23,7 @@ def _normalize_broll_clip(raw_mp4: Path, out_mp4: Path, aspect: str, duration_se
     vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30"
     res = subprocess.run(
         [
-            "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+            find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
             "-i", str(raw_mp4),
             "-t", f"{clip_len:.2f}",
             "-vf", vf,
@@ -205,11 +207,13 @@ def generate_scene_image(
                     tmp_img.write_bytes(raw)
                     scale_expr = "scale=960:-2" if aspect in ("9:16", "1:1") else "scale=1280:-2"
                     subprocess.run(
-                        ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(tmp_img), "-vf", scale_expr, "-q:v", "3", str(out_jpg)],
+                        [find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(tmp_img), "-vf", scale_expr, "-q:v", "3", str(out_jpg)],
                         check=False,
                         timeout=30,
                         stdin=subprocess.DEVNULL,
                     )
+                    if not (out_jpg.is_file() and out_jpg.stat().st_size > 2000):
+                        shutil.copy2(tmp_img, out_jpg)
                     tmp_img.unlink(missing_ok=True)
                     if out_jpg.is_file() and out_jpg.stat().st_size > 2000:
                         shutil.copy2(out_jpg, cached_jpg)
@@ -229,7 +233,7 @@ def generate_scene_image(
                     tmp_img.write_bytes(resp.read())
                 scale_expr = "scale=900:-2" if aspect == "9:16" else "scale=1280:-2"
                 subprocess.run(
-                    ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(tmp_img), "-vf", scale_expr, "-q:v", "3", str(out_jpg)],
+                    [find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(tmp_img), "-vf", scale_expr, "-q:v", "3", str(out_jpg)],
                     check=False,
                     timeout=30,
                     stdin=subprocess.DEVNULL,
@@ -249,7 +253,7 @@ def _stage_user_image(src_img: Path, out_jpg: Path, aspect: str) -> bool:
     scale_expr = "scale=1080:-2" if aspect in ("9:16", "1:1") else "scale=1440:-2"
     res = subprocess.run(
         [
-            "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+            find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
             "-i", str(src_img),
             "-frames:v", "1",
             "-vf", scale_expr,
@@ -302,9 +306,11 @@ def harvest_scene_visuals(
             if (len(scenes) - 1) not in pinned_photo_by_scene:
                 pinned_photo_by_scene[len(scenes) - 1] = staged_user_photos[0]
 
-    # Pre-assign media tasks so stock B-roll IDs don't collide across threads
+    # Pre-assign media tasks so stock B-roll IDs don't collide across threads.
+    # When a new machine has no Pexels/Pixabay keys configured yet, synthesize rich AI prompts from brollQuery
+    # so every visual scene still receives a crisp Studio AI illustration via member-provider.secret.
     tasks: list[tuple[int, str, str, str, float]] = []
-    ai_img_budget = 4  # Up to 4 bespoke AI scene visuals in parallel for fast turnaround
+    ai_img_budget = 4 if has_stock_keys else max(6, len(scenes))
     ai_used = 0
 
     for idx, sc in enumerate(scenes):
@@ -314,6 +320,13 @@ def harvest_scene_visuals(
         archetype = str(sc.get("kind") or "split_showcase")
         query_en = str(sc.get("brollQuery") or sc.get("visualQuery") or "modern technology workspace").strip()
         img_prompt = str(sc.get("imagePrompt") or "").strip()
+        if not img_prompt and not has_stock_keys and query_en and archetype not in ("metric_chart", "terminal_ui"):
+            headline_hint = str(sc.get("headline") or "").strip()
+            img_prompt = (
+                f"Photorealistic modern editorial photography illustrating {query_en}"
+                + (f" ({headline_hint})" if headline_hint else "")
+                + ", natural warm studio lighting, crisp depth of field"
+            )
 
         # Decide optimal visual layer per scene
         prefer_broll = has_stock_keys and (

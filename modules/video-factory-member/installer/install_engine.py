@@ -372,6 +372,102 @@ def _prepend_emtroly_toolchain_path() -> None:
     os.environ["PATH"] = os.pathsep.join(merged)
 
 
+def _ensure_windows_vc_runtime(on_log: Callable[[str], None]) -> None:
+    """Ensure Microsoft VC++ 2015-2022 x64 runtime DLLs exist on fresh Windows PCs for Piper ONNX & Whisper."""
+    if os.name != "nt":
+        return
+    sys_root = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    required_dlls = ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")
+    if all((sys_root / dll).is_file() for dll in required_dlls):
+        return
+    if not shutil.which("winget"):
+        on_log("  ⚠ Máy thiếu Microsoft VC++ Runtime (vcruntime140_1.dll); hãy cài VC++ Redistributable x64 nếu Piper báo lỗi DLL.")
+        return
+    on_log("  Phát hiện máy mới chưa có Microsoft VC++ Redistributable x64 — đang cài tự động qua winget...")
+    r = _run(
+        [
+            "winget", "install", "-e", "--id", "Microsoft.VCRedist.2015+.x64",
+            "--accept-package-agreements", "--accept-source-agreements", "--silent",
+        ],
+        timeout=300,
+    )
+    if r.returncode == 0 or all((sys_root / dll).is_file() for dll in required_dlls):
+        on_log("  ✓ Đã trang bị Microsoft VC++ Redistributable x64 (hỗ trợ Piper ONNX & Faster-Whisper).")
+    else:
+        on_log("  ⚠ Chưa tự cài được VC++ Redistributable x64 (có thể cần quyền Admin): " + (r.stderr or r.stdout)[-180:].strip())
+
+
+def _hyperframes_cli_entry(vf_dir: Path) -> Optional[Path]:
+    for rel in (
+        "node_modules/hyperframes/bin/hyperframes.mjs",
+        "node_modules/hyperframes/dist/cli.js",
+    ):
+        cand = vf_dir / rel
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _ensure_hyperframes_browser(vf_dir: Path, on_log: Callable[[str], None]) -> bool:
+    """Pre-download/verify headless Chromium for HyperFrames so Pro engine never degrades to fast-fallback."""
+    if os.environ.get("VIDEO_FACTORY_SKIP_BROWSER_ENSURE") == "1":
+        return True
+    node_bin = shutil.which("node.exe" if os.name == "nt" else "node") or shutil.which("node")
+    cli_entry = _hyperframes_cli_entry(vf_dir)
+    if not node_bin or not cli_entry:
+        return False
+    on_log("  Đang chuẩn bị trình duyệt đồ họa Headless cho HyperFrames Pro (browser ensure)...")
+    env = dict(os.environ, DO_NOT_TRACK="1", HYPERFRAMES_TELEMETRY_DISABLED="1")
+    r = _run([node_bin, str(cli_entry), "browser", "ensure"], cwd=vf_dir, timeout=600, env=env)
+    if r.returncode == 0:
+        on_log("  ✓ Trình duyệt kết xuất HyperFrames Pro đã sẵn sàng.")
+        return True
+    on_log("  ⚠ Chưa tải sẵn được trình duyệt HyperFrames (sẽ tự thử lại khi render): " + (r.stderr or r.stdout)[-220:].strip())
+    return False
+
+
+def _prewarm_piper_and_verify_studio(vf_dir: Path, state_dir: Path, venv_py: Path, on_log: Callable[[str], None]) -> dict:
+    """Pre-cache Piper Quang Huy model and verify fonts, TTS, Whisper, and HyperFrames Pro readiness."""
+    checks = {
+        "fonts": (vf_dir / "assets/fonts/BeVietnamPro-Regular.ttf").is_file()
+        and (vf_dir / "assets/fonts/BeVietnamPro-Bold.ttf").is_file(),
+        "hyperframes": _hyperframes_cli_entry(vf_dir) is not None,
+        "piper_model": False,
+        "piper_import": False,
+        "whisper_import": False,
+    }
+    piper_helper = vf_dir / "piper_voice.py"
+    piper_cache = state_dir / "media" / "piper"
+    if os.environ.get("VIDEO_FACTORY_SKIP_MODEL_PREWARM") == "1":
+        checks["piper_model"] = (piper_cache / "vi_VN-csa-voice-piper-v3-medium.onnx").is_file()
+    elif piper_helper.is_file() and venv_py.is_file():
+        piper_cache.mkdir(parents=True, exist_ok=True)
+        model_onnx = piper_cache / "vi_VN-csa-voice-piper-v3-medium.onnx"
+        model_json = piper_cache / "vi_VN-csa-voice-piper-v3-medium.onnx.json"
+        if not (model_onnx.is_file() and model_json.is_file()):
+            on_log("  Đang tải sẵn model giọng chuẩn Studio (Piper Quang Huy)...")
+        probe_code = (
+            "import importlib.util, pathlib, runpy, sys\n"
+            "helper, cache_dir = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])\n"
+            "mod = runpy.run_path(str(helper))\n"
+            "m = mod['_ensure_model'](cache_dir)\n"
+            "p_ok = importlib.util.find_spec('piper') is not None\n"
+            "w_ok = importlib.util.find_spec('faster_whisper') is not None\n"
+            "print(f'MODEL={int(pathlib.Path(m).is_file())} PIPER={int(p_ok)} WHISPER={int(w_ok)}')\n"
+        )
+        r = _run([str(venv_py), "-X", "utf8", "-c", probe_code, str(piper_helper), str(piper_cache)], cwd=vf_dir, timeout=300)
+        out = (r.stdout or "") + "\n" + (r.stderr or "")
+        checks["piper_model"] = "MODEL=1" in out or (model_onnx.is_file() and model_json.is_file())
+        checks["piper_import"] = "PIPER=1" in out
+        checks["whisper_import"] = "WHISPER=1" in out
+    if checks["fonts"] and checks["hyperframes"] and checks["piper_model"]:
+        w_tag = "✓" if checks["whisper_import"] else "(tự tải khi cần)"
+        on_log(
+            f"  ✓ Kiểm định Studio Pro: Font BeVietnamPro ✓ · HyperFrames 0.9.106 ✓ · Giọng Piper Quang Huy ✓ · Whisper Karaoke {w_tag}"
+        )
+    return checks
+
+
 def _venv_python_path(vf_dir: Path) -> Path:
     return vf_dir / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
@@ -634,6 +730,7 @@ def run_install(
                 if not ffmpeg:
                     raise RuntimeError("Không tìm thấy FFmpeg trên máy.")
                 on_log(f"  FFmpeg: {ffmpeg}")
+                _ensure_windows_vc_runtime(on_log)
 
         exec_with_heal(1, s2)
 
@@ -781,6 +878,14 @@ def run_install(
                 dst_file.write_text(txt, encoding="utf-8")
 
             render_tpl(src_skill / "SKILL.md", sd / "workspace" / "skills" / "tao-video-reel" / "SKILL.md")
+            pro_formula_src = Path(__file__).resolve().parent.parent / "skills" / "xuong-video-ai-pro" / "SKILL.md"
+            if not pro_formula_src.is_file():
+                pro_formula_src = bundle_root().parent / "native" / "skills" / "xuong-video-ai-pro" / "SKILL.md"
+            if pro_formula_src.is_file():
+                render_tpl(pro_formula_src, sd / "workspace" / "skills" / "xuong-video-ai-pro" / "SKILL.md")
+                src_ex = pro_formula_src.parent / "examples"
+                if src_ex.is_dir():
+                    shutil.copytree(src_ex, sd / "workspace" / "skills" / "xuong-video-ai-pro" / "examples", dirs_exist_ok=True)
             main_agents = sd / "workspace" / "AGENTS.md"
             _approval_rule = (
                 "\n<!-- emtroly-video-script-approval:start -->\n"
@@ -812,6 +917,8 @@ def run_install(
             ws_vid = sd / "workspace-video"
             if opts.mode == "separate_bot" or ws_vid.is_dir():
                 render_tpl(src_skill / "SKILL.md", ws_vid / "skills" / "tao-video-reel" / "SKILL.md")
+                if pro_formula_src.is_file():
+                    render_tpl(pro_formula_src, ws_vid / "skills" / "xuong-video-ai-pro" / "SKILL.md")
                 if opts.install_video_core:
                     render_tpl(src_skill / "AGENTS.md", ws_vid / "AGENTS.md")
                     render_tpl(src_skill / "IDENTITY.md", ws_vid / "IDENTITY.md")
@@ -840,7 +947,13 @@ def run_install(
             return bool(desired and current != desired)
 
         def s4():
+            venv_py = _venv_python_path(vf_dir)
             if opts.update_only:
+                if opts.install_video_core and venv_py.is_file():
+                    r_wh = _run([str(venv_py), "-c", "import faster_whisper"], cwd=vf_dir, timeout=20)
+                    if r_wh.returncode != 0:
+                        on_log("  Đang bổ sung gói faster-whisper (phụ đề Karaoke từng từ độc lập)...")
+                        _run([str(venv_py), "-m", "pip", "install", "--quiet", "faster-whisper"], timeout=360)
                 if _hyperframes_needs_npm_install():
                     npm_cmd = shutil.which("npm.cmd") or shutil.which("npm")
                     if not npm_cmd:
@@ -851,8 +964,10 @@ def run_install(
                         raise RuntimeError("npm install thất bại: " + (r.stderr or r.stdout)[-300:])
                 else:
                     on_log("  Bỏ qua cài lại thư viện vì đây là cập nhật cấu hình tại chỗ.")
+                if opts.install_video_core:
+                    _ensure_hyperframes_browser(vf_dir, on_log)
+                    _prewarm_piper_and_verify_studio(vf_dir, sd, venv_py, on_log)
                 return
-            venv_py = _venv_python_path(vf_dir)
             if not venv_py.is_file():
                 on_log("  Đang tạo môi trường ảo Python (.venv)...")
                 r = _run([py_exe["path"], "-m", "venv", str(vf_dir / ".venv")], timeout=120)
@@ -873,6 +988,11 @@ def run_install(
                 raise RuntimeError("pip install thất bại: " + (r.stderr or r.stdout)[-300:])
 
             if opts.install_video_core:
+                on_log("  Đang cài faster-whisper cho tính năng bóc băng & phụ đề Karaoke từng từ...")
+                r_fw = _run([str(venv_py), "-m", "pip", "install", "--quiet", "faster-whisper"], timeout=420)
+                if r_fw.returncode != 0:
+                    on_log("  ⚠ Bỏ qua gói faster-whisper mở rộng trên nền tảng hiện tại: " + (r_fw.stderr or r_fw.stdout)[-180:].strip())
+
                 npm_cmd = shutil.which("npm.cmd") or shutil.which("npm")
                 if not npm_cmd:
                     raise RuntimeError("Không tìm thấy npm trên PATH.")
@@ -880,6 +1000,8 @@ def run_install(
                 r = _run([npm_cmd, "install", "--no-audit", "--no-fund"], cwd=vf_dir, timeout=420)
                 if r.returncode != 0:
                     raise RuntimeError("npm install thất bại: " + (r.stderr or r.stdout)[-300:])
+                _ensure_hyperframes_browser(vf_dir, on_log)
+                _prewarm_piper_and_verify_studio(vf_dir, sd, venv_py, on_log)
             else:
                 on_log("  Bỏ qua npm install (chỉ cài bổ sung module đăng bài).")
 

@@ -27,12 +27,31 @@ def tool(name):
     if not program and not bundled.is_file():
         local_app = os.environ.get("LOCALAPPDATA", "").strip()
         if os.name == "nt" and local_app:
-            deps = Path(local_app) / "MemberInstaller" / "dependencies"
+            la = Path(local_app)
+            deps = la / "MemberInstaller" / "dependencies"
             if deps.is_dir():
                 for ff_bin in sorted(deps.glob("ffmpeg-*/bin"), reverse=True):
                     cand = ff_bin / f"{name}.exe"
                     if cand.is_file():
                         return str(cand)
+            wg_pkg_dir = la / "Microsoft" / "WinGet" / "Packages"
+            wg_cands = [la / "Microsoft" / "WinGet" / "Links" / f"{name}.exe"]
+            if wg_pkg_dir.is_dir():
+                wg_cands.extend(p / f"{name}.exe" for p in sorted(wg_pkg_dir.glob("Gyan.FFmpeg*/*/bin"), reverse=True))
+            wg_cands.append(Path(r"C:\ffmpeg\bin") / f"{name}.exe")
+            for wg_cand in wg_cands:
+                if wg_cand.is_file():
+                    return str(wg_cand)
+        else:
+            unix_deps = Path.home() / ".local" / "share" / "installer_emtroly" / "dependencies"
+            if unix_deps.is_dir():
+                for ff_dir in sorted(unix_deps.glob("ffmpeg*"), reverse=True):
+                    cand = (ff_dir / "bin" / name) if (ff_dir / "bin").is_dir() else (ff_dir / name)
+                    if cand.is_file():
+                        return str(cand)
+            for sys_d in (Path.home() / ".local/bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin")):
+                if (sys_d / name).is_file():
+                    return str(sys_d / name)
         raise ValueError(f"Không tìm thấy {name}. Cài FFmpeg và thêm vào PATH.")
     return program or str(bundled)
 
@@ -49,6 +68,8 @@ def hyperframes():
                     if cand.is_file():
                         node = str(cand)
                         break
+        if not node and Path(r"C:\Program Files\nodejs\node.exe").is_file():
+            node = r"C:\Program Files\nodejs\node.exe"
     cli = HERE / "node_modules" / "hyperframes" / "dist" / "cli.js"
     if not node or not cli.is_file():
         raise ValueError("Chưa cài Node.js hoặc HyperFrames. Chạy setup.ps1.")

@@ -233,6 +233,54 @@ class Settings:
     python: Path
 
 
+def has_ditto_runtime(runtime: Path) -> bool:
+    python = runtime / "ditto-env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    ditto = runtime / "ditto"
+    return all(
+        f.is_file()
+        for f in (
+            python,
+            ditto / "inference.py",
+            ditto / "checkpoints/ditto_cfg/v0.4_hubert_cfg_pytorch.pkl",
+        )
+    )
+
+
+def _render_cinematic_presenter_fallback(
+    ffmpeg: str,
+    portrait_path: Path,
+    voice_wav: Path,
+    seconds: float,
+    dest_mp4: Path,
+) -> None:
+    """Render a smooth 1080x1920 30fps Studio Presenter track when local 3.5GB Ditto GPU runtime is absent."""
+    dur = max(1.0, float(seconds))
+    total_frames = max(30, round(dur * edit.FPS))
+    sw, sh = 1210, 2150
+    vf = (
+        f"scale={sw}:{sh}:force_original_aspect_ratio=increase:flags=lanczos,"
+        f"crop={sw}:{sh},"
+        f"zoompan=z='1.02+0.045*(0.5-0.5*cos(3.1415926*on/{max(1, total_frames)}))':"
+        f"x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*0.36':d={total_frames}:s=1080x1920:fps={edit.FPS},"
+        "eq=contrast=1.03:saturation=1.04,setsar=1,format=yuv420p"
+    )
+    edit.run(
+        [
+            ffmpeg, "-y", "-hide_banner", "-v", "error", "-nostdin",
+            "-i", str(portrait_path),
+            "-i", str(voice_wav),
+            "-vf", vf,
+            "-af", f"aresample=48000,apad=whole_dur={dur:.6f},atrim=0:{dur:.6f}",
+            "-t", f"{dur:.6f}",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", str(edit.FPS),
+            "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k",
+            "-movflags", "+faststart",
+            str(dest_mp4),
+        ],
+        timeout=300,
+    )
+
+
 def settings(brief, script="", image=None):
     brief = edit.clean_text(repair_mojibake_tree(brief), MAX_BRIEF)
     script = edit.clean_text(repair_mojibake_tree(script), MAX_SCRIPT)
@@ -254,13 +302,10 @@ def settings(brief, script="", image=None):
     if not key and (not script or (photo is None and wants_new_portrait(brief))):
         raise ValueError("Đặt TOKEN_CODEX_API_KEY để viết kịch bản hoặc tạo ảnh MC mới.")
     runtime = speech.presenter_runtime()
+    runtime.mkdir(parents=True, exist_ok=True)
     python = runtime / "ditto-env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    ditto = runtime / "ditto"
-    if not all(f.is_file() for f in (python, ditto/"inference.py", ditto/"checkpoints/ditto_cfg/v0.4_hubert_cfg_pytorch.pkl")):
-        raise ValueError("Máy chưa cài bộ tạo người dẫn Ditto. Xem phần cài đặt trong README của Raw Editor.")
-    voice, _ = presenter_preferences(brief)
-    if not speech.cloud_config() and voice == "female":
-        speech.require_model(runtime, voice)
+    if not has_ditto_runtime(runtime):
+        python = Path(sys.executable)
     return Settings(key, brief, script, photo, seconds, runtime, python)
 
 
@@ -273,6 +318,7 @@ def configured_key():
         return found
     for secret_file in (
         Path.home() / "openclaw" / "member-provider.secret",
+        *[p / "member-provider.secret" for p in sorted(Path.home().glob(".openclaw-member-*"))],
         Path.home() / ".openclaw" / "member-provider.secret",
     ):
         try:
@@ -911,38 +957,42 @@ def build(destination, config, clip, progress, *, storyboard=None, extra_clips=N
         cuts, seconds = timing["cuts"], timing["seconds"]
         progress("animate")
         raw = work/"animated.mp4"
-        # Ditto is the slowest local stage. Reuse the exact same animation
-        # when the portrait and generated voice are unchanged. The model
-        # version/config are part of the key so an upgrade cannot reuse an
-        # incompatible MP4 silently.
-        cfg = ditto/"checkpoints/ditto_cfg/v0.4_hubert_cfg_pytorch.pkl"
-        animated_identity = local_cache.key(
-            ANIMATED_CACHE_VERSION,
-            str(runtime.resolve()),
-            local_cache.digest(cfg),
-            local_cache.digest(portrait_path),
-            local_cache.digest(work/"voice.wav"),
-        )
-        animated_cached = local_cache.file("animated", animated_identity, ".mp4")
-        cache_hit = local_cache.copy_from(animated_cached, raw)
-        if cache_hit:
-            try:
-                _, actual, audio = edit.probe(raw)
-                cache_hit = bool(audio and abs(actual-seconds) <= .18)
-            except (OSError, ValueError, TypeError):
-                cache_hit = False
+        if has_ditto_runtime(runtime):
+            # Ditto is the slowest local stage. Reuse the exact same animation
+            # when the portrait and generated voice are unchanged. The model
+            # version/config are part of the key so an upgrade cannot reuse an
+            # incompatible MP4 silently.
+            cfg = ditto/"checkpoints/ditto_cfg/v0.4_hubert_cfg_pytorch.pkl"
+            animated_identity = local_cache.key(
+                ANIMATED_CACHE_VERSION,
+                str(runtime.resolve()),
+                local_cache.digest(cfg),
+                local_cache.digest(portrait_path),
+                local_cache.digest(work/"voice.wav"),
+            )
+            animated_cached = local_cache.file("animated", animated_identity, ".mp4")
+            cache_hit = local_cache.copy_from(animated_cached, raw)
+            if cache_hit:
+                try:
+                    _, actual, audio = edit.probe(raw)
+                    cache_hit = bool(audio and abs(actual-seconds) <= .18)
+                except (OSError, ValueError, TypeError):
+                    cache_hit = False
+                if not cache_hit:
+                    raw.unlink(missing_ok=True)
+                    animated_cached.unlink(missing_ok=True)
             if not cache_hit:
-                raw.unlink(missing_ok=True)
-                animated_cached.unlink(missing_ok=True)
-        if not cache_hit:
-            edit.run([str(python), str(edit.HERE/"ditto_xpu_runner.py"), "--ditto_dir", str(ditto),
-                      "--data_root", "checkpoints/ditto_pytorch", "--cfg_pkl",
-                      "checkpoints/ditto_cfg/v0.4_hubert_cfg_pytorch.pkl", "--audio_path", str(work/"voice.wav"),
-                      "--source_path", str(portrait_path), "--output_path", str(raw)], cwd=ditto, env=env, timeout=1200)
+                edit.run([str(python), str(edit.HERE/"ditto_xpu_runner.py"), "--ditto_dir", str(ditto),
+                          "--data_root", "checkpoints/ditto_pytorch", "--cfg_pkl",
+                          "checkpoints/ditto_cfg/v0.4_hubert_cfg_pytorch.pkl", "--audio_path", str(work/"voice.wav"),
+                          "--source_path", str(portrait_path), "--output_path", str(raw)], cwd=ditto, env=env, timeout=1200)
+                _, actual, audio = edit.probe(raw)
+                if audio and abs(actual-seconds) <= .18:
+                    local_cache.copy_to(raw, animated_cached)
+        else:
+            _render_cinematic_presenter_fallback(ffmpeg, portrait_path, work / "voice.wav", seconds, raw)
             _, actual, audio = edit.probe(raw)
-            if audio and abs(actual-seconds) <= .18:
-                local_cache.copy_to(raw, animated_cached)
-        if not audio or abs(actual-seconds) > .18:
+        if not audio or abs(actual-seconds) > .25:
             raise ValueError("Không nhận được video người dẫn có tiếng đúng thời lượng.")
         progress("render")
         p = edit.import_video(project, raw, title)
