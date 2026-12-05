@@ -291,6 +291,41 @@ def clear_saved_setup_draft() -> None:
         pass
 
 
+def get_assumed_installed_file_path() -> Path:
+    cfg_root = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(cfg_root) if cfg_root else (Path.home() / ".config")
+    return base / "anhlaptrinh" / "emtroly" / "assumed-installed.json"
+
+
+def is_assumed_installed() -> bool:
+    return get_assumed_installed_file_path().is_file()
+
+
+def set_assumed_installed(custom_root: str = "") -> Path:
+    target = get_assumed_installed_file_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "enabled": True,
+        "markedAt": datetime.now(timezone.utc).isoformat(),
+        "customRoot": (custom_root or "").strip(),
+    }
+    target.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
+    return target
+
+
+def clear_assumed_installed() -> None:
+    target = get_assumed_installed_file_path()
+    try:
+        if target.exists():
+            target.unlink()
+    except OSError:
+        pass
+
+
 def verify_license_key(
     api_key: str,
     authority_base_url: str | None = None,

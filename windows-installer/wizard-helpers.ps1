@@ -76,20 +76,131 @@ function Read-EmTroLySharedUtf8File {
   return ''
 }
 
+function Get-EmTroLyAssumedInstalledFilePath {
+  if (-not $env:LOCALAPPDATA) { return '' }
+  return (Join-Path $env:LOCALAPPDATA 'AnhLapTrinh\EmTroLy\assumed-installed.json')
+}
+
+function Get-EmTroLyAssumedInstalledInfo {
+  $marker = Get-EmTroLyAssumedInstalledFilePath
+  if ([string]::IsNullOrWhiteSpace($marker) -or -not (Test-Path -LiteralPath $marker -PathType Leaf)) {
+    return $null
+  }
+  try {
+    $raw = Read-EmTroLySharedUtf8File -Path $marker
+    if (-not [string]::IsNullOrWhiteSpace($raw)) {
+      return ($raw | ConvertFrom-Json)
+    }
+  } catch { }
+  return [pscustomobject]@{ enabled = $true; customRoot = '' }
+}
+
+function Test-EmTroLyAssumedInstalled {
+  $marker = Get-EmTroLyAssumedInstalledFilePath
+  return (-not [string]::IsNullOrWhiteSpace($marker) -and (Test-Path -LiteralPath $marker -PathType Leaf))
+}
+
+function Set-EmTroLyAssumedInstalled {
+  param([string]$CustomRoot = '')
+  $marker = Get-EmTroLyAssumedInstalledFilePath
+  if ([string]::IsNullOrWhiteSpace($marker)) { return $false }
+  try {
+    $dir = Split-Path -Parent $marker
+    if ($dir -and -not (Test-Path -LiteralPath $dir -PathType Container)) {
+      [void][IO.Directory]::CreateDirectory($dir)
+    }
+    $payload = ([ordered]@{
+      enabled    = $true
+      markedAt   = [DateTimeOffset]::UtcNow.ToString('o')
+      customRoot = if ($CustomRoot) { $CustomRoot.Trim() } else { '' }
+    } | ConvertTo-Json -Compress) + "`n"
+    [IO.File]::WriteAllText($marker, $payload, (New-Object System.Text.UTF8Encoding($false)))
+    if (Get-Command -Name 'Set-EmTroLyPrivateFileAcl' -ErrorAction Ignore) {
+      Set-EmTroLyPrivateFileAcl $marker
+    }
+    return $true
+  } catch {
+    return $false
+  }
+}
+
+function Clear-EmTroLyAssumedInstalled {
+  $marker = Get-EmTroLyAssumedInstalledFilePath
+  if ($marker -and (Test-Path -LiteralPath $marker -PathType Leaf)) {
+    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Resolve-EmTroLyExistingOpenClawRoot {
+  param([string]$PreferredCustomRoot = '')
+  $candidates = New-Object System.Collections.Generic.List[string]
+  if (-not [string]::IsNullOrWhiteSpace($PreferredCustomRoot)) {
+    [void]$candidates.Add($PreferredCustomRoot.Trim())
+  }
+  $assumedObj = Get-EmTroLyAssumedInstalledInfo
+  if ($assumedObj -and $assumedObj.PSObject.Properties['customRoot'] -and -not [string]::IsNullOrWhiteSpace([string]$assumedObj.customRoot)) {
+    [void]$candidates.Add(([string]$assumedObj.customRoot).Trim())
+  }
+  if (-not [string]::IsNullOrWhiteSpace($env:OPENCLAW_STATE_DIR)) {
+    [void]$candidates.Add($env:OPENCLAW_STATE_DIR.Trim())
+  }
+  $uHome = if ($env:EMTROLY_TEST_USERPROFILE) { $env:EMTROLY_TEST_USERPROFILE } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { '' }
+  if ($uHome) {
+    [void]$candidates.Add((Join-Path $uHome 'openclaw'))
+    [void]$candidates.Add((Join-Path $uHome '.openclaw-member-emtroly'))
+    foreach ($mDir in @(Get-ChildItem -Path $uHome -Directory -Filter '.openclaw-member-*' -Force -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending)) {
+      [void]$candidates.Add($mDir.FullName)
+    }
+    [void]$candidates.Add((Join-Path $uHome '.openclaw'))
+  }
+  $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+  foreach ($cand in $candidates) {
+    if ([string]::IsNullOrWhiteSpace($cand)) { continue }
+    $clean = $cand.Trim().TrimEnd('\')
+    if (-not $seen.Add($clean)) { continue }
+    $cfgFile = Join-Path $clean 'openclaw.json'
+    $instMarker = Join-Path $clean '.emtroly-installing.json'
+    if ((Test-Path -LiteralPath $cfgFile -PathType Leaf) -and -not (Test-Path -LiteralPath $instMarker -PathType Leaf)) {
+      return $clean
+    }
+  }
+  return ''
+}
+
 if (-not (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore)) {
   function Get-EmTroLyInstalledState {
-    $root = if ($env:USERPROFILE) { Join-Path $env:USERPROFILE 'openclaw' } else { '' }
-    $configPath = if ($root) { Join-Path $root 'openclaw.json' } else { '' }
-    $installingMarker = if ($root) { Join-Path $root '.emtroly-installing.json' } else { '' }
+    $defaultRoot = if ($env:USERPROFILE) { Join-Path $env:USERPROFILE 'openclaw' } else { '' }
+    $defaultCfg = if ($defaultRoot) { Join-Path $defaultRoot 'openclaw.json' } else { '' }
+    $installingMarker = if ($defaultRoot) { Join-Path $defaultRoot '.emtroly-installing.json' } else { '' }
+    $hasInstallingMarker = ($installingMarker -and (Test-Path -LiteralPath $installingMarker -PathType Leaf))
+    $hasNativeConfig = ($defaultCfg -and (Test-Path -LiteralPath $defaultCfg -PathType Leaf) -and (-not $hasInstallingMarker))
+    $assumed = (-not $hasInstallingMarker) -and (Test-EmTroLyAssumedInstalled)
+
     $codexInfo = if (Get-Command -Name 'Find-EmTroLyCodexCli' -ErrorAction Ignore) {
       Find-EmTroLyCodexCli
     } else {
       [pscustomobject]@{ Available = $false; Executable = ''; CodexHome = ''; Source = 'none'; Label = '' }
     }
-    if (-not $configPath -or -not (Test-Path -LiteralPath $configPath -PathType Leaf) -or ($installingMarker -and (Test-Path -LiteralPath $installingMarker -PathType Leaf))) {
+
+    $root = $defaultRoot
+    $configPath = $defaultCfg
+    $hasLocalConfig = $hasNativeConfig
+    if (-not $hasNativeConfig -and $assumed) {
+      $detectedRoot = Resolve-EmTroLyExistingOpenClawRoot
+      if (-not [string]::IsNullOrWhiteSpace($detectedRoot)) {
+        $root = $detectedRoot
+        $configPath = Join-Path $detectedRoot 'openclaw.json'
+        $hasLocalConfig = $true
+      }
+    }
+
+    if (-not $hasLocalConfig -and -not $assumed) {
       return [pscustomobject]@{
         OpenClawInstalled = $false
-        Root              = $root
+        AssumedInstalled  = $false
+        HasNativeConfig   = $false
+        HasLocalConfig    = $false
+        Root              = $defaultRoot
         AccountName       = 'emtroly'
         AssistantName     = 'Em Trợ Lý'
         BaseUrl           = 'https://codex.anhlaptrinh.vn/v1'
@@ -106,6 +217,31 @@ if (-not (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore)) {
         CodexInstalled    = [bool]$codexInfo.Available
       }
     }
+
+    if (-not $hasLocalConfig -and $assumed) {
+      return [pscustomobject]@{
+        OpenClawInstalled = $true
+        AssumedInstalled  = $true
+        HasNativeConfig   = $false
+        HasLocalConfig    = $false
+        Root              = $defaultRoot
+        AccountName       = 'emtroly'
+        AssistantName     = 'Em Trợ Lý'
+        BaseUrl           = 'https://codex.anhlaptrinh.vn/v1'
+        Model             = 'gpt-6.2-sol'
+        OwnerIds          = ''
+        GroupId           = ''
+        GatewayPort       = '18789'
+        Audience          = ''
+        Addressing        = ''
+        Style             = ''
+        HasTelegramToken  = $false
+        HasProviderSecret = $true
+        ZaloInstalled     = $false
+        CodexInstalled    = [bool]$codexInfo.Available
+      }
+    }
+
     $assistantName = 'Em Trợ Lý'
     $baseUrl = 'https://codex.anhlaptrinh.vn/v1'
     $model = 'gpt-6.2-sol'
@@ -113,6 +249,8 @@ if (-not (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore)) {
     $groupId = ''
     $gatewayPort = '0'
     $accountName = 'emtroly'
+    $inlineHasToken = $false
+    $inlineZaloEnabled = $false
     try {
       $cfg = (Read-EmTroLySharedUtf8File -Path $configPath) | ConvertFrom-Json
       if ($cfg.agents -and $cfg.agents.entries -and $cfg.agents.entries.main -and $cfg.agents.entries.main.name) {
@@ -129,10 +267,16 @@ if (-not (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore)) {
       }
       if ($cfg.agents -and $cfg.agents.defaults -and $cfg.agents.defaults.model -and $cfg.agents.defaults.model.primary) {
         $primary = [string]$cfg.agents.defaults.model.primary
-        if ($primary -match '^customer/(.+)$') { $model = $Matches[1] }
+        if ($primary -match '^[^/]+/(.+)$') { $model = $Matches[1] }
       }
       if ($cfg.gateway -and $cfg.gateway.port) { $gatewayPort = [string]$cfg.gateway.port }
+      if ($cfg.plugins -and $cfg.plugins.entries -and $cfg.plugins.entries.zalouser -and $cfg.plugins.entries.zalouser.enabled -eq $true) {
+        $inlineZaloEnabled = $true
+      }
       if ($cfg.channels -and $cfg.channels.telegram) {
+        if ($cfg.channels.telegram.botToken -and ([string]$cfg.channels.telegram.botToken).Trim().Length -gt 10) {
+          $inlineHasToken = $true
+        }
         if ($cfg.channels.telegram.defaultAccount) {
           $accountName = [string]$cfg.channels.telegram.defaultAccount
         } elseif ($cfg.channels.telegram.accounts) {
@@ -141,6 +285,9 @@ if (-not (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore)) {
         }
         if ($cfg.channels.telegram.accounts -and $cfg.channels.telegram.accounts.$accountName) {
           $account = $cfg.channels.telegram.accounts.$accountName
+          if ($account.botToken -and ([string]$account.botToken).Trim().Length -gt 10) {
+            $inlineHasToken = $true
+          }
           $detectedGroups = New-Object System.Collections.Generic.List[string]
           if ($account.groups) {
             foreach ($grpProp in @($account.groups.PSObject.Properties | Where-Object { $_.Name -match '^-[1-9][0-9]*$' })) {
@@ -172,14 +319,31 @@ if (-not (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore)) {
       }
       $ownerIds = ($ownersList -join ',')
     } catch { }
+    if (($gatewayPort -eq '0' -or [string]::IsNullOrWhiteSpace($gatewayPort)) -and $root) {
+      $instFile = Join-Path $root 'installer-instance.json'
+      if (Test-Path -LiteralPath $instFile -PathType Leaf) {
+        try {
+          $instJsonObj = (Read-EmTroLySharedUtf8File -Path $instFile) | ConvertFrom-Json
+          if ($instJsonObj -and $instJsonObj.port) { $gatewayPort = [string]$instJsonObj.port }
+        } catch { }
+      }
+      if (($gatewayPort -eq '0' -or [string]::IsNullOrWhiteSpace($gatewayPort)) -and -not $hasNativeConfig) {
+        $gatewayPort = '18789'
+      }
+    }
     $tokenFile = Join-Path $root 'telegram.token'
     $secretFile = Join-Path $root 'member-provider.secret'
-    $hasToken = (Test-Path -LiteralPath $tokenFile -PathType Leaf) -and ((Get-Item -LiteralPath $tokenFile).Length -gt 5)
+    $hasToken = ((Test-Path -LiteralPath $tokenFile -PathType Leaf) -and ((Get-Item -LiteralPath $tokenFile).Length -gt 5)) -or $inlineHasToken
     $hasSecret = ((Test-Path -LiteralPath $secretFile -PathType Leaf) -and ((Get-Item -LiteralPath $secretFile).Length -gt 3)) -or
-      (-not [string]::IsNullOrWhiteSpace($codexInfo.CodexHome))
-    $hasZalo = (Test-Path -LiteralPath (Join-Path $root 'workspace\skills\telegram-zalo-owner-login\SKILL.md') -PathType Leaf)
+      (-not [string]::IsNullOrWhiteSpace($codexInfo.CodexHome)) -or $assumed
+    $zaloCredPath = Join-Path $root 'credentials\zalouser'
+    $hasZaloCreds = (Test-Path -LiteralPath $zaloCredPath -PathType Container) -and @(Get-ChildItem -LiteralPath $zaloCredPath -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0
+    $hasZalo = (Test-Path -LiteralPath (Join-Path $root 'workspace\skills\telegram-zalo-owner-login\SKILL.md') -PathType Leaf) -or $inlineZaloEnabled -or $hasZaloCreds
     return [pscustomobject]@{
       OpenClawInstalled = $true
+      AssumedInstalled  = [bool]$assumed
+      HasNativeConfig   = [bool]$hasNativeConfig
+      HasLocalConfig    = $true
       Root              = $root
       AccountName       = $accountName
       AssistantName     = $assistantName
@@ -599,8 +763,15 @@ function Get-EmTroLyLiveDashboardStatus {
   $portNum = 0
   [void][int]::TryParse([string]$st.GatewayPort, [ref]$portNum)
   $gatewayOnline = $false
-  if ($st.OpenClawInstalled -and $portNum -ge 1024) {
-    $gatewayOnline = Test-EmTroLyTcpEndpoint -TargetHost '127.0.0.1' -Port $portNum -TimeoutMs 450
+  if ($st.OpenClawInstalled) {
+    if ($portNum -ge 1024) {
+      $gatewayOnline = Test-EmTroLyTcpEndpoint -TargetHost '127.0.0.1' -Port $portNum -TimeoutMs 450
+    } elseif (Test-EmTroLyTcpEndpoint -TargetHost '127.0.0.1' -Port 18789 -TimeoutMs 450) {
+      $portNum = 18789
+      $gatewayOnline = $true
+    } elseif ($st.PSObject.Properties['AssumedInstalled'] -and $st.AssumedInstalled) {
+      $portNum = 18789
+    }
   }
 
   $ownerCount = @($st.OwnerIds -split ',' | Where-Object { $_ -match '^[1-9][0-9]*$' }).Count
@@ -1072,12 +1243,52 @@ function Get-EmTroLySavedLicenseKey {
     }
   }
   if (-not $legacyKey -and $env:USERPROFILE) {
-    $secFile = Join-Path $env:USERPROFILE 'openclaw\member-provider.secret'
-    if (Test-Path -LiteralPath $secFile -PathType Leaf) {
-      try {
-        $v2 = ([IO.File]::ReadAllText($secFile, [System.Text.Encoding]::UTF8)).Trim()
-        if ($v2) { $legacyKey = $v2 }
-      } catch { }
+    $candRoots = @((Join-Path $env:USERPROFILE 'openclaw'), (Join-Path $env:USERPROFILE '.openclaw-member-emtroly'))
+    foreach ($mDir in @(Get-ChildItem -Path $env:USERPROFILE -Directory -Filter '.openclaw-member-*' -Force -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending)) {
+      $candRoots += $mDir.FullName
+    }
+    $candRoots += (Join-Path $env:USERPROFILE '.openclaw')
+    foreach ($cr in @($candRoots | Select-Object -Unique)) {
+      $secCand = Join-Path $cr 'member-provider.secret'
+      if (Test-Path -LiteralPath $secCand -PathType Leaf) {
+        try {
+          $vSec = ([IO.File]::ReadAllText($secCand, [System.Text.Encoding]::UTF8)).Trim()
+          if ($vSec) { $legacyKey = $vSec; break }
+        } catch { }
+      }
+      $cfgCand = Join-Path $cr 'openclaw.json'
+      if (Test-Path -LiteralPath $cfgCand -PathType Leaf) {
+        try {
+          $cfgObj = (Read-EmTroLySharedUtf8File -Path $cfgCand) | ConvertFrom-Json
+          if ($cfgObj -and $cfgObj.models -and $cfgObj.models.providers) {
+            foreach ($pProp in @($cfgObj.models.providers.PSObject.Properties)) {
+              $prov = $pProp.Value
+              if ($prov -and $prov.baseUrl -and ([string]$prov.baseUrl).Trim().TrimEnd('/') -ceq 'https://codex.anhlaptrinh.vn/v1') {
+                $inlineKey = ([string]$prov.apiKey).Trim()
+                if ($inlineKey -and $inlineKey -notmatch '^\$\{' -and $inlineKey.Length -ge 8) {
+                  $legacyKey = $inlineKey
+                  break
+                }
+              }
+            }
+          }
+          if ($legacyKey) { break }
+        } catch { }
+      }
+    }
+    if (-not $legacyKey) {
+      $uCodexCfg = Join-Path $env:USERPROFILE '.codex\config.toml'
+      $uCodexAuth = Join-Path $env:USERPROFILE '.codex\auth.json'
+      if ((Test-Path -LiteralPath $uCodexCfg -PathType Leaf) -and (Test-Path -LiteralPath $uCodexAuth -PathType Leaf)) {
+        try {
+          $tomlTxt = [IO.File]::ReadAllText($uCodexCfg, [System.Text.Encoding]::UTF8)
+          if ($tomlTxt -match 'https://codex\.anhlaptrinh\.vn/v1') {
+            $uAuthObj = [IO.File]::ReadAllText($uCodexAuth, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+            $vCodex = ([string]$uAuthObj.OPENAI_API_KEY).Trim()
+            if ($vCodex) { $legacyKey = $vCodex }
+          }
+        } catch { }
+      }
     }
   }
   if (-not $legacyKey -and $env:LOCALAPPDATA) {
@@ -1213,6 +1424,7 @@ function Test-EmTroLyHasAnyFootprint {
       'EmTroLyUI\license.key',
       'AnhLapTrinh\EmTroLy\activation.dat',
       'AnhLapTrinh\EmTroLy\setup-draft.dat',
+      'AnhLapTrinh\EmTroLy\assumed-installed.json',
       'AnhLapTrinh\EmTroLy\signed-out.flag'
     )) {
       if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA $rel)) { return $true }

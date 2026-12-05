@@ -77,6 +77,8 @@ def find_installed_instance_root(preferred_member="emtroly"):
             return candidate
     if (home / "openclaw/openclaw.json").is_file():
         return home / "openclaw"
+    if (home / ".openclaw/openclaw.json").is_file():
+        return home / ".openclaw"
     return None
 
 
@@ -232,12 +234,14 @@ def main():
     notebook = ttk.Notebook(window)
     notebook.grid(row=2, column=0, sticky="nsew", padx=16, pady=(12, 16))
 
+    tab_dashboard = ttk.Frame(notebook, style="Card.TFrame", padding=20)
     tab_connect = ttk.Frame(notebook, style="Card.TFrame", padding=20)
     tab_profile = ttk.Frame(notebook, style="Card.TFrame", padding=20)
     tab_modular = ttk.Frame(notebook, style="Card.TFrame", padding=20)
     tab_store = ttk.Frame(notebook, style="Card.TFrame", padding=20)
     tab_zalo_qr = ttk.Frame(notebook, style="Card.TFrame", padding=20)
     tab_codex = ttk.Frame(notebook, style="Card.TFrame", padding=20)
+    notebook.add(tab_dashboard, text="Tổng quan (Đã cài)")
     notebook.add(tab_connect, text="1. Kết nối & Bảo mật")
     notebook.add(tab_profile, text="2. Cài trọn gói A–Z")
     notebook.add(tab_modular, text="Cài từng phần (Lõi)")
@@ -447,6 +451,14 @@ def main():
     )
     update_dismiss_btn.pack(side="left")
 
+    already_installed_hdr_btn = ttk.Button(
+        header_actions,
+        text="✓ Đã Cài Em Trợ Lý",
+        style="Primary.TButton",
+        command=lambda: enter_installed_mode(),
+    )
+    already_installed_hdr_btn.pack(side="left", padx=(0, 8))
+
     update_hdr_btn = ttk.Button(
         header_actions,
         text="↻ Kiểm tra cập nhật",
@@ -459,7 +471,11 @@ def main():
         header_actions,
         text="Mở Codex CLI",
         style="Secondary.TButton",
-        command=lambda: notebook.select(tab_connect if notebook.select() == str(tab_codex) else tab_codex),
+        command=lambda: notebook.select(
+            (tab_dashboard if (find_installed_instance_root() or license_gate.is_assumed_installed()) else tab_connect)
+            if notebook.select() == str(tab_codex)
+            else tab_codex
+        ),
     )
     quick_btn.pack(side="left", padx=(0, 8))
 
@@ -605,6 +621,133 @@ def main():
     ttk.Button(ctrl_bar, text="Xóa thông số đã lưu", style="Secondary.TButton", command=clear_saved_draft).pack(
         side="left", padx=(12, 0)
     )
+    # =========================================================================
+    # TAB 0: INSTALLED ASSISTANT DASHBOARD ("Đã Cài Em Trợ Lý")
+    # =========================================================================
+    tab_dashboard.columnconfigure(0, weight=1)
+    dash_hero = tk.Frame(tab_dashboard, bg="#EFF6FF", bd=1, relief="solid", padx=18, pady=14)
+    dash_hero.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+    dash_hero.columnconfigure(0, weight=1)
+    dash_title_var = tk.StringVar(value="Em Trợ Lý đã sẵn sàng trên máy")
+    dash_sub_var = tk.StringVar(value="Quản lý nhanh trợ lý, Kho ứng dụng mở rộng, Quét QR Zalo và Codex CLI.")
+    tk.Label(dash_hero, textvariable=dash_title_var, font=font_section, fg="#1E3A8A", bg="#EFF6FF", anchor="w").grid(
+        row=0, column=0, sticky="w"
+    )
+    tk.Label(dash_hero, textvariable=dash_sub_var, font=font_hint, fg="#2563EB", bg="#EFF6FF", anchor="w", wraplength=560, justify="left").grid(
+        row=1, column=0, sticky="w", pady=(3, 0)
+    )
+    dash_hero_btns = tk.Frame(dash_hero, bg="#EFF6FF")
+    dash_hero_btns.grid(row=0, column=1, rowspan=2, sticky="e", padx=(12, 0))
+
+    def _resolve_unix_gateway_url() -> str:
+        inst = find_installed_instance_root(variables.get("member", tk.StringVar(value="emtroly")).get().strip() or "emtroly")
+        port_num = 18789
+        if inst and (inst / "openclaw.json").is_file():
+            try:
+                cfg_obj = json.loads((inst / "openclaw.json").read_text(encoding="utf-8"))
+                p_val = int((cfg_obj.get("gateway") or {}).get("port") or 0)
+                if p_val >= 1024:
+                    port_num = p_val
+            except Exception:
+                pass
+        return f"http://127.0.0.1:{port_num}/"
+
+    def open_unix_gateway_web():
+        webbrowser.open(_resolve_unix_gateway_url())
+
+    def refresh_unix_dashboard():
+        inst = find_installed_instance_root(variables.get("member", tk.StringVar(value="emtroly")).get().strip() or "emtroly")
+        assumed = license_gate.is_assumed_installed()
+        if inst:
+            dash_title_var.set(f"✓ Em Trợ Lý đang sẵn sàng trên máy ({inst.name})")
+            dash_sub_var.set(f"Thư mục: {inst} · Dashboard Web: {_resolve_unix_gateway_url()}")
+        elif assumed:
+            dash_title_var.set("✓ Chế độ Đã Cài Em Trợ Lý (sử dụng bản trợ lý cài sẵn trên máy)")
+            dash_sub_var.set(f"Bạn có thể truy cập thẳng Kho ứng dụng, Codex CLI hoặc mở Dashboard Web ({_resolve_unix_gateway_url()}).")
+        else:
+            dash_title_var.set("Bảng điều khiển Em Trợ Lý")
+            dash_sub_var.set("Chọn 'Đã Cài Em Trợ Lý' nếu máy đã cài sẵn, hoặc chuyển sang tab '1. Kết nối & Bảo mật' để cài mới.")
+        if inst or assumed:
+            already_installed_hdr_btn.pack_forget()
+        else:
+            already_installed_hdr_btn.pack(side="left", padx=(0, 8), before=update_hdr_btn)
+
+    def enter_installed_mode():
+        if not unlocked_state.get("ok"):
+            license_overlay.place(relx=0, rely=0, relwidth=1, relheight=1)
+            license_overlay.lift()
+            lic_msg.set("Vui lòng kích hoạt bản quyền trước khi truy cập giao diện Em Trợ Lý.")
+            return
+        try:
+            license_gate.set_assumed_installed()
+        except OSError:
+            pass
+        codex_dir_var.set(default_workspace_dir())
+        refresh_unix_dashboard()
+        refresh_modular_status()
+        refresh_store_view()
+        notebook.select(tab_dashboard)
+
+    def exit_installed_mode_to_setup():
+        license_gate.clear_assumed_installed()
+        refresh_unix_dashboard()
+        notebook.select(tab_connect)
+
+    ttk.Button(dash_hero_btns, text="← Cài đặt mới", style="Secondary.TButton", command=exit_installed_mode_to_setup).pack(
+        side="left", padx=(0, 6)
+    )
+    ttk.Button(dash_hero_btns, text="Mở Dashboard Web", style="Primary.TButton", command=open_unix_gateway_web).pack(
+        side="left", padx=(0, 6)
+    )
+    ttk.Button(dash_hero_btns, text="Làm mới", style="Secondary.TButton", command=refresh_unix_dashboard).pack(side="left")
+
+    dash_grid = ttk.Frame(tab_dashboard, style="Card.TFrame")
+    dash_grid.grid(row=1, column=0, sticky="nsew")
+    dash_grid.columnconfigure(0, weight=1)
+    dash_grid.columnconfigure(1, weight=1)
+    dash_QuickCards = [
+        (
+            "Kho ứng dụng mở rộng",
+            "Cài đặt & mở nhanh Xưởng Video AI, Video Người Dẫn AI, OpenMontage, Đăng Bài Đa Kênh và quản lý .env.",
+            "Mở Kho ứng dụng →",
+            lambda: notebook.select(tab_store),
+        ),
+        (
+            "Kết nối Zalo cá nhân (/zaloqr)",
+            "Quét mã QR Zalo trực tiếp trên màn hình và gửi đồng thời vào Telegram Chủ sở hữu.",
+            "Quét QR Zalo →",
+            lambda: notebook.select(tab_zalo_qr),
+        ),
+        (
+            "Công cụ Codex CLI",
+            "Ra lệnh bằng tiếng Việt để Codex CLI tự đọc, chỉnh sửa cấu hình, kỹ năng hoặc tự sửa lỗi.",
+            "Mở Codex CLI →",
+            lambda: notebook.select(tab_codex),
+        ),
+        (
+            "Cài đặt & Cập nhật từng phần (Lõi)",
+            "Kiểm tra hoặc nâng cấp riêng Codex CLI, Antigravity IDE, Codex Extension và OpenClaw.",
+            "Mở Cài từng phần →",
+            lambda: notebook.select(tab_modular),
+        ),
+    ]
+    for idx_dc, (dc_title, dc_desc, dc_btn, dc_cmd) in enumerate(dash_QuickCards):
+        r_dc, c_dc = divmod(idx_dc, 2)
+        dc_card = tk.Frame(dash_grid, bg="#F8FAFC", bd=1, relief="solid", padx=16, pady=14)
+        dc_card.grid(row=r_dc, column=c_dc, sticky="nsew", padx=(0, 8) if c_dc == 0 else (8, 0), pady=6)
+        dc_card.columnconfigure(0, weight=1)
+        tk.Label(dc_card, text=dc_title, font=font_bold, fg="#0F172A", bg="#F8FAFC", anchor="w").grid(row=0, column=0, sticky="w")
+        tk.Label(dc_card, text=dc_desc, font=font_hint, fg="#475569", bg="#F8FAFC", anchor="w", justify="left", wraplength=360).grid(
+            row=1, column=0, sticky="w", pady=(4, 10)
+        )
+        ttk.Button(dc_card, text=dc_btn, style="Secondary.TButton", command=dc_cmd).grid(row=2, column=0, sticky="w")
+
+    ttk.Button(
+        ctrl_bar,
+        text="✓ Đã Cài Em Trợ Lý →",
+        style="Secondary.TButton",
+        command=enter_installed_mode,
+    ).pack(side="left", padx=(8, 0))
     ttk.Button(
         ctrl_bar,
         text="Tiếp theo →",
@@ -1039,7 +1182,11 @@ def main():
     def on_tab_changed(_event=None):
         cur_tab = notebook.select()
         on_codex = cur_tab == str(tab_codex)
-        quick_btn.configure(text="← Về phần Cài đặt" if on_codex else "Mở Codex CLI")
+        has_inst = bool(find_installed_instance_root() or license_gate.is_assumed_installed())
+        back_lbl = "← Về Tổng quan" if has_inst else "← Về phần Cài đặt"
+        quick_btn.configure(text=back_lbl if on_codex else "Mở Codex CLI")
+        if cur_tab == str(tab_dashboard):
+            refresh_unix_dashboard()
         if on_codex:
             refresh_codex_state()
         if cur_tab == str(tab_modular):
@@ -2119,8 +2266,10 @@ def main():
             f"Bạn có muốn dừng dịch vụ nền, sao lưu cấu hình và gỡ bỏ trợ lý '{member_val}' để cài lại từ đầu không?",
         ):
             return
+        license_gate.clear_assumed_installed()
         try:
             res = uninstaller.uninstall_instance(member_val)
+            refresh_unix_dashboard()
             status.set(f"✓ Đã gỡ bỏ trợ lý '{member_val}' (đã sao lưu cấu hình tại {res['backup']}). Sẵn sàng cài mới!")
             messagebox.showinfo(
                 "Đã gỡ cài đặt",
@@ -2147,6 +2296,7 @@ def main():
         stop_qr_session()
         try:
             uninstaller.factory_reset_emtroly()
+            license_gate.clear_assumed_installed()
             defaults = {
                 "member": "emtroly",
                 "assistant_name": "Em Trợ Lý",
@@ -2351,8 +2501,13 @@ def main():
         license_overlay.lift()
         lic_entry.focus_set()
 
+    refresh_unix_dashboard()
     refresh_modular_status()
     sync_openclaw_update_indicators()
+    if find_installed_instance_root() or license_gate.is_assumed_installed():
+        notebook.select(tab_dashboard)
+    else:
+        notebook.select(tab_connect)
 
     refresh_codex_state()
     if os.environ.get("EMTROLY_DISABLE_AUTO_UPDATE_CHECK") != "1":

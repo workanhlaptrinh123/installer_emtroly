@@ -1018,6 +1018,179 @@ Write-Output 'WIZARD_BRAND_NEW_USER_UI_OK'
             self.assertEqual(ext_oc_res.returncode, 0, ext_oc_res.stdout + ext_oc_res.stderr)
             self.assertIn("EXTERNAL_OPENCLAW_DETECTED_OK", ext_oc_res.stdout)
 
+    def test_already_installed_emtroly_option_enters_dashboard_and_persists_windows_and_unix(self):
+        # 1. Verify Unix assumed-installed persistence & factory-reset cleanup
+        sys.path.insert(0, str(ROOT / "unix-installer"))
+        try:
+            import license_gate as unix_lic
+            import uninstaller as unix_uninst
+
+            gui_src = (ROOT / "unix-installer/gui.py").read_text(encoding="utf-8")
+            compile(gui_src, str(ROOT / "unix-installer/gui.py"), "exec")
+            self.assertIn("Đã Cài Em Trợ Lý", gui_src)
+            self.assertIn("enter_installed_mode", gui_src)
+
+            with tempfile.TemporaryDirectory(prefix="emtroly-unix-assumed-") as utd:
+                uhome = Path(utd) / "home"
+                ucfg = Path(utd) / "cfg"
+                uhome.mkdir()
+                ucfg.mkdir()
+                old_xdg = os.environ.get("XDG_CONFIG_HOME")
+                os.environ["XDG_CONFIG_HOME"] = str(ucfg)
+                try:
+                    self.assertFalse(unix_lic.is_assumed_installed())
+                    unix_lic.set_assumed_installed()
+                    self.assertTrue(unix_lic.is_assumed_installed())
+                    self.assertTrue(unix_uninst.has_any_emtroly_footprint(home=uhome, config_home=ucfg))
+                    unix_uninst.factory_reset_emtroly(home=uhome, config_home=ucfg)
+                    self.assertFalse(unix_lic.is_assumed_installed())
+                finally:
+                    if old_xdg is None:
+                        os.environ.pop("XDG_CONFIG_HOME", None)
+                    else:
+                        os.environ["XDG_CONFIG_HOME"] = old_xdg
+        finally:
+            sys.path.pop(0)
+
+        if not (SHELL and os.name == "nt"):
+            return
+
+        # 2. Verify Windows helper discovery (.openclaw + assumed-installed) & live WPF UI flow
+        with tempfile.TemporaryDirectory(prefix="emtroly-win-assumed-") as td:
+            temp = Path(td)
+            home = temp / "home"
+            local = temp / "local"
+            desktop = temp / "Desktop"
+            programs_menu = temp / "ProgramsMenu"
+            for d in (home, local, desktop, programs_menu):
+                d.mkdir(parents=True, exist_ok=True)
+
+            # Seed pre-existing ~/.openclaw/openclaw.json on the PC (not ~/openclaw)
+            dot_oc = home / ".openclaw"
+            dot_oc.mkdir(parents=True)
+            (dot_oc / "openclaw.json").write_text(
+                json.dumps(
+                    {
+                        "agents": {
+                            "entries": {"main": {"name": "Trợ Lý Máy Cũ"}},
+                            "defaults": {"model": {"primary": "customer/GPT-6.1-terra"}},
+                        },
+                        "models": {
+                            "providers": {
+                                "customer": {
+                                    "baseUrl": "https://codex.anhlaptrinh.vn/v1",
+                                    "apiKey": "sk-preinstalled-codex-key-888",
+                                    "models": [{"id": "GPT-6.1-terra"}],
+                                }
+                            }
+                        },
+                        "channels": {
+                            "telegram": {
+                                "defaultAccount": "mainbot",
+                                "accounts": {
+                                    "mainbot": {
+                                        "botToken": "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ123456",
+                                        "groups": {"-100999888": {"requireMention": False}},
+                                    }
+                                },
+                            }
+                        },
+                        "commands": {"ownerAllowFrom": ["telegram:8764883034"]},
+                        "gateway": {"port": 18789},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            env = {
+                **os.environ,
+                "USERPROFILE": str(home),
+                "EMTROLY_TEST_USERPROFILE": str(home),
+                "LOCALAPPDATA": str(local),
+                "EMTROLY_TEST_DESKTOP_DIR": str(desktop),
+                "EMTROLY_TEST_PROGRAMS_DIR": str(programs_menu),
+                "EMTROLY_ALLOW_MULTI_INSTANCE": "1",
+                "EMTROLY_DISABLE_AUTO_UPDATE_CHECK": "1",
+                "EMTROLY_DISABLE_AUTO_OPENCLAW_UPGRADE": "1",
+                "TEST_MODE": "assumed-ui-unit",
+            }
+
+            # Verify pre-existing .openclaw key migration & state before/after clicking "Đã Cài Em Trợ Lý"
+            hlp_res = run_ps(
+                f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{ROOT / "windows-installer/codex-cli.ps1"}", [Text.Encoding]::UTF8)))\n'
+                f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{ROOT / "windows-installer/manage-instance.ps1"}", [Text.Encoding]::UTF8)))\n'
+                f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{ROOT / "windows-installer/wizard-helpers.ps1"}", [Text.Encoding]::UTF8)))\n'
+                "$ErrorActionPreference = 'Stop'\n"
+                "if (Test-EmTroLyAssumedInstalled) { throw 'expected-not-assumed-initially' }\n"
+                "$st0 = Get-EmTroLyInstalledState\n"
+                "if ($st0.OpenClawInstalled) { throw 'expected-false-before-choosing-assumed' }\n"
+                "$migratedKey = Get-EmTroLySavedLicenseKey\n"
+                "if ($migratedKey -cne 'sk-preinstalled-codex-key-888') { throw ('bad-migrated-key:' + $migratedKey) }\n"
+                "[void](Set-EmTroLyAssumedInstalled)\n"
+                "$st1 = Get-EmTroLyInstalledState\n"
+                "if (-not $st1.OpenClawInstalled -or -not $st1.AssumedInstalled -or $st1.HasNativeConfig -or -not $st1.HasLocalConfig) { throw 'bad-assumed-flags' }\n"
+                "if ($st1.AssistantName -cne 'Trợ Lý Máy Cũ' -or $st1.Model -cne 'GPT-6.1-terra' -or $st1.OwnerIds -cne '8764883034' -or -not $st1.HasTelegramToken) { throw ('bad-dot-oc-parse:' + ($st1 | ConvertTo-Json -Compress)) }\n"
+                "Clear-EmTroLyAssumedInstalled\n"
+                "if ((Get-EmTroLyInstalledState).OpenClawInstalled) { throw 'expected-cleared' }\n"
+                "Write-Output 'ASSUMED_HELPER_OK'\n",
+                env=env,
+            )
+            self.assertEqual(hlp_res.returncode, 0, hlp_res.stdout + hlp_res.stderr)
+            self.assertIn("ASSUMED_HELPER_OK", hlp_res.stdout)
+
+            # Verify live WPF UI: Launch 1 clicks "Đã Cài Em Trợ Lý" -> enters ViewDashboard immediately; Launch 2 auto-opens ViewDashboard; clicking "← Cài đặt mới" returns to ViewSetupForm
+            wiz_src = (ROOT / "windows-installer/wizard.ps1").read_text(encoding="utf-8-sig")
+            probe_launch1 = """
+if ($script:isManageMode) { throw 'launch1-expected-setup-mode' }
+if (-not $comboInstalledOption) { throw 'missing-ComboInstalledOption' }
+if ($headerAlreadyInstalledBtn.Visibility -ne [System.Windows.Visibility]::Visible) { throw 'expected-header-installed-btn-visible' }
+Enter-InstalledEmTroLyMode
+if (-not $script:isManageMode) { throw 'expected-manage-mode-after-click' }
+if ($viewDashboard.Visibility -ne [System.Windows.Visibility]::Visible) { throw 'expected-dashboard-visible' }
+if ($viewSetupForm.Visibility -ne [System.Windows.Visibility]::Collapsed) { throw 'expected-setup-collapsed' }
+if ($headerAlreadyInstalledBtn.Visibility -ne [System.Windows.Visibility]::Collapsed) { throw 'expected-header-installed-btn-collapsed-in-manage' }
+if ($dashBackToSetupBtn.Visibility -ne [System.Windows.Visibility]::Visible) { throw 'expected-back-to-setup-btn-visible' }
+if ($dashHeroTitle.Text -notmatch 'Trợ Lý Máy Cũ') { throw ('unexpected-hero:' + $dashHeroTitle.Text) }
+$window.Close()
+Write-Output 'LAUNCH1_ENTER_INSTALLED_OK'
+"""
+            staged_w1 = temp / "wiz-assumed-1.ps1"
+            staged_w1.write_text(wiz_src.replace("[void]$window.ShowDialog()", probe_launch1), encoding="utf-8-sig")
+            r1 = subprocess.run(
+                [SHELL, "-STA", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(staged_w1), "-PayloadRoot", str(ROOT)],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=35,
+            )
+            self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+            self.assertIn("LAUNCH1_ENTER_INSTALLED_OK", r1.stdout)
+
+            probe_launch2 = """
+if (-not $script:isManageMode) { throw 'launch2-expected-persisted-manage-mode' }
+if ($viewDashboard.Visibility -ne [System.Windows.Visibility]::Visible) { throw 'launch2-expected-dashboard-visible' }
+Exit-InstalledEmTroLyMode
+if ($script:isManageMode) { throw 'expected-exit-back-to-setup' }
+if ($viewSetupForm.Visibility -ne [System.Windows.Visibility]::Visible) { throw 'expected-setup-visible-after-exit' }
+$window.Close()
+Write-Output 'LAUNCH2_PERSIST_AND_EXIT_OK'
+"""
+            staged_w2 = temp / "wiz-assumed-2.ps1"
+            staged_w2.write_text(wiz_src.replace("[void]$window.ShowDialog()", probe_launch2), encoding="utf-8-sig")
+            r2 = subprocess.run(
+                [SHELL, "-STA", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(staged_w2), "-PayloadRoot", str(ROOT)],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=35,
+            )
+            self.assertEqual(r2.returncode, 2, r2.stdout + r2.stderr)
+            self.assertIn("LAUNCH2_PERSIST_AND_EXIT_OK", r2.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
