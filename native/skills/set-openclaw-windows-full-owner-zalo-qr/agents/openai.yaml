@@ -1,0 +1,4 @@
+interface:
+  display_name: "OpenClaw Windows Full Owner & Zalo QR"
+  short_description: "Cấu hình OpenClaw trên Windows với toàn quyền điều khiển máy tính cho Telegram Owner, tích hợp tạo/gửi QR Zalo User trực tiếp qua Telegram và kiểm thử mô phỏng tự động."
+  default_prompt: "Thiết lập toàn quyền điều khiển máy tính cho Telegram Owner trên OpenClaw Windows và bật tính năng tạo/gửi mã QR đăng nhập Zalo User."

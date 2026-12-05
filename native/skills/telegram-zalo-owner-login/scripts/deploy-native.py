@@ -171,8 +171,20 @@ def main():
                    "categories": ["other"], "activation": {"onStartup": True},
                    "contracts": {"tools": ["telegram_zalo_login_qr"]},
                    "configSchema": {"type": "object", "additionalProperties": False, "properties": {}}})
-        run(["plugins", "install", "--link", str(plugin), "--force", "--accept-capabilities"])
-        run(["plugins", "enable", PLUGIN_ID])
+        try:
+            run(["plugins", "install", "--link", str(plugin), "--force", "--accept-capabilities"])
+            run(["plugins", "enable", PLUGIN_ID])
+        except RuntimeError:
+            if os.name != "nt":
+                raise
+            live_cfg = json.loads(config_path.read_text(encoding="utf-8-sig"))
+            plugins_cfg = live_cfg.setdefault("plugins", {})
+            load_paths = plugins_cfg.setdefault("load", {}).setdefault("paths", [])
+            norm_plugin = str(plugin).replace("\\", "/")
+            if not any(Path(p) == plugin for p in load_paths if isinstance(p, str)):
+                load_paths.append(norm_plugin)
+            plugins_cfg.setdefault("entries", {})[PLUGIN_ID] = {"enabled": True}
+            write_json(config_path, live_cfg)
         run(["config", "validate", "--json"])
         run(["plugins", "doctor", "--json"])
         validate_loaded_plugin(run, PLUGIN_ID)
