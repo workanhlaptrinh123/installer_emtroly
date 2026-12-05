@@ -2852,6 +2852,103 @@ function Invoke-EmTroLySkillPack {
   }
 }
 
+function Get-EmTroLyLastGitHubSkillSync {
+  param([string]$HomeOverride = '')
+  $candidates = @()
+  if ($HomeOverride) {
+    $candidates += (Join-Path $HomeOverride '.emtroly\github-skills-sync.json')
+    $candidates += (Join-Path $HomeOverride 'openclaw\module-state\github-skills-sync.json')
+  }
+  if ($env:LOCALAPPDATA) {
+    $candidates += (Join-Path $env:LOCALAPPDATA 'EmTroLy\github-skills-sync.json')
+  }
+  if ($env:USERPROFILE) {
+    $candidates += (Join-Path $env:USERPROFILE 'openclaw\module-state\github-skills-sync.json')
+  }
+  foreach ($cand in $candidates) {
+    if ($cand -and (Test-Path -LiteralPath $cand -PathType Leaf)) {
+      try {
+        $doc = [IO.File]::ReadAllText($cand, [Text.Encoding]::UTF8) | ConvertFrom-Json
+        if ($doc -and $doc.synced_at) {
+          $dt = [DateTimeOffset]::Parse([string]$doc.synced_at).ToLocalTime()
+          return [pscustomobject]@{
+            HasSync              = $true
+            FormattedTime        = $dt.ToString('HH:mm dd/MM/yyyy')
+            Repo                 = [string]$doc.repo
+            FetchedCustomerCount = [int]$doc.fetched_customer_skills
+            NewDiscoveredCount   = @($doc.new_discovered_skills).Count
+          }
+        }
+      } catch { }
+    }
+  }
+  return [pscustomobject]@{ HasSync = $false; FormattedTime = ''; Repo = 'nhuanlaptrinh/skills'; FetchedCustomerCount = 0; NewDiscoveredCount = 0 }
+}
+
+function Sync-EmTroLySkillsFromGitHub {
+  param(
+    [string]$PayloadRoot = '',
+    [string]$OpenClawRoot = '',
+    [string]$HomeOverride = '',
+    [string]$ZipFile = ''
+  )
+  $repoBase = if ($PayloadRoot) { $PayloadRoot } elseif ($PSScriptRoot) { Split-Path -Parent $PSScriptRoot } else { '' }
+  $catFile = Resolve-EmTroLySkillPacksCatalogPath -PayloadRoot $PayloadRoot
+  $applierPy = ''
+  foreach ($cand in @(
+    $(if ($repoBase) { Join-Path $repoBase 'native\apply_skill_pack.py' }),
+    $(if ($OpenClawRoot) { Join-Path $OpenClawRoot 'apply_skill_pack.py' }),
+    $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE 'openclaw\apply_skill_pack.py' })
+  )) {
+    if ($cand -and (Test-Path -LiteralPath $cand -PathType Leaf)) { $applierPy = $cand; break }
+  }
+
+  $pyExe = ''
+  $pyCandidates = New-Object System.Collections.Generic.List[string]
+  $depBase = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'MemberInstaller\dependencies' } else { '' }
+  if ($depBase) {
+    [void]$pyCandidates.Add((Join-Path $depBase 'python313\python.exe'))
+    [void]$pyCandidates.Add((Join-Path $depBase 'python312\python.exe'))
+  }
+  if ($env:LOCALAPPDATA) {
+    foreach ($pItem in @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs\Python\*\python.exe') -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName)) {
+      if ($pItem) { [void]$pyCandidates.Add([string]$pItem) }
+    }
+  }
+  foreach ($cmdItem in @(Get-Command python.exe -All -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -and $_.Source -notlike '*\WindowsApps\*' } | Select-Object -ExpandProperty Source)) {
+    if ($cmdItem) { [void]$pyCandidates.Add([string]$cmdItem) }
+  }
+  foreach ($candPy in $pyCandidates) {
+    if ($candPy -and (Test-Path -LiteralPath $candPy -PathType Leaf)) { $pyExe = $candPy; break }
+  }
+
+  if ($applierPy -and $pyExe) {
+    $pyArgs = @('-X', 'utf8', $applierPy, 'sync-github', '--apply-all', '--json')
+    if ($catFile) { $pyArgs += @('--catalog-file', $catFile) }
+    if ($OpenClawRoot) { $pyArgs += @('--openclaw-root', $OpenClawRoot) }
+    if ($HomeOverride) { $pyArgs += @('--home', $HomeOverride) }
+    if ($ZipFile) { $pyArgs += @('--zip-file', $ZipFile) }
+    $rawOut = (& $pyExe @pyArgs 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0) {
+      throw "Không thể tải hoặc đồng bộ Kho Skill từ GitHub: $($rawOut.Trim())"
+    }
+    if ($rawOut -match '\{.*\}') {
+      $jsonText = $rawOut.Substring($rawOut.IndexOf('{'))
+      $parsed = $jsonText | ConvertFrom-Json
+      return [pscustomobject]@{
+        Ok                    = [bool]$parsed.ok
+        Repo                  = [string]$parsed.repo
+        FetchedCustomerSkills = [int]$parsed.fetched_customer_skills
+        AppliedSkillCount     = [int]$parsed.skill_count
+        NewDiscoveredSkills   = @($parsed.new_discovered_skills | ForEach-Object { [string]$_ })
+        Targets               = $parsed.targets
+      }
+    }
+  }
+
+  throw 'Chưa tìm thấy Python runtime để giải nén an toàn gói cập nhật GitHub. Hãy cài đặt Em Trợ Lý hoặc Bộ Công Cụ Lập Trình AI trước.'
+}
+
 function Compare-EmTroLyVersion {
   param(
     [string]$Current = '',

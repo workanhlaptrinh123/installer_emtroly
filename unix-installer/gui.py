@@ -1388,11 +1388,18 @@ def main():
         style="Primary.TButton",
         command=lambda: (store_active_cat.__setitem__("id", "skills"), refresh_store_view()),
     ).grid(row=0, column=1, sticky="e", padx=(8, 4))
+    store_sync_gh_btn = ttk.Button(
+        store_hdr,
+        text="↻ Cập nhật Skill từ GitHub",
+        style="Secondary.TButton",
+        command=lambda: _sync_unix_skills_from_github(),
+    )
+    store_sync_gh_btn.grid(row=0, column=2, sticky="e", padx=(0, 4))
     store_search_var = tk.StringVar(value="")
-    store_search_entry = ttk.Entry(store_hdr, textvariable=store_search_var, width=24)
-    store_search_entry.grid(row=0, column=2, sticky="e", padx=(4, 6))
+    store_search_entry = ttk.Entry(store_hdr, textvariable=store_search_var, width=22)
+    store_search_entry.grid(row=0, column=3, sticky="e", padx=(4, 6))
     ttk.Button(store_hdr, text="Làm mới", style="Secondary.TButton", command=lambda: refresh_store_view()).grid(
-        row=0, column=3, sticky="e"
+        row=0, column=4, sticky="e"
     )
 
     store_filter_bar = ttk.Frame(tab_store, style="Card.TFrame")
@@ -1809,6 +1816,55 @@ def main():
             )
         except Exception as exc:
             messagebox.showerror("Lỗi áp dụng Kho Skill", f"Không thể áp dụng gói '{pack_id}':\n{exc}")
+
+    def _sync_unix_skills_from_github() -> None:
+        applier = source / "native/apply_skill_pack.py"
+        if not applier.is_file():
+            messagebox.showerror("Kho Skill", "Không tìm thấy tệp thực thi native/apply_skill_pack.py.")
+            return
+        inst_root = find_installed_instance_root(variables["member"].get().strip() or "emtroly")
+        py_prefix = _resolve_unix_store_python()
+        extra_args = ["sync-github", "--apply-all", "--json"]
+        if inst_root:
+            extra_args.extend(["--openclaw-root", str(inst_root)])
+        if py_prefix == [sys.executable] and getattr(sys, "frozen", False):
+            cmd = python_exec.command(applier, *extra_args)
+        else:
+            cmd = [*py_prefix, str(applier), *extra_args]
+        store_sync_gh_btn.configure(state="disabled", text="Đang tải từ GitHub...")
+
+        def _worker() -> None:
+            try:
+                proc = subprocess.run(cmd, env=_build_unix_store_env(), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+                if proc.returncode != 0:
+                    raise RuntimeError((proc.stderr or proc.stdout or "").strip()[-400:])
+                out = (proc.stdout or "").strip()
+                data = json.loads(out[out.find("{"):]) if "{" in out else {}
+                ok, err_msg = True, ""
+            except Exception as exc:
+                data, ok, err_msg = {}, False, str(exc)
+
+            def _done() -> None:
+                store_sync_gh_btn.configure(state="normal", text="↻ Cập nhật Skill từ GitHub")
+                refresh_store_view()
+                if ok:
+                    fetched = int(data.get("fetched_customer_skills") or 0)
+                    total = int(data.get("skill_count") or 0)
+                    new_list = list(data.get("new_discovered_skills") or [])
+                    new_note = f"\n• Kỹ năng mới phát hiện ({len(new_list)}): {', '.join(new_list[:10])}" if new_list else ""
+                    messagebox.showinfo(
+                        "Cập nhật từ GitHub thành công",
+                        f"✓ Đã kéo bản mới nhất từ GitHub (nhuanlaptrinh/skills)!\n\n"
+                        f"• Đã tải & lọc sạch: {fetched} kỹ năng\n"
+                        f"• Đang kích hoạt: {total} kỹ năng{new_note}\n"
+                        "• Đã đồng bộ vào: Em Trợ Lý, Codex CLI & Antigravity IDE!",
+                    )
+                else:
+                    messagebox.showerror("Không thể cập nhật từ GitHub", f"Kiểm tra kết nối mạng rồi thử lại:\n{err_msg}")
+
+            window.after(0, _done)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def invoke_store_app(app_item, installed, force_reinstall=False):
         act_type = (app_item.get("action_type") or "coming_soon").strip().lower()
