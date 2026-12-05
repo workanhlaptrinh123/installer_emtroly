@@ -1640,11 +1640,12 @@ $xamlText = @'
         <!-- VIEW H: EXTENSIBLE APP STORE (Driven by profiles/apps-catalog.json) -->
         <ScrollViewer x:Name="ViewStore" VerticalScrollBarVisibility="Auto" Padding="0,0,6,0" Visibility="Collapsed">
           <StackPanel>
-            <!-- Filter Pills + Search Input + Refresh -->
+            <!-- Filter Pills + Search Input + GitHub Skill Sync + Refresh -->
             <Grid Margin="0,0,0,14">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="185"/>
+                <ColumnDefinition Width="170"/>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
               <WrapPanel x:Name="StoreFilterPanel" Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0"/>
@@ -1656,12 +1657,13 @@ $xamlText = @'
                   </Grid.ColumnDefinitions>
                   <Path Grid.Column="0" Data="M 8,2 A 6,6 0 1,0 8,14 A 6,6 0 1,0 8,2 M 12.5,12.5 L 16.5,16.5" Stroke="#94A3B8" StrokeThickness="1.6" Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center"/>
                   <Grid Grid.Column="1">
-                    <TextBlock x:Name="StoreSearchPlaceholder" Text="Tìm ứng dụng..." FontSize="12" Foreground="#94A3B8" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                    <TextBlock x:Name="StoreSearchPlaceholder" Text="Tìm ứng dụng / skill..." FontSize="12" Foreground="#94A3B8" VerticalAlignment="Center" IsHitTestVisible="False"/>
                     <TextBox x:Name="StoreSearchBox" Background="Transparent" BorderThickness="0" FontSize="12.5" Foreground="#0F172A" VerticalContentAlignment="Center"/>
                   </Grid>
                 </Grid>
               </Border>
-              <Button x:Name="StoreRefreshBtn" Grid.Column="2" Style="{StaticResource SecondaryBtn}" Content="Làm mới" Height="34" Padding="12,0" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center"/>
+              <Button x:Name="StoreSyncGitHubBtn" Grid.Column="2" Style="{StaticResource SoftAccentBtn}" Content="↻ Cập nhật Skill từ GitHub" Height="34" Padding="12,0" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Tải trực tiếp bộ kỹ năng mới nhất từ github.com/nhuanlaptrinh/skills và đồng bộ vào Em Trợ Lý, Codex CLI &amp; Antigravity IDE"/>
+              <Button x:Name="StoreRefreshBtn" Grid.Column="3" Style="{StaticResource SecondaryBtn}" Content="Làm mới" Height="34" Padding="11,0" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center"/>
             </Grid>
 
             <!-- Compact Highlighted Combo Banner -->
@@ -2343,6 +2345,7 @@ $viewZaloQr         = Get-Ui 'ViewZaloQr'
 $storeFilterPanel   = Get-Ui 'StoreFilterPanel'
 $storeSearchBox     = Get-Ui 'StoreSearchBox'
 $storeSearchPlaceholder = Get-Ui 'StoreSearchPlaceholder'
+$storeSyncGitHubBtn = Get-Ui 'StoreSyncGitHubBtn'
 $storeRefreshBtn    = Get-Ui 'StoreRefreshBtn'
 $storeComboBanner   = Get-Ui 'StoreComboBanner'
 $storeComboTitle    = Get-Ui 'StoreComboTitle'
@@ -4126,8 +4129,13 @@ function Set-NavActive([string]$Key) {
     $activeBtn = if ($navSkillsBtn) { $navSkillsBtn } else { $navStoreBtn }
     $script:storeCategory = 'skills'
     if ($viewStore) { $viewStore.Visibility = [System.Windows.Visibility]::Visible }
-    $headerTitle.Text = 'Kho Skill Khách Hàng (1 chạm)'
-    $headerSubtitle.Text = 'Nhấn 1 nút để áp dụng ngay các gói kỹ năng sạch vào cả Em Trợ Lý, Codex CLI & Antigravity IDE (< 2 giây)'
+    $headerTitle.Text = 'Kho Skill Khách Hàng (1 chạm · Đồng bộ GitHub)'
+    $lastGh = if (Get-Command Get-EmTroLyLastGitHubSkillSync -ErrorAction SilentlyContinue) { Get-EmTroLyLastGitHubSkillSync } else { $null }
+    $headerSubtitle.Text = if ($lastGh -and $lastGh.HasSync) {
+      "Nguồn: nhuanlaptrinh/skills · Lần cập nhật GitHub gần nhất: $($lastGh.FormattedTime) · Nhấn 1 nút áp dụng ngay"
+    } else {
+      'Nhấn 1 nút để áp dụng ngay hoặc bấm "↻ Cập nhật Skill từ GitHub" để kéo bộ kỹ năng mới nhất từ nhuanlaptrinh/skills'
+    }
     Update-StoreView
   } elseif ($Key -eq 'config') {
     $activeBtn = $navConfigBtn
@@ -5854,6 +5862,39 @@ function Apply-EmTroLySkillPackUi([string]$PackId, [string]$DisplayName = '') {
   }
 }
 
+function Sync-EmTroLySkillsFromGitHubUi {
+  if ($script:installRunning -or $script:retryEditor) { return }
+  $prevLabel = if ($storeSyncGitHubBtn) { [string]$storeSyncGitHubBtn.Content } else { '' }
+  try {
+    if ($storeSyncGitHubBtn) {
+      $storeSyncGitHubBtn.IsEnabled = $false
+      $storeSyncGitHubBtn.Content = 'Đang tải từ GitHub...'
+    }
+    [System.Windows.Forms.Application]::DoEvents()
+    $res = Sync-EmTroLySkillsFromGitHub -PayloadRoot $PayloadRoot
+    $script:storeCatalogCache = $null
+    if ($script:currentView -eq 'skills') {
+      Set-NavActive 'skills'
+    } elseif ($script:currentView -eq 'store') {
+      Update-StoreView
+    }
+    $newNote = if ($res.NewDiscoveredSkills -and @($res.NewDiscoveredSkills).Count -gt 0) {
+      $sampleNew = @($res.NewDiscoveredSkills | Select-Object -First 10) -join ', '
+      "`n• Kỹ năng mới tinh vừa bổ sung từ GitHub ($(@($res.NewDiscoveredSkills).Count)): $sampleNew"
+    } else {
+      ''
+    }
+    Show-Info "✓ Đã kéo bản mới nhất từ GitHub ($($res.Repo)) thành công!`n`n• Kỹ năng tải từ GitHub: $($res.FetchedCustomerSkills) kỹ năng sạch`n• Tổng kỹ năng đang kích hoạt: $($res.AppliedSkillCount) kỹ năng$newNote`n• Đã đồng bộ vào: Em Trợ Lý (Telegram/Zalo), Codex CLI & Antigravity IDE!" 'Cập nhật Kho Skill từ GitHub thành công'
+  } catch {
+    Show-Error "Không thể cập nhật Kho Skill từ GitHub (kiểm tra kết nối mạng rồi thử lại):`n$($_.Exception.Message)"
+  } finally {
+    if ($storeSyncGitHubBtn) {
+      $storeSyncGitHubBtn.Content = if ($prevLabel) { $prevLabel } else { '↻ Cập nhật Skill từ GitHub' }
+      $storeSyncGitHubBtn.IsEnabled = $true
+    }
+  }
+}
+
 function Invoke-StoreAppAction($App, [switch]$ForceReinstall) {
   if (-not $App) { return }
   if ($script:installRunning -or $script:retryEditor) { return }
@@ -7564,6 +7605,7 @@ if ($storeSearchBox) {
     Update-StoreView -SkipReload
   })
 }
+if ($storeSyncGitHubBtn) { $storeSyncGitHubBtn.Add_Click({ Sync-EmTroLySkillsFromGitHubUi }) }
 if ($storeRefreshBtn) { $storeRefreshBtn.Add_Click({ Update-StoreView }) }
 if ($storeComboBtn) {
   $storeComboBtn.Add_Click({
@@ -8012,6 +8054,10 @@ $zaloSkillCatalogBtn.Add_Click({
   $applyZaloItem.FontWeight = [System.Windows.FontWeights]::Bold
   $applyZaloItem.Add_Click({ Apply-EmTroLySkillPackUi -PackId 'skill-pack-zalo' -DisplayName 'Bộ Kỹ Năng Zalo Toàn Diện' })
   [void]$menu.Items.Add($applyZaloItem)
+  $syncGhZaloItem = New-Object System.Windows.Controls.MenuItem
+  $syncGhZaloItem.Header = '↻ Cập nhật Kho Skill mới nhất từ GitHub (nhuanlaptrinh/skills)'
+  $syncGhZaloItem.Add_Click({ Sync-EmTroLySkillsFromGitHubUi })
+  [void]$menu.Items.Add($syncGhZaloItem)
   $openSkillStoreItem = New-Object System.Windows.Controls.MenuItem
   $openSkillStoreItem.Header = 'Mở Kho Skill Khách Hàng (93 kỹ năng)...'
   $openSkillStoreItem.Add_Click({ Set-NavActive 'skills' })

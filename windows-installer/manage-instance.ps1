@@ -1849,7 +1849,7 @@ try {
           }
           $applyPackPy = Join-Path $PayloadDir 'native\apply_skill_pack.py'
           if ((Test-Path -LiteralPath $applyPackPy -PathType Leaf) -and $pyForHelper) {
-            $upgPackArgs = @('-X', 'utf8', $applyPackPy, 'apply', '--openclaw-root', $root, '--pack', 'customer-essential', '--sync-installed-packs', '--auto-global-if-under-home')
+            $upgPackArgs = @('-X', 'utf8', $applyPackPy, 'apply', '--openclaw-root', $root, '--pack', 'customer-essential', '--sync-installed-packs', '--pull-github-best-effort', '--timeout', '18', '--auto-global-if-under-home')
             if ($state.ZaloInstalled) { $upgPackArgs += '--include-zalo' }
             [void](Invoke-SafeSubProcess -FilePath $pyForHelper -ArgumentList $upgPackArgs -TimeoutSeconds 120 -CloseStdin)
           }

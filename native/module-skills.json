@@ -1,5 +1,6 @@
 {
   "basic-assistant": [
+    "cap-nhat-kho-skill-github",
     "core-openclaw-runtime",
     "core-audio-voice",
     "validate-openclaw-json",

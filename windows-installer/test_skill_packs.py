@@ -1,16 +1,15 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
 APPLIER = ROOT / "native/apply_skill_pack.py"
 PACKS_JSON = ROOT / "profiles/customer-skill-packs.json"
-APPS_CATALOG = ROOT / "profiles/apps-catalog.json"
 HELPERS_PS1 = ROOT / "windows-installer/wizard-helpers.ps1"
 WIN_PS = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
 
@@ -71,6 +70,64 @@ class CustomerSkillPacksTests(unittest.TestCase):
             doc1 = json.loads(st1.stdout)
             self.assertTrue(doc1["packs"][0]["installed"])
 
+    def test_sync_github_updates_modified_skills_discovers_new_skills_and_blocks_internal(self):
+        with tempfile.TemporaryDirectory(prefix="emtroly-ghsync-") as td:
+            fake_home = Path(td)
+            oc_root = fake_home / "openclaw"
+            oc_root.mkdir(parents=True)
+            (oc_root / "openclaw.json").write_text("{}", encoding="utf-8")
+
+            mock_zip = Path(td) / "nhuanlaptrinh-skills-main.zip"
+            with zipfile.ZipFile(mock_zip, "w") as zf:
+                # 1. Modified existing skill
+                zf.writestr("skills-main/obsidian/SKILL.md", "---\nname: obsidian\n---\n# LIVE_GITHUB_UPDATED_V2\n")
+                # 2. Brand-new customer skill added to nhuanlaptrinh/skills
+                zf.writestr("skills-main/tao-slide-powerpoint-ai/SKILL.md", "---\nname: tao-slide-powerpoint-ai\n---\n# Brand new skill\n")
+                # 3. Sensitive file inside skill must be stripped
+                zf.writestr("skills-main/tao-slide-powerpoint-ai/.env", "SECRET=do-not-copy\n")
+                # 4. Internal skills (both explicit list & prefix) must be blocked
+                zf.writestr("skills-main/finance-nhuan-nhi-report-bot/SKILL.md", "# internal\n")
+                zf.writestr("skills-main/member-vps-future-internal/SKILL.md", "# internal prefix\n")
+                # 5. Optional customer-exclude.txt in repo
+                zf.writestr("skills-main/customer-exclude.txt", "private-draft-skill\n")
+                zf.writestr("skills-main/private-draft-skill/SKILL.md", "# draft\n")
+
+            proc = subprocess.run(
+                [
+                    "python",
+                    str(APPLIER),
+                    "sync-github",
+                    "--zip-file",
+                    str(mock_zip),
+                    "--apply-all",
+                    "--openclaw-root",
+                    str(oc_root),
+                    "--home",
+                    str(fake_home),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            out = json.loads(proc.stdout)
+            self.assertTrue(out["ok"])
+            self.assertIn("tao-slide-powerpoint-ai", out["new_discovered_skills"])
+            self.assertIn("tao-slide-powerpoint-ai", out["skills"])
+
+            for target_dir in (oc_root / "workspace/skills", fake_home / ".codex/skills", fake_home / ".agents/skills"):
+                # Updated content took precedence over bundled version
+                obs_md = (target_dir / "obsidian/SKILL.md").read_text(encoding="utf-8")
+                self.assertIn("LIVE_GITHUB_UPDATED_V2", obs_md)
+                # Brand new skill arrived automatically
+                self.assertTrue((target_dir / "tao-slide-powerpoint-ai/SKILL.md").is_file())
+                # Sensitive .env stripped
+                self.assertFalse((target_dir / "tao-slide-powerpoint-ai/.env").exists())
+                # Internal & excluded skills strictly blocked
+                self.assertFalse((target_dir / "finance-nhuan-nhi-report-bot").exists())
+                self.assertFalse((target_dir / "member-vps-future-internal").exists())
+                self.assertFalse((target_dir / "private-draft-skill").exists())
+
     def test_prune_bundle_removes_internal_skills_while_keeping_customer_and_module_skills(self):
         with tempfile.TemporaryDirectory(prefix="emtroly-prune-") as td:
             bundle = Path(td) / "skills"
@@ -101,25 +158,26 @@ class CustomerSkillPacksTests(unittest.TestCase):
             self.assertTrue((bundle / "xuong-video-ai-pro/SKILL.md").is_file())
 
     @unittest.skipUnless(os.name == "nt" and WIN_PS.is_file(), "Requires Windows PowerShell")
-    def test_powershell_catalog_and_one_click_skill_pack_helper(self):
+    def test_powershell_catalog_and_github_sync_helper(self):
         with tempfile.TemporaryDirectory(prefix="emtroly-ps-skill-") as td:
             fake_home = Path(td)
             oc_root = fake_home / "openclaw"
             oc_root.mkdir(parents=True)
             (oc_root / "openclaw.json").write_text("{}", encoding="utf-8")
+            mock_zip = Path(td) / "mock-gh.zip"
+            with zipfile.ZipFile(mock_zip, "w") as zf:
+                zf.writestr("skills-main/new-demo-skill-xyz/SKILL.md", "---\nname: new-demo-skill-xyz\n---\n# Demo\n")
             script = (
                 f'. "{HELPERS_PS1}"\n'
                 "$ErrorActionPreference = 'Stop'\n"
                 f"$cat = Get-EmTroLyAppCatalog -PayloadRoot '{ROOT}'\n"
                 "$skillCat = @($cat.Categories | Where-Object { $_.id -eq 'skills' })\n"
                 "if ($skillCat.Count -ne 1) { throw 'missing-skills-category' }\n"
-                "$skillApps = @($cat.Apps | Where-Object { $_.Category -eq 'skills' -and $_.ActionType -eq 'skill-pack' })\n"
-                "if ($skillApps.Count -lt 6) { throw 'missing-skill-pack-cards' }\n"
-                f"$res = Invoke-EmTroLySkillPack -PackId 'skill-pack-all-customer' -PayloadRoot '{ROOT}' -OpenClawRoot '{oc_root}' -HomeOverride '{fake_home}'\n"
-                "if (-not $res.Ok -or $res.SkillCount -lt 90) { throw 'apply-all-failed' }\n"
-                f"$isDone = Test-EmTroLySkillPackInstalled -PackId 'skill-pack-all-customer' -PayloadRoot '{ROOT}' -InstalledState ([pscustomobject]@{{ Root = '{oc_root}' }})\n"
-                "if (-not $isDone) { throw 'installed-detection-failed' }\n"
-                "Write-Output ('PS_SKILL_PACK_OK=' + $res.SkillCount)\n"
+                f"$gh = Sync-EmTroLySkillsFromGitHub -PayloadRoot '{ROOT}' -OpenClawRoot '{oc_root}' -HomeOverride '{fake_home}' -ZipFile '{mock_zip}'\n"
+                "if (-not $gh.Ok -or $gh.AppliedSkillCount -lt 94 -or ($gh.NewDiscoveredSkills -notcontains 'new-demo-skill-xyz')) { throw 'ps-gh-sync-failed' }\n"
+                f"$last = Get-EmTroLyLastGitHubSkillSync -HomeOverride '{fake_home}'\n"
+                "if (-not $last.HasSync) { throw 'missing-last-sync-meta' }\n"
+                "Write-Output ('PS_GH_SKILL_SYNC_OK=' + $gh.AppliedSkillCount)\n"
             )
             proc = subprocess.run(
                 [str(WIN_PS), "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
@@ -129,7 +187,7 @@ class CustomerSkillPacksTests(unittest.TestCase):
                 errors="replace",
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            self.assertIn("PS_SKILL_PACK_OK=93", proc.stdout)
+            self.assertIn("PS_GH_SKILL_SYNC_OK=", proc.stdout)
 
 
 if __name__ == "__main__":

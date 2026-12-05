@@ -63,6 +63,9 @@ def install(root, source, enable_zalo=True, replace_existing=False):
             "--pack",
             "customer-essential",
             "--sync-installed-packs",
+            "--pull-github-best-effort",
+            "--timeout",
+            "18",
             "--auto-global-if-under-home",
         ]
         if enable_zalo:
