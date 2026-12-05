@@ -2046,7 +2046,7 @@ $xamlText = @'
                       </StackPanel>
                       <TextBlock Text="Nhật ký cài đặt Xưởng Video AI (đã tự động ẩn Token &amp; API Key)" FontSize="11.5" FontWeight="SemiBold" Foreground="#E2E8F0" VerticalAlignment="Center" TextWrapping="Wrap"/>
                     </DockPanel>
-                    <TextBox x:Name="StoreVideoLogBox" Height="185" TextWrapping="Wrap" FontFamily="Consolas" FontSize="11.5" Background="#020617" Foreground="#E2E8F0" BorderBrush="#1E293B" BorderThickness="1" Padding="10,8"/>
+                    <TextBox x:Name="StoreVideoLogBox" Height="185" TextWrapping="Wrap" FontSize="11.5" Background="#020617" Foreground="#E2E8F0" BorderBrush="#1E293B" BorderThickness="1" Padding="10,8"/>
                   </StackPanel>
                 </Border>
               </StackPanel>

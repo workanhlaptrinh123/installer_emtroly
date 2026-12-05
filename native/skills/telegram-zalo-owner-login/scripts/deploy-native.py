@@ -156,6 +156,25 @@ def main():
             raise RuntimeError("Native QR plugin CLI step failed; existing secrets must not be printed")
         return result.stdout
 
+    def run_doctor():
+        result = subprocess.run([str(node), str(cli_entry), "plugins", "doctor", "--json"], env=environment,
+                                capture_output=True, text=True, timeout=120)
+        if result.returncode == 0:
+            return
+        try:
+            doc = json.loads(result.stdout[result.stdout.index("{"):]) if "{" in result.stdout else None
+        except ValueError:
+            doc = None
+        diagnostics = doc.get("diagnostics", []) if isinstance(doc, dict) else []
+        provenance_only = bool(doc and diagnostics) and all(
+            d.get("level") == "warn"
+            and d.get("pluginId") != PLUGIN_ID
+            and str(d.get("message", "")).startswith("OpenClaw can't verify where this plugin came from.")
+            for d in diagnostics
+        ) and not any(doc.get(k) for k in ("pluginErrors", "sourceShadowing", "configurationWarnings"))
+        if not provenance_only:
+            raise RuntimeError("Native QR plugin CLI step failed; existing secrets must not be printed")
+
     supported_core_version(run(["--version"]))
     expected_package = package_metadata(PLUGIN_ID)
     if args.ensure and (plugin / "settings.json").is_file() and (plugin / "index.mjs").is_file():
@@ -181,7 +200,7 @@ def main():
             raise ValueError("Native QR asset differs from manifest")
         if not config.get("plugins", {}).get("entries", {}).get(PLUGIN_ID, {}).get("enabled"):
             raise ValueError("Native QR plugin is not enabled")
-        run(["plugins", "doctor", "--json"])
+        run_doctor()
         validate_loaded_plugin(run, PLUGIN_ID)
         print("native_owner_qr=verified_pending_live_test")
         return
@@ -209,7 +228,7 @@ def main():
         sync_workspace_guidance(root)
         try:
             run(["plugins", "install", "--link", str(plugin), "--force", "--accept-capabilities"])
-            run(["plugins", "enable", PLUGIN_ID])
+            run(["plugins", "enable", PLUGIN_ID, "--accept-capabilities"])
         except RuntimeError:
             if os.name != "nt":
                 raise
@@ -221,8 +240,12 @@ def main():
                 load_paths.append(norm_plugin)
             plugins_cfg.setdefault("entries", {})[PLUGIN_ID] = {"enabled": True}
             write_json(config_path, live_cfg)
+            try:
+                run(["plugins", "enable", PLUGIN_ID, "--accept-capabilities"])
+            except RuntimeError:
+                pass
         run(["config", "validate", "--json"])
-        run(["plugins", "doctor", "--json"])
+        run_doctor()
         validate_loaded_plugin(run, PLUGIN_ID)
     except Exception:
         shutil.copy2(backup / "openclaw.json", config_path)
