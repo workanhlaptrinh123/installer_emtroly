@@ -57,9 +57,20 @@ function Repair-EmTroLyCodexConfigFile([string]$CodexHome, [string]$PreferredMod
 }
 
 function Get-CodexDefaultWorkspace {
-  $openclawRoot = Join-Path $env:USERPROFILE 'openclaw'
-  if ($openclawRoot -and (Test-Path -LiteralPath $openclawRoot -PathType Container)) {
-    return $openclawRoot
+  if ($env:USERPROFILE) {
+    $openclawRoot = Join-Path $env:USERPROFILE 'openclaw'
+    if (Test-Path -LiteralPath $openclawRoot -PathType Container) {
+      return $openclawRoot
+    }
+    foreach ($mDir in @(Get-ChildItem -Path $env:USERPROFILE -Directory -Filter '.openclaw-member-*' -Force -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending)) {
+      if (Test-Path -LiteralPath (Join-Path $mDir.FullName 'openclaw.json') -PathType Leaf) {
+        return $mDir.FullName
+      }
+    }
+    $dotOpenClaw = Join-Path $env:USERPROFILE '.openclaw'
+    if (Test-Path -LiteralPath (Join-Path $dotOpenClaw 'openclaw.json') -PathType Leaf) {
+      return $dotOpenClaw
+    }
   }
   if ($env:USERPROFILE -and (Test-Path -LiteralPath $env:USERPROFILE -PathType Container)) {
     return $env:USERPROFILE

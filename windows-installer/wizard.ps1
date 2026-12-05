@@ -744,6 +744,7 @@ $xamlText = @'
                 <TextBlock Text="Đã kết nối Zalo" FontSize="11.5" FontWeight="Bold" Foreground="#065F46" VerticalAlignment="Center"/>
               </StackPanel>
             </Border>
+            <Button x:Name="HeaderAlreadyInstalledBtn" Style="{StaticResource SoftAccentBtn}" Content="✓ Đã Cài Em Trợ Lý" VerticalAlignment="Center" Padding="13,0" Height="34" FontSize="12.5" Margin="0,0,8,0" ToolTip="Máy đã cài sẵn Em Trợ Lý — bấm để truy cập thẳng vào giao diện Em Trợ Lý đã cài đặt luôn"/>
             <Button x:Name="HeaderUpdateBtn" Style="{StaticResource SecondaryBtn}" Content="↻ Kiểm tra cập nhật" VerticalAlignment="Center" Padding="13,0" Height="34" FontSize="12.5" ToolTip="Kiểm tra phiên bản mới trên GitHub và cập nhật ứng dụng"/>
           </StackPanel>
           <StackPanel VerticalAlignment="Center">
@@ -795,6 +796,7 @@ $xamlText = @'
             <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="12" Padding="18,12" Margin="0,0,0,12">
               <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                  <Button x:Name="DashBackToSetupBtn" Style="{StaticResource SecondaryBtn}" Content="← Cài đặt mới" Height="34" Padding="12,0" FontSize="12.5" Margin="0,0,8,0" Visibility="Collapsed" ToolTip="Quay về màn hình Cài đặt nhanh trọn gói A–Z nếu bạn muốn cài mới trên máy này"/>
                   <Button x:Name="DashOpenWebBtn" Style="{StaticResource SoftAccentBtn}" Content="Mở Dashboard Web" Height="34" Padding="13,0" FontSize="12.5" Margin="0,0,8,0"/>
                   <Button x:Name="DashRefreshBtn" Style="{StaticResource SecondaryBtn}" Content="Làm mới" Height="34" Padding="13,0" FontSize="12.5"/>
                 </StackPanel>
@@ -943,26 +945,38 @@ $xamlText = @'
                     <TextBlock Text="Chọn gói cài đặt 1 chạm" FontSize="14.5" FontWeight="Bold" VerticalAlignment="Center"/>
                   </StackPanel>
                 </DockPanel>
-                <UniformGrid Columns="2">
-                  <Border x:Name="ComboFullOption" Background="#EFF6FF" BorderBrush="#2563EB" BorderThickness="1.5" CornerRadius="10" Padding="13,10" Margin="0,0,6,0" Cursor="Hand">
+                <UniformGrid Columns="3">
+                  <Border x:Name="ComboFullOption" Background="#EFF6FF" BorderBrush="#2563EB" BorderThickness="1.5" CornerRadius="10" Padding="12,10" Margin="0,0,5,0" Cursor="Hand">
                     <StackPanel>
-                      <StackPanel Orientation="Horizontal">
+                      <WrapPanel Orientation="Horizontal">
                         <TextBlock x:Name="ComboFullDot" Text="● " FontSize="13" FontWeight="Bold" Foreground="#2563EB"/>
-                        <TextBlock Text="Trọn gói Em Trợ Lý (4 món)" FontSize="13" FontWeight="Bold" Foreground="#1E40AF"/>
-                        <Border Background="#DBEAFE" CornerRadius="5" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                          <TextBlock Text="KHUYÊN DÙNG" FontSize="9" FontWeight="Bold" Foreground="#1D4ED8"/>
+                        <TextBlock Text="Trọn gói Em Trợ Lý (4 món)" FontSize="12.5" FontWeight="Bold" Foreground="#1E40AF"/>
+                        <Border Background="#DBEAFE" CornerRadius="5" Padding="5.5,1" Margin="6,1,0,0" VerticalAlignment="Center">
+                          <TextBlock Text="KHUYÊN DÙNG" FontSize="8.5" FontWeight="Bold" Foreground="#1D4ED8"/>
                         </Border>
-                      </StackPanel>
-                      <TextBlock Text="Codex CLI · Antigravity IDE · Extension · OpenClaw &amp; Zalo" FontSize="11.5" Foreground="#3B82F6" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                      </WrapPanel>
+                      <TextBlock Text="Codex CLI · Antigravity IDE · Extension · OpenClaw &amp; Zalo" FontSize="11" Foreground="#3B82F6" Margin="0,3,0,0" TextWrapping="Wrap"/>
                     </StackPanel>
                   </Border>
-                  <Border x:Name="ComboDevOption" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="13,10" Margin="6,0,0,0" Cursor="Hand">
+                  <Border x:Name="ComboDevOption" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="5,0,5,0" Cursor="Hand">
                     <StackPanel>
-                      <StackPanel Orientation="Horizontal">
+                      <WrapPanel Orientation="Horizontal">
                         <TextBlock x:Name="ComboDevDot" Text="○ " FontSize="13" FontWeight="Bold" Foreground="#64748B"/>
-                        <TextBlock Text="Chỉ bộ Lập trình AI (3 món)" FontSize="13" FontWeight="Bold" Foreground="#0F172A"/>
-                      </StackPanel>
-                      <TextBlock Text="Codex CLI · Antigravity IDE · Extension (Không cần Telegram)" FontSize="11.5" Foreground="#64748B" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                        <TextBlock Text="Chỉ bộ Lập trình AI (3 món)" FontSize="12.5" FontWeight="Bold" Foreground="#0F172A"/>
+                      </WrapPanel>
+                      <TextBlock Text="Codex CLI · Antigravity IDE · Extension (Không cần Telegram)" FontSize="11" Foreground="#64748B" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+                  </Border>
+                  <Border x:Name="ComboInstalledOption" Background="#F0FDF4" BorderBrush="#86EFAC" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="5,0,0,0" Cursor="Hand" ToolTip="Dành cho máy đã cài sẵn Em Trợ Lý — bấm để truy cập thẳng vào giao diện Em Trợ Lý đã cài đặt luôn">
+                    <StackPanel>
+                      <WrapPanel Orientation="Horizontal">
+                        <TextBlock x:Name="ComboInstalledDot" Text="✓ " FontSize="13" FontWeight="Bold" Foreground="#059669"/>
+                        <TextBlock Text="Đã Cài Em Trợ Lý" FontSize="12.5" FontWeight="Bold" Foreground="#065F46"/>
+                        <Border Background="#DCFCE7" CornerRadius="5" Padding="5.5,1" Margin="6,1,0,0" VerticalAlignment="Center">
+                          <TextBlock Text="VÀO THẲNG" FontSize="8.5" FontWeight="Bold" Foreground="#15803D"/>
+                        </Border>
+                      </WrapPanel>
+                      <TextBlock Text="Máy đã cài sẵn trợ lý · Truy cập thẳng giao diện Em Trợ Lý luôn" FontSize="11" Foreground="#047857" Margin="0,3,0,0" TextWrapping="Wrap"/>
                     </StackPanel>
                   </Border>
                 </UniformGrid>
@@ -2271,6 +2285,7 @@ $navCodexBtn        = Get-Ui 'NavCodexBtn'
 $navDiagBtn         = Get-Ui 'NavDiagBtn'
 $sidebarResetAllBtn = Get-Ui 'SidebarResetAllBtn'
 $headerZaloBadge    = Get-Ui 'HeaderZaloBadge'
+$headerAlreadyInstalledBtn = Get-Ui 'HeaderAlreadyInstalledBtn'
 $headerUpdateBtn    = Get-Ui 'HeaderUpdateBtn'
 $headerQuickBtn     = Get-Ui 'HeaderQuickBtn'
 $headerTitle        = Get-Ui 'HeaderTitle'
@@ -2363,6 +2378,7 @@ $storeVideoYoutubeSecretBox = Get-Ui 'StoreVideoYoutubeSecretBox'
 
 $dashHeroTitle      = Get-Ui 'DashHeroTitle'
 $dashHeroSub        = Get-Ui 'DashHeroSub'
+$dashBackToSetupBtn = Get-Ui 'DashBackToSetupBtn'
 $dashOpenWebBtn     = Get-Ui 'DashOpenWebBtn'
 $dashRefreshBtn     = Get-Ui 'DashRefreshBtn'
 $cardGwBadge        = Get-Ui 'CardGwBadge'
@@ -2400,8 +2416,10 @@ $clearSavedDraftBtn = Get-Ui 'ClearSavedDraftBtn'
 $setupComboCard     = Get-Ui 'SetupComboCard'
 $comboFullOption    = Get-Ui 'ComboFullOption'
 $comboDevOption     = Get-Ui 'ComboDevOption'
+$comboInstalledOption = Get-Ui 'ComboInstalledOption'
 $comboFullDot       = Get-Ui 'ComboFullDot'
 $comboDevDot        = Get-Ui 'ComboDevDot'
+$comboInstalledDot  = Get-Ui 'ComboInstalledDot'
 $comboDevReadyBanner = Get-Ui 'ComboDevReadyBanner'
 $setupTelegramCard  = Get-Ui 'SetupTelegramCard'
 $setupLicenseAutoNote = Get-Ui 'SetupLicenseAutoNote'
@@ -3060,8 +3078,18 @@ function Update-DashboardCards {
   $script:zaloInstalledState = [bool]$st.ZaloInstalled
 
   $dashHeroTitle.Text = "$($st.AssistantName) đã sẵn sàng trên máy"
-  $grpHeroDisplay = if ([string]::IsNullOrWhiteSpace($st.GroupId)) { 'Không gắn nhóm (chỉ DM)' } else { $st.GroupId }
-  $dashHeroSub.Text = "Model: $($st.Model) · Owner IDs: $($st.OwnerIds) · Group: $grpHeroDisplay"
+  $isAssumedOnly = ($st.PSObject.Properties['AssumedInstalled'] -and [bool]$st.AssumedInstalled) -and (-not ($st.PSObject.Properties['HasNativeConfig'] -and [bool]$st.HasNativeConfig))
+  $hasAnyLocalCfg = (-not $st.PSObject.Properties['HasLocalConfig']) -or [bool]$st.HasLocalConfig
+  if ($dashBackToSetupBtn) {
+    $dashBackToSetupBtn.Visibility = if ($isAssumedOnly) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+  }
+  if ($isAssumedOnly -and -not $hasAnyLocalCfg) {
+    $dashHeroSub.Text = "Chế độ: Đã Cài Em Trợ Lý (bản cài sẵn trên máy) · Model: $($st.Model)"
+  } else {
+    $grpHeroDisplay = if ([string]::IsNullOrWhiteSpace($st.GroupId)) { 'Không gắn nhóm (chỉ DM)' } else { $st.GroupId }
+    $ownerHeroDisplay = if ([string]::IsNullOrWhiteSpace($st.OwnerIds)) { 'Theo cấu hình sẵn có' } else { $st.OwnerIds }
+    $dashHeroSub.Text = "Model: $($st.Model) · Owner IDs: $ownerHeroDisplay · Group: $grpHeroDisplay"
+  }
   $dashOpenWebBtn.IsEnabled = (-not [string]::IsNullOrWhiteSpace($dash.GatewayUrl))
 
   if ($dash.PSObject.Properties['OpenClawNeedsUpgrade'] -and $dash.OpenClawNeedsUpgrade) {
@@ -3080,6 +3108,14 @@ function Update-DashboardCards {
     $cardGwBadgeText.Text = '✓ Đang kết nối'
     $cardGwStatus.Text = "Đang hoạt động tốt tại cổng $($dash.GatewayPort) (127.0.0.1:$($dash.GatewayPort))"
     $dashRestartBtn.Content = 'Kiểm tra & Khởi động lại'
+  } elseif ($isAssumedOnly) {
+    $cardGwDot.Fill = New-Brush '#059669'
+    $cardGwBadge.Background = New-Brush '#ECFDF5'
+    $cardGwBadge.BorderBrush = New-Brush '#A7F3D0'
+    $cardGwBadgeText.Foreground = New-Brush '#065F46'
+    $cardGwBadgeText.Text = '✓ Đã cài sẵn'
+    $cardGwStatus.Text = 'Đang dùng bản Em Trợ Lý đã cài sẵn trên máy · Bấm "← Cài đặt mới" ở góc trên nếu muốn cài mới trọn gói.'
+    $dashRestartBtn.Content = 'Kiểm tra & Khởi động lại'
   } else {
     $cardGwDot.Fill = New-Brush '#D97706'
     $cardGwBadge.Background = New-Brush '#FFFBEB'
@@ -3097,6 +3133,13 @@ function Update-DashboardCards {
     $cardTgBadgeText.Foreground = New-Brush '#065F46'
     $cardTgBadgeText.Text = '✓ Đã kết nối'
     $cardTgStatus.Text = "Đã lưu Bot Token an toàn · $($dash.OwnerCount) Owner được cấp quyền Full Exec."
+  } elseif ($isAssumedOnly) {
+    $cardTgDot.Fill = New-Brush '#059669'
+    $cardTgBadge.Background = New-Brush '#ECFDF5'
+    $cardTgBadge.BorderBrush = New-Brush '#A7F3D0'
+    $cardTgBadgeText.Foreground = New-Brush '#065F46'
+    $cardTgBadgeText.Text = '✓ Đã cài sẵn'
+    $cardTgStatus.Text = 'Đang sử dụng kết nối Bot Telegram theo bản Em Trợ Lý đã cài sẵn trên máy.'
   } else {
     $cardTgDot.Fill = New-Brush '#DC2626'
     $cardTgBadge.Background = New-Brush '#FEF2F2'
@@ -3889,6 +3932,14 @@ function Set-Buttons {
     } else { 'Mở Codex CLI' }
     $headerQuickBtn.IsEnabled = (-not $script:installRunning -and -not $script:retryEditor)
   }
+  if ($headerAlreadyInstalledBtn) {
+    $headerAlreadyInstalledBtn.Visibility = if ($script:isManageMode -or $script:installRunning -or $script:retryEditor) {
+      [System.Windows.Visibility]::Collapsed
+    } else {
+      [System.Windows.Visibility]::Visible
+    }
+    $headerAlreadyInstalledBtn.IsEnabled = (-not $script:installRunning -and -not $script:retryEditor)
+  }
   if ($headerUpdateBtn) {
     $headerUpdateBtn.IsEnabled = (-not $script:installRunning -and -not $script:appUpdateChecking -and -not $script:appUpdateDownloading)
   }
@@ -4211,6 +4262,60 @@ function Apply-ManageModeUI {
   $tokenFieldLabel.Text = 'Telegram Bot Token mới (để trống = giữ nguyên mã cũ)'
   $apiKeyFieldLabel.Text = 'Provider API Key mới (để trống = giữ nguyên mã cũ)'
   Update-DashboardCards
+}
+
+function Enter-InstalledEmTroLyMode {
+  if ($script:installRunning -or $script:retryEditor) { return }
+  if (-not $script:licenseVerified -and -not $SmokeTest) {
+    Show-LicenseGate 'Vui lòng kích hoạt bản quyền trước khi truy cập giao diện Em Trợ Lý đã cài đặt.'
+    return
+  }
+  if (Get-Command Set-EmTroLyAssumedInstalled -ErrorAction SilentlyContinue) {
+    [void](Set-EmTroLyAssumedInstalled)
+  }
+  $script:storeCatalogCache = $null
+  Apply-ManageModeUI
+  $codexDirBox.Text = Get-CodexDefaultWorkspace
+  [void](Update-CodexAvailability)
+  [void](Update-ModularCards)
+  if (-not $SmokeTest -and [string]::IsNullOrEmpty($env:TEST_MODE) -and (Get-Command Install-EmTroLyAppShortcut -ErrorAction SilentlyContinue)) {
+    try { [void](Install-EmTroLyAppShortcut -PayloadRoot $PayloadRoot) } catch { }
+  }
+  Set-NavActive 'home'
+}
+
+function Exit-InstalledEmTroLyMode {
+  if ($script:installRunning -or $script:retryEditor) { return }
+  if (Get-Command Clear-EmTroLyAssumedInstalled -ErrorAction SilentlyContinue) {
+    Clear-EmTroLyAssumedInstalled
+  }
+  $stAfter = Get-EmTroLyInstalledState
+  if ($stAfter.OpenClawInstalled) {
+    Apply-ManageModeUI
+    Set-NavActive 'home'
+    return
+  }
+  $script:isManageMode = $false
+  $script:installCompleted = $false
+  $script:storeCatalogCache = $null
+  if ($dashBackToSetupBtn) { $dashBackToSetupBtn.Visibility = [System.Windows.Visibility]::Collapsed }
+  $manageEditBanner.Visibility = [System.Windows.Visibility]::Collapsed
+  if ($setupComboCard) { $setupComboCard.Visibility = [System.Windows.Visibility]::Visible }
+  if ($setupTelegramCard) { $setupTelegramCard.Visibility = [System.Windows.Visibility]::Visible }
+  if ($setupQuickChecksGrid) { $setupQuickChecksGrid.Visibility = [System.Windows.Visibility]::Visible }
+  if ($setupZaloBox) { $setupZaloBox.Visibility = [System.Windows.Visibility]::Visible }
+  if ($setupExtraExpander) { $setupExtraExpander.IsExpanded = $false }
+  $installOptionsCard.Visibility = [System.Windows.Visibility]::Visible
+  $tokenFieldLabel.Text = 'Telegram Bot Token (tạo qua @BotFather — dán mã rồi bấm Lấy ID tự động)'
+  $apiKeyFieldLabel.Text = 'Provider API Key (dùng chung Em Trợ Lý & Codex CLI)'
+  if (-not [string]::IsNullOrWhiteSpace($script:sessionApiKeyFallback) -and [string]::IsNullOrWhiteSpace($apiKeyBox.Text)) {
+    $apiKeyBox.Text = $script:sessionApiKeyFallback
+  }
+  [void](Apply-SavedSetupDraft)
+  Set-SetupComboMode 'full'
+  [void](Update-CodexAvailability)
+  [void](Update-ModularCards)
+  Set-NavActive 'home'
 }
 
 function Test-FormInputs([bool]$ForManageConfig = $false) {
@@ -5269,9 +5374,19 @@ function Start-ManageAction([string]$ActionName, [string]$ErrorDetail = '', [str
   }
   if ($script:installRunning) { return }
   if ($ActionName -eq 'update-config') {
+    $stChkCfg = Get-EmTroLyInstalledState
+    if (-not ($stChkCfg.PSObject.Properties['HasNativeConfig'] -and $stChkCfg.HasNativeConfig)) {
+      Show-Info "Máy đang ở chế độ 'Đã Cài Em Trợ Lý' (giữ nguyên cấu hình trợ lý cài sẵn trên máy).`n`nNếu muốn thiết lập Bot Telegram mới bằng bộ cài này, hãy bấm nút '← Cài đặt mới' ở góc trên màn Tổng quan." 'Đang dùng trợ lý cài sẵn'
+      return
+    }
     if (-not (Test-FormInputs -ForManageConfig $true)) { return }
   }
   if ($ActionName -eq 'install-zalo') {
+    $stChkZalo = Get-EmTroLyInstalledState
+    if (-not ($stChkZalo.PSObject.Properties['HasNativeConfig'] -and $stChkZalo.HasNativeConfig)) {
+      Show-Info "Máy đang ở chế độ 'Đã Cài Em Trợ Lý'. Bạn có thể nhắn trực tiếp lệnh /zaloqr vào Bot Telegram đã cài sẵn để lấy mã QR Zalo, hoặc bấm '← Cài đặt mới' trên màn Tổng quan nếu muốn cài mới trọn gói." 'Đang dùng trợ lý cài sẵn'
+      return
+    }
     if ([string]::IsNullOrWhiteSpace($qrOwnerBox.Text) -and $ownersBox.Text.Trim()) {
       $qrOwnerBox.Text = (($ownersBox.Text -split ',')[0]).Trim()
     }
@@ -5364,6 +5479,10 @@ function Start-ManageAction([string]$ActionName, [string]$ErrorDetail = '', [str
 }
 
 function Set-SetupComboMode([string]$Mode) {
+  if ($Mode -eq 'installed') {
+    Enter-InstalledEmTroLyMode
+    return
+  }
   $script:setupMode = if ($Mode -eq 'dev3') { 'dev3' } else { 'full' }
   if ($script:isManageMode) { return }
   $isFull = ($script:setupMode -eq 'full')
@@ -5377,6 +5496,11 @@ function Set-SetupComboMode([string]$Mode) {
     $comboDevOption.Background = New-Brush $(if (-not $isFull) { '#EFF6FF' } else { '#FFFFFF' })
     $comboDevOption.BorderBrush = New-Brush $(if (-not $isFull) { '#2563EB' } else { '#E2E8F0' })
     $comboDevOption.BorderThickness = New-Object System.Windows.Thickness($(if (-not $isFull) { 1.5 } else { 1 }))
+  }
+  if ($comboInstalledOption) {
+    $comboInstalledOption.Background = New-Brush '#F0FDF4'
+    $comboInstalledOption.BorderBrush = New-Brush '#86EFAC'
+    $comboInstalledOption.BorderThickness = New-Object System.Windows.Thickness(1)
   }
   if ($comboFullDot) {
     $comboFullDot.Text = if ($isFull) { '● ' } else { '○ ' }
@@ -6123,6 +6247,7 @@ $installTimer.Add_Tick({
           return
         }
         if ($wasManage -eq 'factory-reset') {
+          if (Get-Command Clear-EmTroLyAssumedInstalled -ErrorAction SilentlyContinue) { Clear-EmTroLyAssumedInstalled }
           $script:isManageMode = $false
           $script:installCompleted = $false
           $script:retryEditor = $false
@@ -6176,6 +6301,7 @@ $installTimer.Add_Tick({
           return
         }
         if ($wasManage -eq 'uninstall-instance') {
+          if (Get-Command Clear-EmTroLyAssumedInstalled -ErrorAction SilentlyContinue) { Clear-EmTroLyAssumedInstalled }
           $script:isManageMode = $false
           $script:installCompleted = $false
           $script:zaloConnectedState = $false
@@ -6512,6 +6638,10 @@ function Start-ZaloQrLoginSession([switch]$ForceNewQr) {
     return
   }
   if (-not $st.ZaloInstalled) {
+    if (-not ($st.PSObject.Properties['HasNativeConfig'] -and $st.HasNativeConfig)) {
+      Show-Info "Máy đang ở chế độ 'Đã Cài Em Trợ Lý'. Hãy mở Telegram nhắn /zaloqr cho Bot đã cài sẵn để quét mã QR, hoặc bấm '← Cài đặt mới' trên màn Tổng quan nếu muốn cài đặt mới từ đầu." 'Kết nối Zalo trên máy cài sẵn'
+      return
+    }
     $script:openZaloQrAfterManage = $true
     Start-ManageAction 'install-zalo'
     return
@@ -7000,6 +7130,8 @@ if ($storeVideoOpenStudioBtn) { $storeVideoOpenStudioBtn.Add_Click({ Open-StoreV
 
 if ($comboFullOption) { $comboFullOption.Add_MouseLeftButtonUp({ Set-SetupComboMode 'full' }) }
 if ($comboDevOption) { $comboDevOption.Add_MouseLeftButtonUp({ Set-SetupComboMode 'dev3' }) }
+if ($comboInstalledOption) { $comboInstalledOption.Add_MouseLeftButtonUp({ Enter-InstalledEmTroLyMode }) }
+if ($headerAlreadyInstalledBtn) { $headerAlreadyInstalledBtn.Add_Click({ Enter-InstalledEmTroLyMode }) }
 if ($storeSearchBox) {
   $storeSearchBox.Add_TextChanged({
     if ($storeSearchPlaceholder) {
@@ -7292,7 +7424,7 @@ function Invoke-StartupAutoOpenClawUpgradeIfNeeded {
   $pendingMarker = if (Get-Command Consume-EmTroLyPendingOpenClawAutoUpgrade -ErrorAction SilentlyContinue) {
     Consume-EmTroLyPendingOpenClawAutoUpgrade
   } else { $null }
-  if (-not $ocCheck -or -not $ocCheck.Installed -or -not $ocCheck.NeedsUpgrade) { return }
+  if (-not $ocCheck -or -not $ocCheck.Installed -or -not $ocCheck.EmTroLyInstanceInstalled -or -not $ocCheck.NeedsUpgrade) { return }
 
   $targetVerNow = [string]$ocCheck.TargetVersion
   $alreadyTried = if (Get-Command Test-EmTroLyOpenClawAutoUpgradeAttempted -ErrorAction SilentlyContinue) {
@@ -7397,6 +7529,7 @@ if ($appUpdateNotesBtn) {
   })
 }
 
+if ($dashBackToSetupBtn) { $dashBackToSetupBtn.Add_Click({ Exit-InstalledEmTroLyMode }) }
 $dashOpenWebBtn.Add_Click({
   if ($script:gatewayDashboardUrl) {
     Start-Process -FilePath $script:gatewayDashboardUrl | Out-Null

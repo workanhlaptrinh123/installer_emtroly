@@ -53,19 +53,54 @@ function Resolve-EmTroLyPythonExe {
 }
 
 function Get-EmTroLyInstalledState {
-  $root = if ($env:USERPROFILE) { Join-Path $env:USERPROFILE 'openclaw' } else { '' }
-  $configPath = if ($root) { Join-Path $root 'openclaw.json' } else { '' }
-  $installingMarker = if ($root) { Join-Path $root '.emtroly-installing.json' } else { '' }
+  $defaultRoot = if ($env:USERPROFILE) { Join-Path $env:USERPROFILE 'openclaw' } else { '' }
+  $defaultCfg = if ($defaultRoot) { Join-Path $defaultRoot 'openclaw.json' } else { '' }
+  $installingMarker = if ($defaultRoot) { Join-Path $defaultRoot '.emtroly-installing.json' } else { '' }
+  $hasInstallingMarker = ($installingMarker -and (Test-Path -LiteralPath $installingMarker -PathType Leaf))
+  $hasNativeConfig = ($defaultCfg -and (Test-Path -LiteralPath $defaultCfg -PathType Leaf) -and (-not $hasInstallingMarker))
+  $assumed = $false
+  if (-not $hasInstallingMarker) {
+    if (Get-Command -Name 'Test-EmTroLyAssumedInstalled' -ErrorAction Ignore) {
+      $assumed = [bool](Test-EmTroLyAssumedInstalled)
+    } elseif ($env:LOCALAPPDATA) {
+      $assumed = Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'AnhLapTrinh\EmTroLy\assumed-installed.json') -PathType Leaf
+    }
+  }
+
   $codexInfo = if (Get-Command -Name 'Find-EmTroLyCodexCli' -ErrorAction Ignore) {
     Find-EmTroLyCodexCli
   } else {
     [pscustomobject]@{ Available = $false; Executable = ''; CodexHome = ''; Source = 'none'; Label = '' }
   }
 
-  if (-not $configPath -or -not (Test-Path -LiteralPath $configPath -PathType Leaf) -or ($installingMarker -and (Test-Path -LiteralPath $installingMarker -PathType Leaf))) {
+  $root = $defaultRoot
+  $configPath = $defaultCfg
+  $hasLocalConfig = $hasNativeConfig
+  if (-not $hasNativeConfig -and $assumed) {
+    $detectedRoot = ''
+    if (Get-Command -Name 'Resolve-EmTroLyExistingOpenClawRoot' -ErrorAction Ignore) {
+      $detectedRoot = [string](Resolve-EmTroLyExistingOpenClawRoot)
+    } elseif ($env:USERPROFILE) {
+      foreach ($cand in @((Join-Path $env:USERPROFILE '.openclaw-member-emtroly'), (Join-Path $env:USERPROFILE '.openclaw'))) {
+        if ((Test-Path -LiteralPath (Join-Path $cand 'openclaw.json') -PathType Leaf) -and -not (Test-Path -LiteralPath (Join-Path $cand '.emtroly-installing.json') -PathType Leaf)) {
+          $detectedRoot = $cand; break
+        }
+      }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($detectedRoot)) {
+      $root = $detectedRoot
+      $configPath = Join-Path $detectedRoot 'openclaw.json'
+      $hasLocalConfig = $true
+    }
+  }
+
+  if (-not $hasLocalConfig -and -not $assumed) {
     return [pscustomobject]@{
       OpenClawInstalled = $false
-      Root              = $root
+      AssumedInstalled  = $false
+      HasNativeConfig   = $false
+      HasLocalConfig    = $false
+      Root              = $defaultRoot
       AccountName       = 'emtroly'
       AssistantName     = 'Em Trợ Lý'
       BaseUrl           = 'https://codex.anhlaptrinh.vn/v1'
@@ -83,6 +118,30 @@ function Get-EmTroLyInstalledState {
     }
   }
 
+  if (-not $hasLocalConfig -and $assumed) {
+    return [pscustomobject]@{
+      OpenClawInstalled = $true
+      AssumedInstalled  = $true
+      HasNativeConfig   = $false
+      HasLocalConfig    = $false
+      Root              = $defaultRoot
+      AccountName       = 'emtroly'
+      AssistantName     = 'Em Trợ Lý'
+      BaseUrl           = 'https://codex.anhlaptrinh.vn/v1'
+      Model             = 'gpt-6.2-sol'
+      OwnerIds          = ''
+      GroupId           = ''
+      GatewayPort       = '18789'
+      Audience          = ''
+      Addressing        = ''
+      Style             = ''
+      HasTelegramToken  = $false
+      HasProviderSecret = $true
+      ZaloInstalled     = $false
+      CodexInstalled    = [bool]$codexInfo.Available
+    }
+  }
+
   $assistantName = 'Em Trợ Lý'
   $baseUrl = 'https://codex.anhlaptrinh.vn/v1'
   $model = 'gpt-6.2-sol'
@@ -90,6 +149,8 @@ function Get-EmTroLyInstalledState {
   $groupId = ''
   $gatewayPort = '0'
   $accountName = 'emtroly'
+  $inlineHasToken = $false
+  $inlineZaloEnabled = $false
 
   try {
     $cfg = [IO.File]::ReadAllText($configPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
@@ -107,34 +168,43 @@ function Get-EmTroLyInstalledState {
     }
     if ($cfg.agents -and $cfg.agents.defaults -and $cfg.agents.defaults.model -and $cfg.agents.defaults.model.primary) {
       $primary = [string]$cfg.agents.defaults.model.primary
-      if ($primary -match '^customer/(.+)$') { $model = $Matches[1] }
+      if ($primary -match '^[^/]+/(.+)$') { $model = $Matches[1] }
     }
     if ($cfg.gateway -and $cfg.gateway.port) {
       $gatewayPort = [string]$cfg.gateway.port
     }
+    if ($cfg.plugins -and $cfg.plugins.entries -and $cfg.plugins.entries.zalouser -and $cfg.plugins.entries.zalouser.enabled -eq $true) {
+      $inlineZaloEnabled = $true
+    }
     if ($cfg.channels -and $cfg.channels.telegram) {
+      if ($cfg.channels.telegram.botToken -and ([string]$cfg.channels.telegram.botToken).Trim().Length -gt 10) {
+        $inlineHasToken = $true
+      }
       if ($cfg.channels.telegram.defaultAccount) {
         $accountName = [string]$cfg.channels.telegram.defaultAccount
       } elseif ($cfg.channels.telegram.accounts) {
         $accProps = @($cfg.channels.telegram.accounts.PSObject.Properties | Select-Object -First 1)
         if ($accProps.Count -gt 0) { $accountName = [string]$accProps[0].Name }
       }
-        if ($cfg.channels.telegram.accounts -and $cfg.channels.telegram.accounts.$accountName) {
-          $account = $cfg.channels.telegram.accounts.$accountName
-          $detectedGroups = New-Object System.Collections.Generic.List[string]
-          if ($account.groups) {
-            foreach ($grpProp in @($account.groups.PSObject.Properties | Where-Object { $_.Name -match '^-[1-9][0-9]*$' })) {
-              $gid = [string]$grpProp.Name
-              if (-not $detectedGroups.Contains($gid)) { [void]$detectedGroups.Add($gid) }
-            }
+      if ($cfg.channels.telegram.accounts -and $cfg.channels.telegram.accounts.$accountName) {
+        $account = $cfg.channels.telegram.accounts.$accountName
+        if ($account.botToken -and ([string]$account.botToken).Trim().Length -gt 10) {
+          $inlineHasToken = $true
+        }
+        $detectedGroups = New-Object System.Collections.Generic.List[string]
+        if ($account.groups) {
+          foreach ($grpProp in @($account.groups.PSObject.Properties | Where-Object { $_.Name -match '^-[1-9][0-9]*$' })) {
+            $gid = [string]$grpProp.Name
+            if (-not $detectedGroups.Contains($gid)) { [void]$detectedGroups.Add($gid) }
           }
-          if ($detectedGroups.Count -eq 0 -and $account.groupAllowFrom) {
-            foreach ($gItem in @($account.groupAllowFrom | Where-Object { [string]$_ -match '^-[1-9][0-9]*$' })) {
-              $gid = ([string]$gItem).Trim()
-              if (-not $detectedGroups.Contains($gid)) { [void]$detectedGroups.Add($gid) }
-            }
+        }
+        if ($detectedGroups.Count -eq 0 -and $account.groupAllowFrom) {
+          foreach ($gItem in @($account.groupAllowFrom | Where-Object { [string]$_ -match '^-[1-9][0-9]*$' })) {
+            $gid = ([string]$gItem).Trim()
+            if (-not $detectedGroups.Contains($gid)) { [void]$detectedGroups.Add($gid) }
           }
-          if ($detectedGroups.Count -gt 0) { $groupId = ($detectedGroups -join ',') }
+        }
+        if ($detectedGroups.Count -gt 0) { $groupId = ($detectedGroups -join ',') }
       }
     }
     $ownersList = @()
@@ -157,16 +227,34 @@ function Get-EmTroLyInstalledState {
     $ownerIds = ($ownersList -join ',')
   } catch { }
 
+  if (($gatewayPort -eq '0' -or [string]::IsNullOrWhiteSpace($gatewayPort)) -and $root) {
+    $instFile = Join-Path $root 'installer-instance.json'
+    if (Test-Path -LiteralPath $instFile -PathType Leaf) {
+      try {
+        $instJsonObj = [IO.File]::ReadAllText($instFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        if ($instJsonObj -and $instJsonObj.port) { $gatewayPort = [string]$instJsonObj.port }
+      } catch { }
+    }
+    if (($gatewayPort -eq '0' -or [string]::IsNullOrWhiteSpace($gatewayPort)) -and -not $hasNativeConfig) {
+      $gatewayPort = '18789'
+    }
+  }
+
   $profileFields = Read-EmTroLyProfileFields (Join-Path $root 'workspace\CUSTOMER_PROFILE.md')
   $tokenFile = Join-Path $root 'telegram.token'
   $secretFile = Join-Path $root 'member-provider.secret'
-  $hasToken = (Test-Path -LiteralPath $tokenFile -PathType Leaf) -and ((Get-Item -LiteralPath $tokenFile).Length -gt 5)
+  $hasToken = ((Test-Path -LiteralPath $tokenFile -PathType Leaf) -and ((Get-Item -LiteralPath $tokenFile).Length -gt 5)) -or $inlineHasToken
   $hasSecret = ((Test-Path -LiteralPath $secretFile -PathType Leaf) -and ((Get-Item -LiteralPath $secretFile).Length -gt 3)) -or
-    (-not [string]::IsNullOrWhiteSpace($codexInfo.CodexHome))
-  $hasZalo = (Test-Path -LiteralPath (Join-Path $root 'workspace\skills\telegram-zalo-owner-login\SKILL.md') -PathType Leaf)
+    (-not [string]::IsNullOrWhiteSpace($codexInfo.CodexHome)) -or $assumed
+  $zaloCredPath = Join-Path $root 'credentials\zalouser'
+  $hasZaloCreds = (Test-Path -LiteralPath $zaloCredPath -PathType Container) -and @(Get-ChildItem -LiteralPath $zaloCredPath -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0
+  $hasZalo = (Test-Path -LiteralPath (Join-Path $root 'workspace\skills\telegram-zalo-owner-login\SKILL.md') -PathType Leaf) -or $inlineZaloEnabled -or $hasZaloCreds
 
   return [pscustomobject]@{
     OpenClawInstalled = $true
+    AssumedInstalled  = [bool]$assumed
+    HasNativeConfig   = [bool]$hasNativeConfig
+    HasLocalConfig    = $true
     Root              = $root
     AccountName       = $accountName
     AssistantName     = $assistantName
@@ -738,6 +826,9 @@ function Invoke-ManageWorkerMain {
     }
 
     if ($action -eq 'uninstall-instance') {
+      if (Get-Command Clear-EmTroLyAssumedInstalled -ErrorAction SilentlyContinue) {
+        Clear-EmTroLyAssumedInstalled
+      }
       if (-not (Test-Path -LiteralPath $root -PathType Container)) {
         Write-ManageStatus $StatusPath 'Hoàn tất: Trên máy hiện không còn thư mục Em Trợ Lý (OpenClaw) — bạn có thể cài đặt mới ngay!'
         exit 0
@@ -1306,8 +1397,42 @@ try {
 
     if ($action -eq 'health-restart') {
       Write-ManageStatus $StatusPath 'Đang khởi động lại Gateway và kiểm tra sức khỏe các thành phần...'
-      [void](Invoke-EmTroLyGatewayInstance -Root $root -CliArgs @('gateway', 'restart'))
-      $healthRaw = Invoke-EmTroLyGatewayInstance -Root $root -CliArgs @('gateway', 'status')
+      $curState = Get-EmTroLyInstalledState
+      $targetGwRoot = if ($curState -and $curState.Root -and (Test-Path -LiteralPath (Join-Path $curState.Root 'openclaw-instance.ps1') -PathType Leaf)) {
+        $curState.Root
+      } elseif (Test-Path -LiteralPath (Join-Path $root 'openclaw-instance.ps1') -PathType Leaf) {
+        $root
+      } else { '' }
+      if (-not $targetGwRoot) {
+        $extOcCmd = ''
+        foreach ($ocCand in @(Get-Command openclaw.cmd, openclaw.exe, openclaw -CommandType Application -ErrorAction SilentlyContinue)) {
+          if ($ocCand.Source -and (Test-Path -LiteralPath $ocCand.Source -PathType Leaf)) { $extOcCmd = $ocCand.Source; break }
+        }
+        if ($extOcCmd) {
+          $prevStDir = $env:OPENCLAW_STATE_DIR
+          $prevCfgP = $env:OPENCLAW_CONFIG_PATH
+          try {
+            if ($curState -and $curState.HasLocalConfig -and $curState.Root) {
+              $env:OPENCLAW_STATE_DIR = $curState.Root
+              $env:OPENCLAW_CONFIG_PATH = Join-Path $curState.Root 'openclaw.json'
+            }
+            if ($extOcCmd -match '\.(cmd|bat)$') {
+              $cmdBin = Join-Path $env:SystemRoot 'System32\cmd.exe'
+              [void](Invoke-SafeSubProcess -FilePath $cmdBin -ArgumentList @('/d', '/s', '/c', ('"' + $extOcCmd + '" gateway restart')) -TimeoutSeconds 90 -CloseStdin)
+            } else {
+              [void](Invoke-SafeSubProcess -FilePath $extOcCmd -ArgumentList @('gateway', 'restart') -TimeoutSeconds 90 -CloseStdin)
+            }
+          } catch { } finally {
+            $env:OPENCLAW_STATE_DIR = $prevStDir
+            $env:OPENCLAW_CONFIG_PATH = $prevCfgP
+          }
+        }
+        $codexSummaryExt = if ((Find-EmTroLyCodexCli).Available) { 'Sẵn sàng' } else { 'Chưa cài' }
+        Write-ManageStatus $StatusPath "Hoàn tất: Đã kiểm tra phiên Em Trợ Lý cài sẵn trên máy · Codex CLI: $codexSummaryExt."
+        exit 0
+      }
+      [void](Invoke-EmTroLyGatewayInstance -Root $targetGwRoot -CliArgs @('gateway', 'restart'))
+      $healthRaw = Invoke-EmTroLyGatewayInstance -Root $targetGwRoot -CliArgs @('gateway', 'status')
       $health = $healthRaw | ConvertFrom-Json
       if (-not $health.ok) { throw 'gateway-health-failed' }
 
@@ -1421,7 +1546,8 @@ try {
         Write-ManageStatus $StatusPath "Hoàn tất: Em Trợ Lý (OpenClaw) đã ở phiên bản v$curVer — giữ nguyên không cần nâng cấp."
         exit 0
       }
-      if (-not $state.OpenClawInstalled -and $verInfo -and $verInfo.PSObject.Properties['ExternalInstalled'] -and $verInfo.ExternalInstalled) {
+      $hasNativeOcCfg = ($state.PSObject.Properties['HasNativeConfig'] -and $state.HasNativeConfig) -or (Test-Path -LiteralPath $configPath -PathType Leaf)
+      if ((-not $hasNativeOcCfg) -and $verInfo -and $verInfo.PSObject.Properties['ExternalInstalled'] -and $verInfo.ExternalInstalled) {
         Write-ManageStatus $StatusPath "Đang nâng cấp OpenClaw cài sẵn trên máy từ v$curVer lên v$targetVer..."
         $npmUpCmd = ''
         foreach ($npCand in @(Get-Command npm.cmd, npm -CommandType Application -ErrorAction SilentlyContinue)) {
@@ -1431,6 +1557,10 @@ try {
         $gRes = Invoke-SafeSubProcess -FilePath $npmUpCmd -ArgumentList @('install', '-g', "openclaw@$targetVer", '--no-audit', '--no-fund') -TimeoutSeconds 600 -CloseStdin
         if ($gRes.ExitCode -ne 0) { throw 'openclaw-upgrade-install-failed' }
         Write-ManageStatus $StatusPath "Hoàn tất: Đã nâng cấp OpenClaw trên máy lên v$targetVer thành công (giữ nguyên dữ liệu sẵn có)!"
+        exit 0
+      }
+      if (-not $hasNativeOcCfg) {
+        Write-ManageStatus $StatusPath "Hoàn tất: Máy đang dùng chế độ Đã Cài Em Trợ Lý — giữ nguyên bản trợ lý sẵn có."
         exit 0
       }
 
