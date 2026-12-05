@@ -43,7 +43,7 @@ function Get-Command {
 function Invoke-WebRequest {
   [CmdletBinding()]
   param([switch]$UseBasicParsing, $Uri, $OutFile, $TimeoutSec)
-  if ($Uri -like '*SHASUMS256.txt') { return [pscustomobject]@{Content=(('a' * 64) + '  node-v24.21.0-win-x64.zip')} }
+  if ($Uri -like '*SHASUMS256.txt') { return [pscustomobject]@{Content=(('a' * 64) + '  node-v24.23.0-win-x64.zip')} }
   $script:downloads += [string]$Uri
   [IO.File]::WriteAllText($OutFile, 'mock archive')
 }
@@ -59,7 +59,7 @@ function Expand-Archive {
   param($LiteralPath, $DestinationPath, [switch]$Force)
   $script:expanded += [string]$LiteralPath
   if ($LiteralPath -like '*node-*') {
-    $folder = Join-Path $DestinationPath 'node-v24.21.0-win-x64'
+    $folder = Join-Path $DestinationPath 'node-v24.23.0-win-x64'
     New-Item -ItemType Directory -Force -Path $folder | Out-Null
     [IO.File]::WriteAllText((Join-Path $folder 'node.exe'), 'mock')
     [IO.File]::WriteAllText((Join-Path $folder 'npm.cmd'), 'mock')
@@ -116,14 +116,14 @@ class UserDependencyTests(unittest.TestCase):
 
     def test_node_versions_and_missing_npm(self):
         for version, expected in (
-            ('v24.15.9', 'False'), ('v24.16.0', 'True'), ('v24.20.0', 'True'),
-            ('v25.0.0', 'False'), ('v26.0.0', 'False'), ('v26.1.0', 'True'),
+            ('v24.21.0', 'False'), ('v24.22.0', 'False'), ('v24.22.1', 'True'), ('v24.23.0', 'True'),
+            ('v25.0.0', 'False'), ('v26.12.0', 'False'), ('v26.12.1', 'True'),
             ('v27.0.0', 'True'), ('invalid', 'False'),
         ):
             with self.subTest(version=version):
                 self.assertEqual(self.node_check(version), expected)
-        self.assertEqual(self.node_check('v24.20.0', include_npm=False), 'False')
-        self.assertEqual(self.node_check('v24.20.0', exit_code=1), 'False')
+        self.assertEqual(self.node_check('v24.23.0', include_npm=False), 'False')
+        self.assertEqual(self.node_check('v24.23.0', exit_code=1), 'False')
 
     def test_python_candidate_runs_without_embedded_quote_arguments(self):
         with tempfile.TemporaryDirectory(prefix='member-python-check-') as temporary:
@@ -155,7 +155,7 @@ class UserDependencyTests(unittest.TestCase):
                 elif scenario == 'missing':
                     self.assertEqual(result['error'], '')
                     self.assertEqual(len(result['downloads']), 3)
-                    self.assertIn('node-v24.21.0-win-x64', result['path'])
+                    self.assertIn('node-v24.23.0-win-x64', result['path'])
                     self.assertIn('python313', result['path'])
                     self.assertIn('ffmpeg-9.0.2-essentials_build', result['path'])
                 else:
@@ -168,7 +168,7 @@ class DependencyPolicyTests(unittest.TestCase):
         text = DEPENDENCIES.read_text(encoding="utf-8")
         self.assertNotIn('node -e', text)
         self.assertNotIn('winget', text.lower())
-        self.assertIn('node-v24.21.0-win-$architecture.zip', text)
+        self.assertIn('node-v24.23.0-win-$architecture.zip', text)
         self.assertIn('SHASUMS256.txt', text)
         self.assertIn('Get-AuthenticodeSignature', text)
         self.assertIn('Python Software Foundation', text)

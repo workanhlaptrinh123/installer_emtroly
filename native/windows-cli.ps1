@@ -46,8 +46,17 @@ function Install-UserOpenClawCli {
     throw 'OpenClaw CLI shim was not created.'
   }
   $commandName = if ([bool]$result.default_cli) { 'openclaw' } else { [string]$result.cli_alias }
-  $cliVersion = (& $cliPath --version | Out-String).Trim()
-  if ($LASTEXITCODE -ne 0 -or $cliVersion -notmatch [regex]::Escape($ExpectedVersion)) { throw 'OpenClaw CLI shim verification failed.' }
+  $prevCliVerEap = $ErrorActionPreference
+  $cliVersion = ''
+  $cliVerExit = 1
+  try {
+    $ErrorActionPreference = 'Continue'
+    $cliVersion = (& $cliPath --version 2>$null | Out-String).Trim()
+    $cliVerExit = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prevCliVerEap
+  }
+  if ($cliVerExit -ne 0 -or $cliVersion -notmatch [regex]::Escape($ExpectedVersion)) { throw 'OpenClaw CLI shim verification failed.' }
   $cliInfo = @{ command = $commandName; path = $cliPath; default = [bool]$result.default_cli }
   [IO.File]::WriteAllText((Join-Path $Root 'windows-cli.json'), ($cliInfo | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
 }

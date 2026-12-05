@@ -339,13 +339,31 @@ try {
 if ($gwStartExit -ne 0) { throw 'OpenClaw gateway start failed.' }
 Start-Sleep -Seconds 3
 Set-ZaloInstallStage 'verify'
-& openclaw config validate --json | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'OpenClaw configuration is invalid after Zalo setup.' }
+$prevValEap = $ErrorActionPreference
+$valExit = 1
+try {
+  $ErrorActionPreference = 'Continue'
+  & openclaw config validate --json 2>$null | Out-Null
+  $valExit = $LASTEXITCODE
+} finally {
+  $ErrorActionPreference = $prevValEap
+}
+if ($valExit -ne 0) { throw 'OpenClaw configuration is invalid after Zalo setup.' }
 $health = $null
 for ($hTry = 1; $hTry -le 5; $hTry++) {
   try {
-    $health = (& $node $env:OPENCLAW_CLI_ENTRY gateway health --json | Out-String) | ConvertFrom-Json
-    if ($LASTEXITCODE -eq 0 -and $health.ok -and 'zalouser' -in @($health.plugins.loaded) -and 'telegram-zalo-owner-login' -in @($health.plugins.loaded)) { break }
+    $prevZHvEap = $ErrorActionPreference
+    $zHvRaw = ''
+    $zHvExit = 1
+    try {
+      $ErrorActionPreference = 'Continue'
+      $zHvRaw = (& $node $env:OPENCLAW_CLI_ENTRY gateway health --json 2>$null | Out-String)
+      $zHvExit = $LASTEXITCODE
+    } finally {
+      $ErrorActionPreference = $prevZHvEap
+    }
+    $health = if (-not [string]::IsNullOrWhiteSpace($zHvRaw)) { $zHvRaw | ConvertFrom-Json } else { $null }
+    if ($zHvExit -eq 0 -and $health -and $health.ok -and 'zalouser' -in @($health.plugins.loaded) -and 'telegram-zalo-owner-login' -in @($health.plugins.loaded)) { break }
   } catch { }
   if ($hTry -lt 5) { Start-Sleep -Seconds 2 }
 }
@@ -355,9 +373,19 @@ $qrInspection = $null
 $qrTools = @()
 for ($qTry = 1; $qTry -le 5; $qTry++) {
   try {
-    $qrInspection = (& openclaw plugins inspect telegram-zalo-owner-login --runtime --json | Out-String) | ConvertFrom-Json
-    $qrTools = @($qrInspection.plugin.toolNames)
-    foreach ($tool in @($qrInspection.tools)) { $qrTools += @($tool.names) }
+    $prevZQrEap = $ErrorActionPreference
+    $zQrRaw = ''
+    try {
+      $ErrorActionPreference = 'Continue'
+      $zQrRaw = (& openclaw plugins inspect telegram-zalo-owner-login --runtime --json 2>$null | Out-String)
+    } finally {
+      $ErrorActionPreference = $prevZQrEap
+    }
+    $qrInspection = if (-not [string]::IsNullOrWhiteSpace($zQrRaw)) { $zQrRaw | ConvertFrom-Json } else { $null }
+    $qrTools = if ($qrInspection -and $qrInspection.plugin) { @($qrInspection.plugin.toolNames) } else { @() }
+    if ($qrInspection) {
+      foreach ($tool in @($qrInspection.tools)) { $qrTools += @($tool.names) }
+    }
     if ($LASTEXITCODE -eq 0 -and $qrInspection.plugin.status -eq 'loaded' -and $qrInspection.plugin.enabled -eq $true -and
         'zaloqr' -in @($qrInspection.commands) -and 'zalostatus' -in @($qrInspection.commands) -and
         'telegram_zalo_login_qr' -in $qrTools) { break }

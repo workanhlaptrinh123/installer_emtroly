@@ -3,15 +3,28 @@
   $npmCommand = Get-Command npm.cmd -ErrorAction SilentlyContinue
   if (-not $nodeCommand -or -not $npmCommand) { return $false }
   try {
-    $versionOutput = & $nodeCommand.Source --version 2>$null
-    $nodeExitCode = $LASTEXITCODE
+    $prevNodeVerEap = $ErrorActionPreference
+    $versionOutput = @()
+    $nodeExitCode = 1
+    try {
+      $ErrorActionPreference = 'Continue'
+      $versionOutput = @(& $nodeCommand.Source --version 2>$null)
+      $nodeExitCode = $LASTEXITCODE
+    } finally {
+      $ErrorActionPreference = $prevNodeVerEap
+    }
     $versionText = @($versionOutput) | Select-Object -First 1
     if ($nodeExitCode -ne 0) { return $false }
     $match = [regex]::Match([string]$versionText, 'v?(\d+)\.(\d+)\.(\d+)')
     if (-not $match.Success) { return $false }
     $major = [int]$match.Groups[1].Value
     $minor = [int]$match.Groups[2].Value
-    return (($major -eq 24 -and $minor -ge 16) -or ($major -eq 26 -and $minor -ge 1) -or ($major -gt 26))
+    $patch = [int]$match.Groups[3].Value
+    return (
+      ($major -eq 24 -and ($minor -gt 22 -or ($minor -eq 22 -and $patch -ge 1))) -or
+      ($major -eq 26 -and ($minor -gt 12 -or ($minor -eq 12 -and $patch -ge 1))) -or
+      ($major -gt 26)
+    )
   } catch {
     return $false
   }
@@ -23,7 +36,7 @@ function Optimize-UserDependencyPath {
   $priorityDirs = New-Object System.Collections.Generic.List[string]
   $depBase = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'MemberInstaller\dependencies' } else { '' }
   if ($depBase -and (Test-Path -LiteralPath $depBase -PathType Container)) {
-    foreach ($d in @(Get-ChildItem -LiteralPath $depBase -Directory -ErrorAction SilentlyContinue)) {
+    foreach ($d in @(Get-ChildItem -LiteralPath $depBase -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
       if ($d.Name -like 'node-v*' -or $d.Name -like 'python*') { [void]$priorityDirs.Add($d.FullName) }
       elseif ($d.Name -like 'ffmpeg-*') {
         $fb = Join-Path $d.FullName 'bin'
@@ -280,8 +293,8 @@ function Initialize-UserDependencies {
 
   $needNode = -not (Test-SupportedNodeToolchain)
   $architecture = if ($env:PROCESSOR_ARCHITECTURE -eq 'AMD64') { 'x64' } else { throw 'Only Windows x64 is supported.' }
-  $archiveName = "node-v24.21.0-win-$architecture.zip"
-  $nodeDirectory = Join-Path $dependencies "node-v24.21.0-win-$architecture"
+  $archiveName = "node-v24.23.0-win-$architecture.zip"
+  $nodeDirectory = Join-Path $dependencies "node-v24.23.0-win-$architecture"
   $nodeExecutable = Join-Path $nodeDirectory 'node.exe'
   $npmExecutable = Join-Path $nodeDirectory 'npm.cmd'
   $needNodeDownload = $needNode -and ((-not (Test-Path -LiteralPath $nodeExecutable)) -or (-not (Test-Path -LiteralPath $npmExecutable)))
@@ -332,7 +345,7 @@ function Initialize-UserDependencies {
     [Net.ServicePointManager]::Expect100Continue = $false
     $jobs = @()
     if ($needNodeDownload) {
-      $jobs += @{ Key = 'node'; Label = 'Node.js'; Uri = "https://nodejs.org/dist/v24.21.0/$archiveName"; Out = $nodeArchive; ApproxBytes = 31500000L }
+      $jobs += @{ Key = 'node'; Label = 'Node.js'; Uri = "https://nodejs.org/dist/v24.23.0/$archiveName"; Out = $nodeArchive; ApproxBytes = 31500000L }
     }
     if ($needPythonDownload) {
       $jobs += @{ Key = 'python'; Label = 'Python 3.13'; Uri = 'https://www.python.org/ftp/python/3.13.16/python-3.13.16-amd64.exe'; Out = $pythonInstaller; ApproxBytes = 27500000L }
@@ -466,10 +479,10 @@ function Initialize-UserDependencies {
 
   if ($needNode) {
     if ($needNodeDownload) {
-      $archiveUri = "https://nodejs.org/dist/v24.21.0/$archiveName"
-      $nodeMirrorUri = "https://npmmirror.com/mirrors/node/v24.21.0/$archiveName"
-      $checksumUri = 'https://nodejs.org/dist/v24.21.0/SHASUMS256.txt'
-      $pinnedNodeHash = '158f7685b44de51f6c0df1d153526cbcd3e1bc739a8dfc607721cef75de9e541'
+      $archiveUri = "https://nodejs.org/dist/v24.23.0/$archiveName"
+      $nodeMirrorUri = "https://npmmirror.com/mirrors/node/v24.23.0/$archiveName"
+      $checksumUri = 'https://nodejs.org/dist/v24.23.0/SHASUMS256.txt'
+      $pinnedNodeHash = '7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772'
       $sums = ''
       try {
         if (-not $parallelDownloads['node']) {

@@ -12,13 +12,19 @@ if [[ ! "$file_version" =~ ^([0-9]+\.){3} ]]; then file_version+=".0"; fi
 
 if [[ -n "$NSIS" && ! -x "$NSIS" ]]; then NSIS=""; fi
 if [[ -z "$NSIS" ]]; then
+  NSIS="$(command -v makensis || command -v makensis.exe || true)"
+  if [[ -n "$NSIS" && ! -x "$NSIS" ]]; then NSIS=""; fi
+fi
+if [[ -z "$NSIS" ]]; then
   for candidate in \
     /tmp/nsis-stage/extract/usr/bin/makensis \
     /usr/bin/makensis \
     "/c/Program Files (x86)/NSIS/makensis.exe" \
     "/c/Program Files (x86)/NSIS/Bin/makensis.exe" \
     "/c/Program Files/NSIS/makensis.exe" \
-    "/c/Program Files/NSIS/Bin/makensis.exe"; do
+    "/c/Program Files/NSIS/Bin/makensis.exe" \
+    "/c/ProgramData/chocolatey/bin/makensis.exe" \
+    /c/ProgramData/chocolatey/lib/nsis*/tools/makensis.exe; do
     if [[ -x "$candidate" ]]; then
       NSIS="$candidate"
       break

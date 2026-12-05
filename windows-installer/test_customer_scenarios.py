@@ -1198,6 +1198,132 @@ Write-Output 'LAUNCH2_PERSIST_AND_EXIT_OK'
             self.assertEqual(r2.returncode, 2, r2.stdout + r2.stderr)
             self.assertIn("LAUNCH2_PERSIST_AND_EXIT_OK", r2.stdout)
 
+    def test_step4_cli_probe_path_and_prebuilt_runtime_survive_node_security_stderr_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            temp = Path(tmp_str)
+            bin_dir = temp / "bin"
+            oc_root = temp / "openclaw"
+            stage_archive_src = temp / "archive-src"
+            runtime_dest = oc_root / "runtime" / "2026.12.1"
+            local_dep = temp / "local" / "MemberInstaller" / "dependencies"
+            bin_dir.mkdir(parents=True, exist_ok=True)
+            oc_root.mkdir(parents=True, exist_ok=True)
+            (stage_archive_src / "node_modules" / "openclaw").mkdir(parents=True, exist_ok=True)
+
+            sec_warn = (
+                "openclaw: SECURITY WARNING: Node.js 24.21.0 is below the recommended security patch level. "
+                "TLS may trust certificates signed with keys compromised in the October 2026 eMudhra incident. "
+                "Upgrade to Node 24.22.1+ on the 24.x line or Node 26.12.1+."
+            )
+
+            # 1. Simulate openclaw.cmd printing SECURITY WARNING to stderr on both --version and status
+            shim_cmd = bin_dir / "openclaw.cmd"
+            shim_cmd.write_text(
+                "@echo off\r\n"
+                f">&2 echo {sec_warn}\r\n"
+                'if "%~1"=="--version" (\r\n'
+                "  echo 2026.12.1\r\n"
+                "  exit /b 0\r\n"
+                ")\r\n"
+                'if "%~1"=="status" (\r\n'
+                "  if \"%FAKE_STATUS_FAIL%\"==\"1\" exit /b 1\r\n"
+                "  echo OpenClaw status: running\r\n"
+                "  exit /b 0\r\n"
+                ")\r\n"
+                "exit /b 0\r\n",
+                encoding="ascii",
+            )
+            (oc_root / "windows-cli.json").write_text(
+                json.dumps({"command": "openclaw", "path": str(shim_cmd), "default": True}),
+                encoding="utf-8",
+            )
+
+            probe_script = ROOT / "windows-installer" / "verify-openclaw-command.ps1"
+            base_env = {
+                **os.environ,
+                "TEST_MODE": "step4-stderr-sim",
+                "EMTROLY_PROBE_ROOT": str(oc_root),
+                "EMTROLY_PROBE_VERSION": "2026.12.1",
+                "EMTROLY_PROBE_TEST_PATH": str(bin_dir) + ";" + os.environ.get("PATH", ""),
+            }
+
+            # Must exit 0 (previously failed with exit 12 = cli-probe-path!)
+            ok_probe = subprocess.run(
+                [SHELL, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(probe_script)],
+                env=base_env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(ok_probe.returncode, 0, f"Expected exit 0 despite stderr warning, got {ok_probe.returncode}: {ok_probe.stdout} {ok_probe.stderr}")
+
+            # Missing from PATH must still exit 12 (cli-probe-path)
+            missing_env = {**base_env, "EMTROLY_PROBE_TEST_PATH": str(temp / "empty-bin")}
+            miss_probe = subprocess.run(
+                [SHELL, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(probe_script)],
+                env=missing_env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(miss_probe.returncode, 12)
+
+            # Version mismatch must exit 13 (not 12)
+            bad_ver_env = {**base_env, "EMTROLY_PROBE_VERSION": "2099.99.9"}
+            ver_probe = subprocess.run(
+                [SHELL, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(probe_script)],
+                env=bad_ver_env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(ver_probe.returncode, 13)
+
+            # 2. Simulate Expand-PrebuiltOpenClawRuntime under $ErrorActionPreference='Stop' when openclaw.mjs writes SECURITY WARNING to stderr
+            import tarfile
+
+            (stage_archive_src / "node_modules" / ".bin").mkdir(parents=True, exist_ok=True)
+            (stage_archive_src / "node_modules" / ".bin" / "openclaw.cmd").write_text("@echo off\r\nexit /b 0\r\n", encoding="ascii")
+            (stage_archive_src / "package.json").write_text(json.dumps({"name": "openclaw-runtime", "version": "2026.12.1"}), encoding="utf-8")
+            (stage_archive_src / "node_modules" / "openclaw" / "package.json").write_text(
+                json.dumps({"name": "openclaw", "version": "2026.12.1"}), encoding="utf-8"
+            )
+            (stage_archive_src / "node_modules" / "openclaw" / "openclaw.mjs").write_text(
+                f"process.stderr.write({json.dumps(sec_warn + chr(10))});\n"
+                "process.stdout.write('2026.12.1\\n');\n"
+                "process.exit(0);\n",
+                encoding="utf-8",
+            )
+            mock_tar = temp / "openclaw-runtime-2026.12.1-win-x64.tar.gz"
+            with tarfile.open(mock_tar, "w:gz") as tf:
+                tf.add(stage_archive_src / "package.json", arcname="package.json")
+                tf.add(stage_archive_src / "node_modules", arcname="node_modules")
+
+            # Also verify Optimize-UserDependencyPath puts node-v24.23.0-win-x64 ahead of legacy node-v24.21.0-win-x64
+            (local_dep / "node-v24.21.0-win-x64").mkdir(parents=True, exist_ok=True)
+            (local_dep / "node-v24.23.0-win-x64").mkdir(parents=True, exist_ok=True)
+
+            # Locate a usable node.exe on the test machine (or mock one via cmd/powershell if absent)
+            ps_res = run_ps(
+                "$ErrorActionPreference = 'Stop'\n"
+                f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{ROOT / "native/openclaw-npm.ps1"}", [Text.Encoding]::UTF8)))\n'
+                f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{ROOT / "native/user-dependencies.ps1"}", [Text.Encoding]::UTF8)))\n'
+                f"$env:LOCALAPPDATA = '{temp / 'local'}'\n"
+                "Optimize-UserDependencyPath\n"
+                "$idx23 = $env:Path.IndexOf('node-v24.23.0-win-x64', [StringComparison]::OrdinalIgnoreCase)\n"
+                "$idx21 = $env:Path.IndexOf('node-v24.21.0-win-x64', [StringComparison]::OrdinalIgnoreCase)\n"
+                "if ($idx23 -lt 0 -or $idx21 -lt 0 -or $idx23 -gt $idx21) { throw ('bad-node-priority-order:' + $env:Path) }\n"
+                "$nodeFound = @(Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1)\n"
+                "if ($nodeFound.Count -gt 0) {\n"
+                f"  $ok = Expand-PrebuiltOpenClawRuntime -ArchivePath '{mock_tar}' -RuntimeDir '{runtime_dest}' -OpenClawVersion '2026.12.1'\n"
+                "  if (-not $ok) { throw 'expected-prebuilt-expand-true' }\n"
+                f"  if (-not (Test-Path -LiteralPath '{runtime_dest / 'node_modules/openclaw/openclaw.mjs'}' -PathType Leaf)) {{ throw 'missing-expanded-mjs' }}\n"
+                "}\n"
+                "Write-Output 'STEP4_STDERR_SIMULATION_OK'\n"
+            )
+            self.assertEqual(ps_res.returncode, 0, ps_res.stdout + ps_res.stderr)
+            self.assertIn("STEP4_STDERR_SIMULATION_OK", ps_res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

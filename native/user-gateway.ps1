@@ -126,8 +126,14 @@ function Invoke-InstanceCli {
   $action = $Arguments[1]
   if ($action -eq 'install') { $global:LASTEXITCODE = 0; return }
   if ($action -eq 'status') {
-    & $nodeExe $CliEntry gateway health --json
-    $global:LASTEXITCODE = $LASTEXITCODE
+    $prevGwStEap = $ErrorActionPreference
+    try {
+      $ErrorActionPreference = 'Continue'
+      & $nodeExe $CliEntry gateway health --json 2>$null
+      $global:LASTEXITCODE = $LASTEXITCODE
+    } finally {
+      $ErrorActionPreference = $prevGwStEap
+    }
     return
   }
   $pidPath = Join-Path $Root 'user-gateway.pid.json'
@@ -212,7 +218,9 @@ function Invoke-InstanceCli {
     [IO.File]::WriteAllText($manualStopSentinel, 'manual-stop', [Text.UTF8Encoding]::new($false))
   }
   if ($action -in @('start','restart') -and -not $target) {
-    Remove-Item -LiteralPath $manualStopSentinel -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $manualStopSentinel) {
+      Remove-Item -LiteralPath $manualStopSentinel -Force -ErrorAction SilentlyContinue
+    }
     $cjsPath = Join-Path $Root 'user-gateway.cjs'
     $spawnedDetached = $false
     $tempPrefix = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
