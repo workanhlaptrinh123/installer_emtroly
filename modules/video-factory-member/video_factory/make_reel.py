@@ -101,14 +101,23 @@ def _candidate_bin_dirs() -> list:
         if deps.is_dir():
             for ff_bin in sorted(deps.glob("ffmpeg-*/bin"), reverse=True):
                 dirs.append(ff_bin)
+            for node_dir in sorted(deps.glob("node-v*"), reverse=True):
+                dirs.append(node_dir)
         dirs.append(Path(local_app) / "Microsoft" / "WinGet" / "Links")
+        wg_pkgs = Path(local_app) / "Microsoft" / "WinGet" / "Packages"
+        if wg_pkgs.is_dir():
+            for wg_ff in sorted(wg_pkgs.glob("Gyan.FFmpeg*/*/bin"), reverse=True):
+                dirs.append(wg_ff)
     if os.name == "nt":
+        dirs.append(Path(r"C:\Program Files\nodejs"))
         dirs.append(Path(r"C:\ffmpeg\bin"))
     else:
         unix_deps = Path.home() / ".local" / "share" / "installer_emtroly" / "dependencies"
         if unix_deps.is_dir():
             for ff_dir in sorted(unix_deps.glob("ffmpeg*"), reverse=True):
                 dirs.append(ff_dir / "bin" if (ff_dir / "bin").is_dir() else ff_dir)
+            for nd_dir in sorted(unix_deps.glob("node*"), reverse=True):
+                dirs.append(nd_dir / "bin" if (nd_dir / "bin").is_dir() else nd_dir)
         dirs.extend([Path.home() / ".local/bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin")])
     return dirs
 
@@ -1823,6 +1832,21 @@ def hyperframes_bin() -> list:
     return [find_bin("npx"), "--yes", "hyperframes@0.9.106"]
 
 
+def _hyperframes_env(ffmpeg_bin: str, hf_cmd: list | None = None) -> dict:
+    """Build isolated, toolchain-complete environment for HyperFrames CLI on fresh machines."""
+    env = dict(os.environ, DO_NOT_TRACK="1", HYPERFRAMES_TELEMETRY_DISABLED="1")
+    extra_paths: list[str] = []
+    if ffmpeg_bin and Path(ffmpeg_bin).parent.is_dir():
+        extra_paths.append(str(Path(ffmpeg_bin).parent))
+    if hf_cmd and Path(str(hf_cmd[0])).parent.is_dir():
+        extra_paths.append(str(Path(str(hf_cmd[0])).parent))
+    cur_path = env.get("PATH", "")
+    env["PATH"] = os.pathsep.join([*extra_paths, cur_path] if cur_path else extra_paths)
+    for secret_k in ("TOKEN_CODEX_API_KEY", "PBAI_CODEX_API_KEY", "OPENAI_API_KEY", "ELEVENLABS_API_KEY"):
+        env.pop(secret_k, None)
+    return env
+
+
 _MOJIBAKE_CONT = (
     r"\u0080-\u00bf\u0152\u0153\u0160\u0161\u0178\u017d\u017e\u0192"
     r"\u02c6\u02dc\u2013\u2014\u2018-\u201e\u2020-\u2022\u2026\u2030\u2039\u203a\u20ac\u2122"
@@ -2305,7 +2329,8 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
         if effective_engine == "pro" and _has_local_hyperframes():
             try:
                 hf = hyperframes_bin()
-                r_lint = subprocess.run(hf + ["lint"], cwd=str(ws), capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+                hf_env = _hyperframes_env(ffmpeg_bin, hf)
+                r_lint = subprocess.run(hf + ["lint"], cwd=str(ws), env=hf_env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
                 lint_ok = lint_ok and (r_lint.returncode == 0)
                 if not lint_ok:
                     lint_detail = (r_lint.stderr or r_lint.stdout or "")[-400:].strip()
@@ -2319,7 +2344,7 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
                 ]
                 r_snap = subprocess.run(
                     hf + ["snapshot", ".", "--at", ",".join(sample_times), "--no-end", "-o", str(snap_dir), "--json"],
-                    cwd=str(ws), capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL,
+                    cwd=str(ws), env=hf_env, capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL,
                 )
                 if r_snap.returncode == 0:
                     brace = (r_snap.stdout or "").find("{")
@@ -2402,21 +2427,30 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
     if effective_engine == "pro":
         try:
             hf = hyperframes_bin()
+            hf_env = _hyperframes_env(ffmpeg_bin, hf)
             workers = min(4, max(2, (os.cpu_count() or 4) // 2))
-            r_val = subprocess.run(hf + ["lint"], cwd=str(ws), capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
+            r_val = subprocess.run(hf + ["lint"], cwd=str(ws), env=hf_env, capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
             if r_val.returncode != 0:
                 raise RuntimeError(f"hyperframes lint failed: {(r_val.stderr or r_val.stdout)[-500:]}")
             prefer_hw_gpu = (os.name == "nt" or sys.platform == "darwin") and os.environ.get("VIDEO_FACTORY_NO_GPU") != "1"
             base_render_cmd = hf + ["render", ".", "--workers", str(workers), "--quality", hf_quality, "--fps", "30", "--sdr", "-o", str(final_mp4)]
             r_render = subprocess.run(
                 base_render_cmd if prefer_hw_gpu else (base_render_cmd + ["--no-browser-gpu"]),
-                cwd=str(ws), capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL,
+                cwd=str(ws), env=hf_env, capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL,
             )
             if (r_render.returncode != 0 or not final_mp4.is_file()) and prefer_hw_gpu:
                 r_render = subprocess.run(
                     base_render_cmd + ["--no-browser-gpu"],
-                    cwd=str(ws), capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL,
+                    cwd=str(ws), env=hf_env, capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL,
                 )
+            if (r_render.returncode != 0 or not final_mp4.is_file()) and os.environ.get("VIDEO_FACTORY_SKIP_BROWSER_ENSURE") != "1":
+                err_tail = ((r_render.stderr or "") + "\n" + (r_render.stdout or "")).lower()
+                if any(tok in err_tail for tok in ("browser", "chromium", "chrome", "executable", "headless")):
+                    subprocess.run(hf + ["browser", "ensure"], cwd=str(ws), env=hf_env, capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL)
+                    r_render = subprocess.run(
+                        base_render_cmd + ["--no-browser-gpu"],
+                        cwd=str(ws), env=hf_env, capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL,
+                    )
             if r_render.returncode != 0 or not final_mp4.is_file():
                 raise RuntimeError(f"hyperframes render failed: {(r_render.stderr or r_render.stdout)[-600:]}")
         except Exception:

@@ -23,7 +23,7 @@ from typing import Any
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
-from audio_studio import chunk_caption_cues, probe_duration
+from audio_studio import chunk_caption_cues, find_media_bin, probe_duration
 
 FOOTAGE_LAYOUTS: list[dict[str, str]] = [
     {
@@ -44,7 +44,7 @@ FOOTAGE_LAYOUTS: list[dict[str, str]] = [
 def probe_media_info(path: Path) -> dict[str, Any]:
     res = subprocess.run(
         [
-            "ffprobe", "-v", "quiet", "-print_format", "json",
+            find_media_bin("ffprobe"), "-v", "quiet", "-print_format", "json",
             "-show_format", "-show_streams", str(path),
         ],
         capture_output=True,
@@ -100,7 +100,7 @@ def _detect_speech_islands_ffmpeg(audio_or_video: Path, total_dur: float) -> lis
     """Fallback speech-island detector via FFmpeg silencedetect when STT is unavailable or clip has non-verbal speech."""
     res = subprocess.run(
         [
-            "ffmpeg", "-nostdin", "-hide_banner", "-i", str(audio_or_video),
+            find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-i", str(audio_or_video),
             "-af", "silencedetect=noise=-33dB:d=0.40",
             "-f", "null", "-",
         ],
@@ -155,7 +155,7 @@ def transcribe_video_clip(clip_path: Path, work_dir: Path, total_dur: float) -> 
     wav_16k = work_dir / f"{clip_path.stem}_16k.wav"
     res = subprocess.run(
         [
-            "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+            find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
             "-i", str(clip_path),
             "-vn", "-af", "highpass=f=80,lowpass=f=8000,dynaudnorm",
             "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
@@ -450,7 +450,7 @@ def assemble_edited_footage(
         # 1. Extract frame-accurate normalized video segment (muted, constant 30fps, keyframe every 1s)
         subprocess.run(
             [
-                "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+                find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
                 "-ss", f"{s_in:.3f}", "-t", f"{dur_req:.3f}",
                 "-i", str(c_path),
                 "-vf", vf_norm,
@@ -472,7 +472,7 @@ def assemble_edited_footage(
         )
         a_res = subprocess.run(
             [
-                "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+                find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
                 "-ss", f"{s_in:.3f}", "-t", f"{dur_req:.3f}",
                 "-i", str(c_path),
                 "-vn", "-af", af_clean,
@@ -488,7 +488,7 @@ def assemble_edited_footage(
             # Clip had no audio track -> synthesize matching silence
             subprocess.run(
                 [
-                    "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+                    find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
                     "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
                     "-t", f"{v_dur:.3f}", "-c:a", "pcm_s16le", str(a_part),
                 ],
@@ -555,7 +555,7 @@ def assemble_edited_footage(
     aroll_mp4 = public_dir / "aroll_master.mp4"
     subprocess.run(
         [
-            "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+            find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
             "-f", "concat", "-safe", "0", "-i", str(v_list),
             "-c:v", "copy", "-movflags", "+faststart",
             str(aroll_mp4),
@@ -575,7 +575,7 @@ def assemble_edited_footage(
     vo_master = audio_dir / "footage_voice.wav"
     subprocess.run(
         [
-            "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+            find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
             "-f", "concat", "-safe", "0", "-i", str(a_list),
             "-c:a", "pcm_s16le", str(vo_concat),
         ],
@@ -585,7 +585,7 @@ def assemble_edited_footage(
     )
     subprocess.run(
         [
-            "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+            find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
             "-i", str(vo_concat),
             "-af", "loudnorm=I=-15:TP=-1.5:LRA=8",
             "-ar", "48000", "-ac", "2", str(vo_master),
@@ -612,7 +612,7 @@ def assemble_edited_footage(
             )
             subprocess.run(
                 [
-                    "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+                    find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
                     "-stream_loop", "-1", "-i", str(sc_src),
                     "-t", f"{total_dur:.3f}",
                     "-vf", sc_vf,

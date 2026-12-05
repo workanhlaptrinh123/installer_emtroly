@@ -22,6 +22,84 @@ import numpy as np
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
+
+def ensure_studio_toolchain_path() -> None:
+    """Prepend EmTroLy portable FFmpeg, Node.js, and Winget directories onto PATH for all child tools."""
+    extra_dirs: list[Path] = []
+    home = Path.home()
+    for oc_base in (home / "openclaw", home / ".openclaw", *sorted(home.glob(".openclaw-member-*"))):
+        if (oc_base / "tools").is_dir():
+            extra_dirs.append(oc_base / "tools")
+        inst_json = oc_base / "installer-instance.json"
+        if inst_json.is_file():
+            try:
+                meta = json.loads(inst_json.read_text(encoding="utf-8-sig"))
+                for k in ("ffmpeg", "ffprobe", "node", "binDir"):
+                    val = str(meta.get(k) or "").strip()
+                    if val:
+                        p = Path(val)
+                        cand_d = p.parent if p.suffix else p
+                        if cand_d.is_dir():
+                            extra_dirs.append(cand_d)
+            except Exception:
+                pass
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if os.name == "nt":
+        if local_app:
+            la = Path(local_app)
+            dep_base = la / "MemberInstaller" / "dependencies"
+            if dep_base.is_dir():
+                for d in sorted(dep_base.iterdir(), reverse=True):
+                    if not d.is_dir():
+                        continue
+                    if d.name.startswith(("node-v", "python")):
+                        extra_dirs.append(d)
+                    elif d.name.startswith("ffmpeg-") and (d / "bin").is_dir():
+                        extra_dirs.append(d / "bin")
+            wg_links = la / "Microsoft" / "WinGet" / "Links"
+            if wg_links.is_dir():
+                extra_dirs.append(wg_links)
+            wg_pkgs = la / "Microsoft" / "WinGet" / "Packages"
+            if wg_pkgs.is_dir():
+                for ff_bin in sorted(wg_pkgs.glob("Gyan.FFmpeg*/*/bin"), reverse=True):
+                    if ff_bin.is_dir():
+                        extra_dirs.append(ff_bin)
+        for sys_win in (Path(r"C:\Program Files\nodejs"), Path(r"C:\ffmpeg\bin")):
+            if sys_win.is_dir():
+                extra_dirs.append(sys_win)
+    else:
+        unix_dep = home / ".local" / "share" / "installer_emtroly" / "dependencies"
+        if unix_dep.is_dir():
+            for d in sorted(unix_dep.iterdir(), reverse=True):
+                if d.is_dir():
+                    extra_dirs.append(d / "bin" if (d / "bin").is_dir() else d)
+        for sys_dir in (home / ".local/bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin")):
+            if sys_dir.is_dir():
+                extra_dirs.append(sys_dir)
+
+    cur_parts = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    merged: list[str] = []
+    seen: set[str] = set()
+    for item in [str(p) for p in extra_dirs] + cur_parts:
+        key = item.lower() if os.name == "nt" else item
+        if item and key not in seen:
+            seen.add(key)
+            merged.append(item)
+    if merged:
+        os.environ["PATH"] = os.pathsep.join(merged)
+
+
+def find_media_bin(name: str) -> str:
+    """Resolve ffmpeg/ffprobe/node/npx reliably across PATH and EmTroLy portable dependency folders."""
+    found = shutil.which(name)
+    if found:
+        return found
+    ensure_studio_toolchain_path()
+    return shutil.which(name) or name
+
+
+ensure_studio_toolchain_path()
+
 VOICE_ID = "piper-quang-huy"
 MODEL_NAME = "vi_VN-csa-voice-piper-v3-medium.onnx"
 PIPER_SPEAKER_ID = 2
@@ -84,7 +162,7 @@ def normalize_vi_pronunciation(text: str) -> str:
 
 def probe_duration(path: Path) -> float:
     res = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
+        [find_media_bin("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
         capture_output=True,
         text=True,
         timeout=30,
@@ -219,7 +297,7 @@ def _convert_to_wav_48k(src_audio: Path, dst_wav: Path) -> bool:
     dst_wav.parent.mkdir(parents=True, exist_ok=True)
     res = subprocess.run(
         [
-            "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+            find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
             "-i", str(src_audio),
             "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le",
             str(dst_wav),
@@ -649,7 +727,7 @@ def synthesize_studio_narration(
     # Broadcast voice polish: warm clarity EQ + gentle compression
     subprocess.run(
         [
-            "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+            find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
             "-i", str(vo_raw),
             "-af", "highpass=f=75,treble=g=1.5:f=5500,acompressor=threshold=-19dB:ratio=2.6:attack=8:release=110,loudnorm=I=-15:TP=-1.5:LRA=8",
             "-ar", "48000", "-ac", "2", str(vo_clean),
@@ -758,7 +836,7 @@ def compose_studio_bgm(
     if custom_bgm_path and custom_bgm_path.is_file():
         res = subprocess.run(
             [
-                "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+                find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
                 "-stream_loop", "-1", "-i", str(custom_bgm_path),
                 "-t", f"{dur:.3f}",
                 "-af", f"afade=t=in:st=0:d=0.6,afade=t=out:st={max(0.2, dur - 1.4):.3f}:d=1.4,loudnorm=I=-20:TP=-2:LRA=8",
@@ -903,7 +981,7 @@ def compose_studio_bgm(
     # Warm studio lowpass + gentle room ambience so instruments sit naturally behind speech
     subprocess.run(
         [
-            "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+            find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
             "-i", str(raw_bgm),
             "-af", "highpass=f=38,lowpass=f=4800,aecho=0.8:0.86:52:0.16,extrastereo=m=1.25",
             "-ar", "48000", "-ac", "2", str(out_wav),
@@ -1043,9 +1121,10 @@ def master_studio_audio(
     else:
         filter_complex = "[0:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1.2:LRA=9[out]"
 
+    ffmpeg_bin = find_media_bin("ffmpeg")
     res = subprocess.run(
         [
-            "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+            ffmpeg_bin, "-nostdin", "-hide_banner", "-v", "error", "-y",
             *inputs,
             "-filter_complex", filter_complex,
             "-map", "[out]",
@@ -1062,7 +1141,7 @@ def master_studio_audio(
         if has_bgm:
             subprocess.run(
                 [
-                    "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+                    ffmpeg_bin, "-nostdin", "-hide_banner", "-v", "error", "-y",
                     "-i", str(voice_wav), "-i", str(bgm_wav),
                     "-filter_complex",
                     f"[0:a]volume=1.0[v];[1:a]volume={bgm_vol * 0.7:.3f}[b];[v][b]amix=inputs=2:duration=first:normalize=0[out]",
@@ -1074,7 +1153,7 @@ def master_studio_audio(
             )
         else:
             subprocess.run(
-                ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(voice_wav), "-ar", "48000", "-ac", "2", str(out_wav)],
+                [ffmpeg_bin, "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(voice_wav), "-ar", "48000", "-ac", "2", str(out_wav)],
                 check=False,
                 timeout=45,
                 stdin=subprocess.DEVNULL,

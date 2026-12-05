@@ -7,12 +7,9 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
-import { loadFont as loadBeVietnamPro } from "@remotion/google-fonts/BeVietnamPro";
+import { FONT_SANS } from "./StudioShared";
 
-const { fontFamily } = loadBeVietnamPro("normal", {
-  weights: ["400", "500", "600", "700", "800"],
-  subsets: ["vietnamese", "latin"],
-});
+const fontFamily = FONT_SANS;
 
 export interface StepItem {
   num: string;

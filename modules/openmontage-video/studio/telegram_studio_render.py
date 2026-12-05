@@ -41,6 +41,8 @@ from audio_studio import (  # noqa: E402
     PIPER_SPEAKER_ID,
     VOICE_ID,
     compose_studio_bgm,
+    ensure_studio_toolchain_path,
+    find_media_bin,
     master_studio_audio,
     normalize_vi_pronunciation,
     probe_duration,
@@ -1019,6 +1021,12 @@ def run_studio_job(
 
     public_dir = project_dir / "public"
     public_dir.mkdir(parents=True, exist_ok=True)
+    fonts_src = STUDIO_SELF_DIR / "fonts"
+    if fonts_src.is_dir():
+        fonts_dst = public_dir / "_fonts"
+        fonts_dst.mkdir(parents=True, exist_ok=True)
+        for ttf in fonts_src.glob("*.ttf"):
+            shutil.copy2(ttf, fonts_dst / ttf.name)
     audio_dir = project_dir / "assets" / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1272,6 +1280,7 @@ def run_studio_job(
         cuts_meta=cuts_meta,
     )
 
+    ensure_studio_toolchain_path()
     write_status("running", stage="render")
     rendered_mp4 = project_dir / "renders" / f"{job_id}.mp4"
     comp_res = VideoCompose().execute(
@@ -1295,7 +1304,7 @@ def run_studio_job(
         opt_mp4 = rendered_mp4.with_suffix(".tg.mp4")
         subprocess.run(
             [
-                "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-y",
+                find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
                 "-i", str(rendered_mp4),
                 "-c:v", "libx264", "-preset", "fast", "-crf", "21",
                 "-maxrate", "4500k", "-bufsize", "9000k", "-pix_fmt", "yuv420p",
