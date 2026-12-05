@@ -1656,8 +1656,17 @@ function Expand-PrebuiltOpenClawRuntime {
   $staging = Join-Path $parent ('.openclaw-prebuilt-' + [guid]::NewGuid().ToString('N'))
   try {
     [void][IO.Directory]::CreateDirectory($staging)
-    $entries = @(& $tarPath -tzf $ArchivePath 2>$null)
-    if ($LASTEXITCODE -ne 0 -or $entries.Count -eq 0) { throw 'prebuilt-runtime-archive-invalid' }
+    $prevTarEap = $ErrorActionPreference
+    $entries = @()
+    $tarListExit = 1
+    try {
+      $ErrorActionPreference = 'Continue'
+      $entries = @(& $tarPath -tzf $ArchivePath 2>$null)
+      $tarListExit = $LASTEXITCODE
+    } finally {
+      $ErrorActionPreference = $prevTarEap
+    }
+    if ($tarListExit -ne 0 -or $entries.Count -eq 0) { throw 'prebuilt-runtime-archive-invalid' }
     foreach ($entryRaw in $entries) {
       $entry = ([string]$entryRaw).Replace('/', '\').Trim()
       if ($entry.StartsWith('\') -or $entry.StartsWith('/') -or $entry -match '^[A-Za-z]:') {
@@ -1700,8 +1709,17 @@ function Expand-PrebuiltOpenClawRuntime {
     if ([string]$package.version -ne $OpenClawVersion) { throw 'prebuilt-runtime-version-mismatch' }
     $nodeCmd = @(Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1)
     if ($nodeCmd.Count -eq 0) { throw 'prebuilt-runtime-node-missing' }
-    $versionOutput = (& $nodeCmd[0].Source $stagedRuntime.OpenClawMjsPath '--version' 2>&1 | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($versionOutput)) { throw 'prebuilt-runtime-version-check-failed' }
+    $prevVerEap = $ErrorActionPreference
+    $versionOutput = ''
+    $verCheckExit = 1
+    try {
+      $ErrorActionPreference = 'Continue'
+      $versionOutput = (& $nodeCmd[0].Source $stagedRuntime.OpenClawMjsPath '--version' 2>$null | Out-String).Trim()
+      $verCheckExit = $LASTEXITCODE
+    } finally {
+      $ErrorActionPreference = $prevVerEap
+    }
+    if ($verCheckExit -ne 0 -or [string]::IsNullOrWhiteSpace($versionOutput) -or $versionOutput -notmatch [regex]::Escape($OpenClawVersion)) { throw 'prebuilt-runtime-version-check-failed' }
     [void][IO.Directory]::CreateDirectory($RuntimeDir)
     foreach ($name in @('node_modules', 'package.json')) {
       $target = Join-Path $RuntimeDir $name

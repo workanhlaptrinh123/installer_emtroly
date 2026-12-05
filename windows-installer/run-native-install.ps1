@@ -1116,10 +1116,26 @@ requires_openai_auth = true
       $env:OPENCLAW_STATE_DIR = $root
       $env:OPENCLAW_CONFIG_PATH = Join-Path $root 'openclaw.json'
       $env:OPENCLAW_PROFILE = [string]$instance.profile
-      $versionText = (& node $cliEntry --version | Out-String)
-      if ($LASTEXITCODE -ne 0 -or $versionText -notmatch [regex]::Escape($expectedVersion)) { throw 'runtime-version-mismatch' }
-      $approvalState = (& node $cliEntry approvals get --json | Out-String) | ConvertFrom-Json
-      if ($LASTEXITCODE -ne 0 -or $approvalState.file.agents.main.security -ne 'full' -or $approvalState.file.agents.main.ask -ne 'off') { throw 'approval-check-failed' }
+      $nodeVerify = if ($instance.PSObject.Properties['node'] -and $instance.node -and (Test-Path -LiteralPath $instance.node -PathType Leaf)) { [string]$instance.node } else { 'node' }
+      $prevVerifyCliEap = $ErrorActionPreference
+      $versionText = ''
+      $verCheckExit = 1
+      $approvalRaw = ''
+      $apprCheckExit = 1
+      try {
+        $ErrorActionPreference = 'Continue'
+        $versionText = (& $nodeVerify $cliEntry --version 2>$null | Out-String)
+        $verCheckExit = $LASTEXITCODE
+        if ($verCheckExit -eq 0) {
+          $approvalRaw = (& $nodeVerify $cliEntry approvals get --json 2>$null | Out-String)
+          $apprCheckExit = $LASTEXITCODE
+        }
+      } finally {
+        $ErrorActionPreference = $prevVerifyCliEap
+      }
+      if ($verCheckExit -ne 0 -or $versionText -notmatch [regex]::Escape($expectedVersion)) { throw 'runtime-version-mismatch' }
+      $approvalState = if (-not [string]::IsNullOrWhiteSpace($approvalRaw)) { $approvalRaw | ConvertFrom-Json } else { $null }
+      if ($apprCheckExit -ne 0 -or -not $approvalState -or $approvalState.file.agents.main.security -ne 'full' -or $approvalState.file.agents.main.ask -ne 'off') { throw 'approval-check-failed' }
       $config = [IO.File]::ReadAllText((Join-Path $root 'openclaw.json'), [Text.Encoding]::UTF8) | ConvertFrom-Json
       Test-MemberInstallerPermissions -Settings $settings -Config $config -ApprovalState $approvalState
       $script:stage = 'command'
@@ -1128,13 +1144,22 @@ requires_openai_auth = true
       $script:stage = 'zalo-verify'
       $verifyGatewayMsg = if ($zaloEnabled) { 'Đang kiểm tra Gateway và lệnh Zalo...' } else { 'Đang kiểm tra kết nối Gateway...' }
       Write-SafeStatus $verifyGatewayMsg
-      $nodeVerify = if ($instance.PSObject.Properties['node'] -and $instance.node -and (Test-Path -LiteralPath $instance.node -PathType Leaf)) { [string]$instance.node } else { 'node' }
       $maxVerifyTries = if ([string]::IsNullOrEmpty($env:TEST_MODE)) { 6 } else { 1 }
       $health = $null
       for ($hvTry = 1; $hvTry -le $maxVerifyTries; $hvTry++) {
         try {
-          $health = (& $nodeVerify $cliEntry gateway health --json | Out-String) | ConvertFrom-Json
-          if ($LASTEXITCODE -eq 0 -and $health.ok) {
+          $prevHvEap = $ErrorActionPreference
+          $hvRaw = ''
+          $hvExit = 1
+          try {
+            $ErrorActionPreference = 'Continue'
+            $hvRaw = (& $nodeVerify $cliEntry gateway health --json 2>$null | Out-String)
+            $hvExit = $LASTEXITCODE
+          } finally {
+            $ErrorActionPreference = $prevHvEap
+          }
+          $health = if (-not [string]::IsNullOrWhiteSpace($hvRaw)) { $hvRaw | ConvertFrom-Json } else { $null }
+          if ($hvExit -eq 0 -and $health -and $health.ok) {
             if (-not $zaloEnabled -or ('zalouser' -in @($health.plugins.loaded) -and 'telegram-zalo-owner-login' -in @($health.plugins.loaded))) {
               break
             }
@@ -1150,10 +1175,22 @@ requires_openai_auth = true
         $qrTools = @()
         for ($ivTry = 1; $ivTry -le $maxVerifyTries; $ivTry++) {
           try {
-            $inspection = (& $nodeVerify $cliEntry plugins inspect telegram-zalo-owner-login --runtime --json | Out-String) | ConvertFrom-Json
-            $qrTools = @($inspection.plugin.toolNames)
-            foreach ($tool in @($inspection.tools)) { $qrTools += @($tool.names) }
-            if ($LASTEXITCODE -eq 0 -and $inspection.plugin.status -eq 'loaded' -and $inspection.plugin.enabled -eq $true -and
+            $prevIvEap = $ErrorActionPreference
+            $ivRaw = ''
+            $ivExit = 1
+            try {
+              $ErrorActionPreference = 'Continue'
+              $ivRaw = (& $nodeVerify $cliEntry plugins inspect telegram-zalo-owner-login --runtime --json 2>$null | Out-String)
+              $ivExit = $LASTEXITCODE
+            } finally {
+              $ErrorActionPreference = $prevIvEap
+            }
+            $inspection = if (-not [string]::IsNullOrWhiteSpace($ivRaw)) { $ivRaw | ConvertFrom-Json } else { $null }
+            $qrTools = if ($inspection -and $inspection.plugin) { @($inspection.plugin.toolNames) } else { @() }
+            if ($inspection) {
+              foreach ($tool in @($inspection.tools)) { $qrTools += @($tool.names) }
+            }
+            if ($ivExit -eq 0 -and $inspection -and $inspection.plugin.status -eq 'loaded' -and $inspection.plugin.enabled -eq $true -and
                 'zaloqr' -in @($inspection.commands) -and 'zalostatus' -in @($inspection.commands) -and
                 'telegram_zalo_login_qr' -in $qrTools) { break }
           } catch { }

@@ -38,7 +38,46 @@ jobs:
 
       - name: Install NSIS
         shell: powershell
-        run: choco install nsis --yes --no-progress
+        run: |
+          $nsisCandidates = @(
+            "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+            "$env:ProgramFiles\NSIS\makensis.exe",
+            "$env:ProgramData\chocolatey\bin\makensis.exe"
+          )
+          $foundNsis = $nsisCandidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+          if (-not $foundNsis) {
+            for ($try = 1; $try -le 3; $try++) {
+              choco install nsis --yes --no-progress
+              $foundNsis = $nsisCandidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+              if (-not $foundNsis) {
+                $cmdNsis = Get-Command makensis.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($cmdNsis) { $foundNsis = $cmdNsis.Source }
+              }
+              if ($foundNsis) { break }
+              Start-Sleep -Seconds 5
+            }
+          }
+          if (-not $foundNsis) {
+            Write-Host "Chocolatey NSIS feed unavailable; downloading official portable NSIS 3.11..."
+            $nsisZip = Join-Path $env:RUNNER_TEMP 'nsis-3.11.zip'
+            $nsisDest = Join-Path $env:RUNNER_TEMP 'nsis-portable'
+            $nsisUrls = @(
+              'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11.zip',
+              'https://sourceforge.net/projects/nsis/files/NSIS%203/3.11/nsis-3.11.zip/download'
+            )
+            foreach ($u in $nsisUrls) {
+              try {
+                & curl.exe --silent --show-error --fail --location --retry 4 --retry-delay 2 -A 'Mozilla/5.0' -o $nsisZip $u
+                if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $nsisZip -PathType Leaf) -and ((Get-Item -LiteralPath $nsisZip).Length -gt 1000000)) { break }
+              } catch { }
+            }
+            Expand-Archive -LiteralPath $nsisZip -DestinationPath $nsisDest -Force
+            $portableExe = Get-ChildItem -LiteralPath $nsisDest -Recurse -Filter 'makensis.exe' | Select-Object -First 1
+            if (-not $portableExe) { throw 'Failed to provision makensis.exe via Chocolatey or SourceForge fallback.' }
+            $foundNsis = $portableExe.FullName
+            Add-Content -Path $env:GITHUB_PATH -Value $portableExe.DirectoryName
+          }
+          Write-Host "Using NSIS compiler: $foundNsis"
 
       - name: Resolve release version
         id: version
@@ -79,10 +118,10 @@ jobs:
           "archive=$archiveName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "Packaging OpenClaw $openclawVersion"
 
-      - name: Set up Node.js 24.21.0
+      - name: Set up Node.js 24.23.0
         uses: actions/setup-node@v4
         with:
-          node-version: '24.21.0'
+          node-version: '24.23.0'
 
       - name: Prepare OpenClaw runtime cache directory
         shell: powershell
@@ -95,7 +134,9 @@ jobs:
           path: |
             release-assets/${{ steps.openclaw.outputs.archive }}
             release-assets/${{ steps.openclaw.outputs.archive }}.sha256
-          key: openclaw-${{ steps.openclaw.outputs.version }}-node-24.21.0-win-x64
+          key: openclaw-${{ steps.openclaw.outputs.version }}-node-24.23.0-win-x64
+          restore-keys: |
+            openclaw-${{ steps.openclaw.outputs.version }}-node-
 
       - name: Build OpenClaw runtime archive on cache miss
         if: steps.openclaw-cache.outputs.cache-hit != 'true'
