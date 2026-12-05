@@ -1,10 +1,15 @@
 ﻿# Start the Video Factory worker in the background for the current OpenClaw member (idempotent).
 $ErrorActionPreference = 'Stop'
 
+$standaloneDir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'EmTroLy\Apps\video-factory-ai' } else { '' }
 $stateDir = if ($env:OPENCLAW_STATE_DIR) {
   $env:OPENCLAW_STATE_DIR
 } elseif ($env:OPENCLAW_ROOT) {
   $env:OPENCLAW_ROOT
+} elseif (Test-Path -LiteralPath (Join-Path $env:USERPROFILE 'openclaw\video-factory\worker.py') -PathType Leaf) {
+  Join-Path $env:USERPROFILE 'openclaw'
+} elseif ($standaloneDir -and (Test-Path -LiteralPath (Join-Path $standaloneDir 'video-factory\worker.py') -PathType Leaf)) {
+  $standaloneDir
 } elseif (Test-Path -LiteralPath (Join-Path $env:USERPROFILE 'openclaw\openclaw.json') -PathType Leaf) {
   Join-Path $env:USERPROFILE 'openclaw'
 } else {

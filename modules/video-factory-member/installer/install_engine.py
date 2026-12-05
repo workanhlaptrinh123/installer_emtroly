@@ -6,13 +6,14 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from codex_healer import auto_heal
-from openclaw_detect import OpenClawEnv
+from openclaw_detect import OpenClawEnv, detect_openclaw, standalone_state_dir
 from openclaw_merge import grant_exec_approvals, merge_openclaw_config, restore_latest_backup
 
 STEPS = [
@@ -345,6 +346,27 @@ def _prepend_emtroly_toolchain_path() -> None:
                     extra_dirs.append(d)
                 elif d.name.startswith("ffmpeg-") and (d / "bin").is_dir():
                     extra_dirs.append(d / "bin")
+        oc_bin = Path(local_app) / "OpenClaw" / "bin"
+        if oc_bin.is_dir():
+            extra_dirs.append(oc_bin)
+        wg_links = Path(local_app) / "Microsoft" / "WinGet" / "Links"
+        if wg_links.is_dir():
+            extra_dirs.append(wg_links)
+        wg_pkgs = Path(local_app) / "Microsoft" / "WinGet" / "Packages"
+        if wg_pkgs.is_dir():
+            for ff_bin in sorted(wg_pkgs.glob("Gyan.FFmpeg*/*/bin"), reverse=True):
+                if ff_bin.is_dir():
+                    extra_dirs.append(ff_bin)
+            for nd_dir in sorted(wg_pkgs.glob("OpenJS.NodeJS*/*"), reverse=True):
+                if (nd_dir / "node.exe").is_file():
+                    extra_dirs.append(nd_dir)
+        for sys_dir in (
+            Path(r"C:\Program Files\nodejs"),
+            Path(local_app) / "Programs" / "nodejs",
+            Path(r"C:\ffmpeg\bin"),
+        ):
+            if sys_dir.is_dir():
+                extra_dirs.append(sys_dir)
     else:
         unix_dep = Path.home() / ".local" / "share" / "installer_emtroly" / "dependencies"
         if unix_dep.is_dir():
@@ -546,6 +568,8 @@ def _sync_brand_logo_config(
 
 def _ensure_worker_started(vf_dir: Path, state_dir: Path, on_log: Callable[[str], None]) -> bool:
     """Start the durable Video Factory queue worker in the background if not already running."""
+    if os.environ.get("VIDEO_FACTORY_SKIP_WORKER_START") == "1":
+        return True
     worker_py = vf_dir / "worker.py"
     if os.name == "nt":
         venv_py = vf_dir / ".venv" / "Scripts" / "python.exe"
@@ -621,6 +645,136 @@ def _write_google_credentials(value: str, destination: Path) -> None:
     destination.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _ensure_windows_user_dependencies(on_log: Callable[[str], None]) -> None:
+    """Provision portable Node.js, Python 3.12 & FFmpeg on fresh Windows PCs without requiring Em Trợ Lý first."""
+    if os.name != "nt" or os.environ.get("VIDEO_FACTORY_SKIP_USER_DEPS") == "1":
+        return
+    user_deps = bundle_root().parent / "native" / "user-dependencies.ps1"
+    if not user_deps.is_file():
+        return
+    on_log("  Đang tự động chuẩn bị bộ công cụ độc lập (Python 3.12, Node.js, FFmpeg)...")
+    ps_cmd = f'. "{user_deps}"; Initialize-UserDependencies'
+    res = _run(
+        ["powershell", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+        timeout=900,
+    )
+    _prepend_emtroly_toolchain_path()
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip()[-220:]
+        if detail:
+            on_log(f"  ⚠ user-dependencies lưu ý: {detail}")
+
+
+def migrate_standalone_to_openclaw_dir(src_state_dir: Path, dst_state_dir: Path, on_log: Callable[[str], None]) -> bool:
+    """Migrate an existing standalone Video Factory runtime into the newly installed OpenClaw root."""
+    src_vf = src_state_dir / "video-factory"
+    dst_vf = dst_state_dir / "video-factory"
+    if not (src_vf / "make_reel.py").is_file() or src_vf.resolve() == dst_vf.resolve():
+        return False
+    dst_vf.mkdir(parents=True, exist_ok=True)
+    for item in src_vf.iterdir():
+        dest_item = dst_vf / item.name
+        if item.name in ("node_modules", "jobs", "output", "workspaces", "scripts_in") and not dest_item.exists():
+            try:
+                shutil.move(str(item), str(dest_item))
+                continue
+            except OSError:
+                pass
+        if item.name == ".venv":
+            # Python venv script launchers store absolute paths; only move if on same volume when missing
+            if not dest_item.exists():
+                try:
+                    shutil.move(str(item), str(dest_item))
+                except OSError:
+                    pass
+            continue
+        if item.is_dir():
+            shutil.copytree(item, dest_item, dirs_exist_ok=True)
+        elif not dest_item.exists():
+            shutil.copy2(item, dest_item)
+    on_log(f"  ✓ Đã kế thừa dữ liệu Xưởng Video AI độc lập sang {dst_vf}")
+    return True
+
+
+def _bootstrap_openclaw_for_video(opts: InstallOptions, on_log: Callable[[str], None]) -> bool:
+    """Automatically bootstrap OpenClaw runtime & Gateway when Bot Token is provided before Em Trợ Lý is installed."""
+    if os.environ.get("VIDEO_FACTORY_SKIP_OPENCLAW_BOOTSTRAP") == "1":
+        return False
+    if os.name != "nt":
+        return False
+    native_script = bundle_root().parent / "install-native-windows.ps1"
+    if not native_script.is_file():
+        return False
+    owners = [str(x).strip() for x in (opts.owner_ids or []) if re.fullmatch(r"[1-9][0-9]*", str(x).strip())]
+    groups = [str(x).strip() for x in (opts.group_ids or []) if re.fullmatch(r"-[1-9][0-9]*", str(x).strip())]
+    tok = opts.bot_token.strip()
+    key = opts.api_key.strip()
+    if not (tok and key and owners):
+        return False
+    user_home = Path(os.environ.get("USERPROFILE", str(Path.home())))
+    install_root = user_home / "openclaw"
+    on_log("  Chưa cài Em Trợ Lý — đang tự động khởi tạo OpenClaw Gateway nền cho Bot Video...")
+    with tempfile.TemporaryDirectory(prefix="emtroly-vf-bootstrap-") as td:
+        cred_file = Path(td) / "credentials.json"
+        cred_file.write_text(
+            json.dumps({"telegram_token": tok, "ai_api_key": key}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        cmd = [
+            "powershell",
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(native_script),
+            "-Name",
+            "emtroly",
+            "-OwnerIds",
+            ",".join(owners),
+            "-GroupId",
+            ",".join(groups),
+            "-AssistantName",
+            "Trợ Lý Video",
+            "-BaseUrl",
+            "https://codex.anhlaptrinh.vn/v1",
+            "-Model",
+            "gpt-6.2-sol",
+            "-Profile",
+            "installer-basic",
+            "-Modules",
+            "basic-assistant,telegram-basic-lite,image-generation-basic",
+            "-InstallMode",
+            "new",
+            "-InstallRoot",
+            str(install_root),
+            "-UserInstall",
+            "-CredentialFile",
+            str(cred_file),
+        ]
+        res = _run(cmd, cwd=native_script.parent, timeout=1500)
+        if res.returncode != 0:
+            detail = (res.stderr or res.stdout or "").strip()[-400:]
+            raise RuntimeError(f"Không thể tự khởi tạo OpenClaw Gateway cho Bot Video: {detail}")
+    prev_env = dict(os.environ)
+    os.environ["OPENCLAW_STATE_DIR"] = str(install_root)
+    os.environ["OPENCLAW_CONFIG_PATH"] = str(install_root / "openclaw.json")
+    new_env = detect_openclaw()
+    if not new_env.found:
+        os.environ.clear()
+        os.environ.update(prev_env)
+        return False
+    standalone_sd = standalone_state_dir()
+    migrate_standalone_to_openclaw_dir(standalone_sd, Path(new_env.state_dir), on_log)
+    opts.env = new_env
+    # Primary account already owns this bot_token; avoid duplicate polling on the same token.
+    opts.mode = "existing_bot"
+    opts.update_only = _venv_python_path(Path(new_env.state_dir) / "video-factory").is_file()
+    on_log(f"  ✓ Đã khởi tạo OpenClaw Gateway tại {new_env.state_dir}")
+    return True
+
+
 def run_install(
     opts: InstallOptions,
     on_step: Callable[[int, str, str], None],
@@ -629,6 +783,8 @@ def run_install(
     """Execute all 7 installation steps with optional Codex self-healing."""
     if not str(opts.api_key or "").strip():
         opts.api_key = str(getattr(opts.env, "existing_api_key", "") or "").strip()
+    if not str(opts.env.state_dir or "").strip():
+        opts.env.state_dir = str(standalone_state_dir())
     sd = Path(opts.env.state_dir)
     vf_dir = sd / "video-factory"
     secrets = [opts.bot_token, opts.api_key, opts.pixabay_key]
@@ -667,14 +823,34 @@ def run_install(
                 raise
 
     try:
-        # Step 1: Verify OpenClaw & backup
+        # Step 1: Verify OpenClaw (or enable standalone / auto-bootstrap mode) & backup
         def s1():
+            nonlocal sd, vf_dir
             if not any([opts.install_video_core, opts.install_google, opts.install_facebook, opts.install_youtube]):
                 raise RuntimeError("Vui lòng tích chọn ít nhất 1 module để cài đặt.")
-            if not opts.env.found or not Path(opts.env.config_path).is_file():
-                raise RuntimeError("Không tìm thấy OpenClaw trên máy này. Vui lòng cài OpenClaw trước.")
-            if opts.install_video_core and opts.mode == "separate_bot" and not opts.bot_token.strip() and not opts.update_only:
-                raise RuntimeError("Chế độ Bot riêng yêu cầu nhập Telegram Bot Token.")
+            has_oc = bool(opts.env.found and opts.env.config_path and Path(opts.env.config_path).is_file())
+            if has_oc:
+                existing_sep_tok = (Path(opts.env.state_dir) / "telegram-video.token").is_file()
+                if opts.install_video_core and opts.mode == "separate_bot" and not opts.bot_token.strip() and not opts.update_only and not existing_sep_tok:
+                    raise RuntimeError("Chế độ Bot riêng yêu cầu nhập Telegram Bot Token.")
+            else:
+                if opts.bot_token.strip():
+                    norm_owners = [str(x).strip() for x in (opts.owner_ids or []) if str(x).strip()]
+                    if not norm_owners:
+                        raise RuntimeError("Vui lòng nhập Telegram Owner ID để kích hoạt Bot Video.")
+                    if not opts.api_key.strip():
+                        raise RuntimeError("Vui lòng nhập Provider API Key để kích hoạt Bot Video.")
+                    if _bootstrap_openclaw_for_video(opts, on_log):
+                        sd = Path(opts.env.state_dir)
+                        vf_dir = sd / "video-factory"
+                        has_oc = True
+                if not has_oc:
+                    if not str(opts.env.state_dir or "").strip():
+                        opts.env.state_dir = str(standalone_state_dir())
+                    sd = Path(opts.env.state_dir)
+                    vf_dir = sd / "video-factory"
+                    opts.update_only = bool(opts.update_only and _venv_python_path(vf_dir).is_file())
+
             mods = [name for flag, name in [
                 (opts.install_video_core, "Tạo Video 9:16"),
                 (opts.install_google, "Google Sheet/Drive"),
@@ -682,8 +858,12 @@ def run_install(
                 (opts.install_youtube, "YouTube Shorts"),
             ] if flag]
             on_log(f"  Module đã chọn: {', '.join(mods)}")
-            on_log(f"  OpenClaw state: {sd}")
-            on_log(f"  OpenClaw CLI:   {opts.env.openclaw_cmd}")
+            if has_oc:
+                on_log(f"  OpenClaw state: {sd}")
+                on_log(f"  OpenClaw CLI:   {opts.env.openclaw_cmd}")
+            else:
+                on_log(f"  Chế độ cài đặt độc lập (chưa cài Em Trợ Lý): {vf_dir}")
+                on_log("  (Có thể sản xuất video ngay trên máy, và tự động gắn vào Telegram khi cài thêm Em Trợ Lý sau.)")
             on_log(f"  Codex CLI:      {opts.env.codex_cmd or '(dùng Codex API dự phòng)'}")
 
         exec_with_heal(0, s1)
@@ -701,12 +881,21 @@ def run_install(
                     raise RuntimeError("Chưa tìm thấy môi trường Xưởng Video AI. Hãy cài mới một lần trước.")
                 on_log("  Cập nhật tại chỗ: giữ nguyên Python, npm, FFmpeg và thư viện đã cài.")
                 return
+            need_user_deps = (
+                not py
+                or (opts.install_video_core and (not shutil.which("node") or not shutil.which("ffmpeg")))
+            )
+            if need_user_deps and os.name == "nt":
+                _ensure_windows_user_dependencies(on_log)
+                py = _find_python312()
+
             if not py and os.name == "nt" and shutil.which("winget"):
                 on_log("  Không thấy Python 3.12 — đang cài tự động qua winget...")
                 r = _run(["winget", "install", "-e", "--id", "Python.Python.3.12", "--scope", "user",
                           "--accept-package-agreements", "--accept-source-agreements"], timeout=300)
                 if r.returncode != 0:
                     raise RuntimeError("Không cài được Python 3.12: " + (r.stderr or r.stdout)[-300:])
+                _prepend_emtroly_toolchain_path()
                 py = _find_python312()
             if not py:
                 raise RuntimeError("Không tìm thấy môi trường Python 3.11+ trên máy.")
@@ -715,6 +904,14 @@ def run_install(
 
             if opts.install_video_core:
                 node = shutil.which("node")
+                if not node and os.name == "nt" and shutil.which("winget"):
+                    on_log("  Không thấy Node.js — đang cài tự động Node.js LTS qua winget...")
+                    r = _run(["winget", "install", "-e", "--id", "OpenJS.NodeJS.LTS",
+                              "--accept-package-agreements", "--accept-source-agreements"], timeout=360)
+                    if r.returncode != 0:
+                        raise RuntimeError("Không cài được Node.js LTS: " + (r.stderr or r.stdout)[-300:])
+                    _prepend_emtroly_toolchain_path()
+                    node = shutil.which("node")
                 if not node:
                     raise RuntimeError("Không tìm thấy Node.js trên PATH.")
                 on_log(f"  Node:   {node}")
@@ -726,6 +923,7 @@ def run_install(
                               "--accept-package-agreements", "--accept-source-agreements"], timeout=300)
                     if r.returncode != 0:
                         raise RuntimeError("Không cài được FFmpeg: " + (r.stderr or r.stdout)[-300:])
+                    _prepend_emtroly_toolchain_path()
                     ffmpeg = shutil.which("ffmpeg")
                 if not ffmpeg:
                     raise RuntimeError("Không tìm thấy FFmpeg trên máy.")
@@ -857,7 +1055,7 @@ def run_install(
 
             # Merge .env without overwriting pre-existing or custom 3-slot API keys
             if opts.install_video_core:
-                if opts.api_key.strip() and os.name == "nt":
+                if opts.api_key.strip() and os.name == "nt" and os.environ.get("VIDEO_FACTORY_SKIP_USER_ENV_WRITE") != "1":
                     ps_val = opts.api_key.strip().replace("'", "''")
                     subprocess.run(
                         ["powershell", "-NoLogo", "-NoProfile", "-Command",
@@ -870,6 +1068,32 @@ def run_install(
                     codex_api_key=opts.api_key,
                     pixabay_key=opts.pixabay_key,
                 )
+                tg_meta = {
+                    "mode": opts.mode,
+                    "owner_ids": [str(x).strip() for x in (opts.owner_ids or []) if str(x).strip()],
+                    "group_ids": [str(x).strip() for x in (opts.group_ids or []) if str(x).strip()],
+                    "standalone": not bool(opts.env.found and opts.env.config_path and Path(opts.env.config_path).is_file()),
+                }
+                (vf_dir / "config" / "telegram.json").write_text(
+                    json.dumps(tg_meta, ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                if tg_meta["standalone"]:
+                    sd.mkdir(parents=True, exist_ok=True)
+                    if opts.api_key.strip():
+                        sec_file = sd / "member-provider.secret"
+                        sec_file.write_text(opts.api_key.strip() + "\n", encoding="utf-8")
+                        try:
+                            sec_file.chmod(0o600)
+                        except OSError:
+                            pass
+                    if opts.bot_token.strip():
+                        tok_file = sd / "telegram-video.token"
+                        tok_file.write_text(opts.bot_token.strip() + "\n", encoding="utf-8")
+                        try:
+                            tok_file.chmod(0o600)
+                        except OSError:
+                            pass
 
             def render_tpl(src_file: Path, dst_file: Path):
                 txt = src_file.read_text(encoding="utf-8")
@@ -1007,8 +1231,9 @@ def run_install(
 
         exec_with_heal(3, s4)
 
-        # Step 5: Merge openclaw.json & grant exec approvals (only when video core selected)
-        if opts.install_video_core:
+        # Step 5: Merge openclaw.json & grant exec approvals (or finalize standalone mode)
+        has_openclaw_cfg = bool(opts.env.found and opts.env.config_path and Path(opts.env.config_path).is_file())
+        if opts.install_video_core and has_openclaw_cfg:
             def s5():
                 owners = [x.strip() for x in (opts.owner_ids or []) if x.strip()]
                 bak = merge_openclaw_config(
@@ -1087,6 +1312,16 @@ def run_install(
                 _send_install_completion_notice(opts, sd, owners, on_log)
             elif owners:
                 on_log("  ⚠ Chưa gửi tin nhắn hoàn tất vì Gateway/Telegram chưa xác nhận sẵn sàng.")
+        elif opts.install_video_core:
+            on_step(4, "done", "Đã lưu cấu hình độc lập (chờ gắn Bot)")
+            on_log("\n=== Bước 5/7: Lưu cấu hình Xưởng Video AI độc lập ===")
+            on_log("  ✓ Đã lưu thông số Owner ID, Group ID và API Key (sẵn sàng tự nối Telegram khi cài thêm Em Trợ Lý).")
+            on_step(5, "running", "Đang kích hoạt Video Factory Worker...")
+            on_log("\n=== Bước 6/7: Khởi động tiến trình nền Video Factory Worker ===")
+            _ensure_worker_started(vf_dir, sd, on_log)
+            on_step(5, "done", "Đã kích hoạt Video Factory Worker")
+            on_step(6, "done", "Sẵn sàng sản xuất video")
+            on_log("\n✓ Hoàn tất cài đặt Xưởng Video AI ở chế độ độc lập (không cần cài trước Em Trợ Lý)!")
         else:
             on_step(4, "skipped", "Giữ nguyên OpenClaw cũ")
             on_step(5, "skipped", "Không cần khởi động lại Gateway")

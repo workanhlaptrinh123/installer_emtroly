@@ -40,6 +40,31 @@ def _parse_openclaw_cmd(cmd_path: Path) -> dict:
     return info
 
 
+def standalone_state_dir() -> Path:
+    """Return the per-user standalone Video Factory state directory when OpenClaw is not installed yet."""
+    override = os.environ.get("EMTROLY_VIDEO_STANDALONE_DIR", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    if os.name == "nt":
+        local_app = os.environ.get("LOCALAPPDATA", "").strip()
+        base = Path(local_app) if local_app else (Path(os.environ.get("USERPROFILE", str(Path.home()))) / "AppData" / "Local")
+        return base / "EmTroLy" / "Apps" / "video-factory-ai"
+    return Path.home() / ".local" / "share" / "installer_emtroly" / "apps" / "video-factory-ai"
+
+
+def _read_env_key(env_file: Path, key_name: str) -> str:
+    if not env_file.is_file():
+        return ""
+    try:
+        for line in env_file.read_text(encoding="utf-8-sig", errors="ignore").splitlines():
+            s = line.strip()
+            if s.startswith(f"{key_name}="):
+                return s.split("=", 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+
 def detect_openclaw() -> OpenClawEnv:
     env = OpenClawEnv()
     local_app = Path(os.environ.get("LOCALAPPDATA", ""))
@@ -59,6 +84,7 @@ def detect_openclaw() -> OpenClawEnv:
     # 2. Locate codex.cmd
     cx_candidates = [
         local_app / "OpenClaw" / "bin" / "codex.cmd",
+        local_app / "EmTroLy" / "Codex" / "bin" / "codex.cmd",
         Path(shutil.which("codex") or ""),
     ]
     for c in cx_candidates:
@@ -66,23 +92,26 @@ def detect_openclaw() -> OpenClawEnv:
             env.codex_cmd = str(c)
             break
 
-    # 3. Resolve state_dir and config_path
+    # 3. Resolve state_dir and config_path (explicit env overrides stale shim values)
     parsed = _parse_openclaw_cmd(Path(env.openclaw_cmd)) if env.openclaw_cmd else {}
-    state_dir = parsed.get("OPENCLAW_STATE_DIR") or os.environ.get("OPENCLAW_STATE_DIR") or ""
-    config_path = parsed.get("OPENCLAW_CONFIG_PATH") or os.environ.get("OPENCLAW_CONFIG_PATH") or ""
+    explicit_sd = os.environ.get("OPENCLAW_STATE_DIR", "").strip()
+    explicit_cfg = os.environ.get("OPENCLAW_CONFIG_PATH", "").strip()
+    state_dir = explicit_sd or parsed.get("OPENCLAW_STATE_DIR") or ""
+    config_path = explicit_cfg or ("" if explicit_sd else (parsed.get("OPENCLAW_CONFIG_PATH") or ""))
     env.profile = parsed.get("OPENCLAW_PROFILE", "")
 
-    if not config_path:
+    if not config_path or not Path(config_path).is_file():
+        config_path = ""
         cand_dirs = [Path(state_dir) if state_dir else None, user_home / "openclaw"]
         cand_dirs.extend(sorted(user_home.glob(".openclaw-member-*")))
         cand_dirs.append(user_home / ".openclaw")
         for cand_dir in cand_dirs:
-            if cand_dir and (cand_dir / "openclaw.json").is_file():
+            if cand_dir and (cand_dir / "openclaw.json").is_file() and not (cand_dir / ".emtroly-installing.json").is_file():
                 state_dir = str(cand_dir)
                 config_path = str(cand_dir / "openclaw.json")
                 break
 
-    if config_path and Path(config_path).is_file():
+    if config_path and Path(config_path).is_file() and not (Path(config_path).parent / ".emtroly-installing.json").is_file():
         env.found = True
         env.state_dir = state_dir or str(Path(config_path).parent)
         env.config_path = config_path
@@ -137,6 +166,40 @@ def detect_openclaw() -> OpenClawEnv:
             env.existing_agents = list(entries.keys())
         except Exception as exc:
             env.notes.append(f"Không đọc được JSON đầy đủ: {exc}")
+    else:
+        # Standalone mode when Em Trợ Lý (OpenClaw) is not installed yet:
+        # Never pollute %USERPROFILE%\openclaw before Em Trợ Lý itself is installed.
+        raw_sd = os.environ.get("OPENCLAW_STATE_DIR", "").strip()
+        default_oc_dir = (user_home / "openclaw").resolve()
+        if raw_sd and Path(raw_sd).expanduser().resolve() != default_oc_dir:
+            sd = Path(raw_sd).expanduser().resolve()
+        else:
+            sd = standalone_state_dir()
+        env.found = False
+        env.state_dir = str(sd)
+        env.config_path = ""
+
+        sec = sd / "member-provider.secret"
+        if sec.is_file():
+            try:
+                env.existing_api_key = sec.read_text(encoding="utf-8-sig").strip()
+            except OSError:
+                pass
+        if not env.existing_api_key:
+            env.existing_api_key = (
+                _read_env_key(sd / "video-factory" / ".env", "TOKEN_CODEX_API_KEY")
+                or _read_env_key(sd / ".env", "TOKEN_CODEX_API_KEY")
+                or os.environ.get("TOKEN_CODEX_API_KEY", "").strip()
+            )
+        tg_meta_path = sd / "video-factory" / "config" / "telegram.json"
+        if tg_meta_path.is_file():
+            try:
+                tg_meta = json.loads(tg_meta_path.read_text(encoding="utf-8-sig"))
+                if isinstance(tg_meta, dict):
+                    env.existing_owners = [str(x).strip() for x in (tg_meta.get("owner_ids") or []) if str(x).strip()]
+                    env.existing_groups = [str(x).strip() for x in (tg_meta.get("group_ids") or []) if str(x).strip()]
+            except Exception:
+                pass
 
     return env
 

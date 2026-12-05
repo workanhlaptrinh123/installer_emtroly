@@ -1510,6 +1510,9 @@ def main():
             inst_root = find_installed_instance_root(variables["member"].get().strip() or "emtroly")
             if inst_root and (inst_root / "video-factory/make_reel.py").is_file():
                 return True
+            standalone_vf = Path.home() / ".local/share/installer_emtroly/apps/video-factory-ai/video-factory/make_reel.py"
+            if standalone_vf.is_file():
+                return True
         detect_path = (app_item.get("unix_detect_path") or app_item.get("detect_path") or "").strip()
         if detect_path:
             dp_norm = detect_path.replace("%USERPROFILE%", str(Path.home())).replace("\\", "/")

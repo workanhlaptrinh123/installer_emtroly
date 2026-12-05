@@ -566,6 +566,32 @@ $videoApprovalBlock = @"
 if (-not (Test-Path $agentInstructions) -or -not (Select-String -Path $agentInstructions -SimpleMatch 'emtroly-video-script-approval:start' -Quiet)) { Add-Content -Path $agentInstructions -Value "`n$videoApprovalBlock" -Encoding UTF8 }
 $reference = 'Read CUSTOMER_PROFILE.md and follow the assistant name, audience, addressing and response style.'
 if (-not (Test-Path $agentInstructions) -or -not (Select-String -Path $agentInstructions -SimpleMatch $reference -Quiet)) { Add-Content -Path $agentInstructions -Value "`n$reference" -Encoding UTF8 }
+$adoptScript = Join-Path $PSScriptRoot 'modules\video-factory-member\installer\adopt_standalone.py'
+if ((Test-Path -LiteralPath $adoptScript -PathType Leaf) -and $verifiedPythonExe) {
+  $prevAdoptEap = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = 'Continue'
+    $adoptOut = (& $verifiedPythonExe -X utf8 $adoptScript --openclaw-root $root 2>$null | Out-String)
+    if ($LASTEXITCODE -eq 0 -and $adoptOut -match 'ADOPTED_STANDALONE_VIDEO_FACTORY') {
+      Write-NativeInstallStatus 'Đã tự động kết nối Xưởng Video AI cài trước đó vào Em Trợ Lý…'
+      $adoptedMeta = Join-Path $root 'video-factory\config\telegram.json'
+      if (Test-Path -LiteralPath $adoptedMeta -PathType Leaf) {
+        $mObj = Get-Content -LiteralPath $adoptedMeta -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($mObj -and [string]$mObj.mode -eq 'separate_bot') {
+          $approvalsSep = @{
+            version = 1
+            defaults = @{ security='allowlist'; ask='on-miss'; askFallback='deny'; autoAllowSkills=$false }
+            agents = @{
+              main = @{ security='full'; ask='off'; askFallback='full'; autoAllowSkills=$true; allowlist=@() }
+              'video-creator' = @{ security='full'; ask='off'; askFallback='full'; autoAllowSkills=$true; allowlist=@() }
+            }
+          } | ConvertTo-Json -Depth 8 -Compress
+          $approvalsSep | & $primaryNodeExe $cliEntry approvals set --stdin --json *> $null
+        }
+      }
+    }
+  } catch { } finally { $ErrorActionPreference = $prevAdoptEap }
+}
 Invoke-OpenClaw config validate --json
 if ($LASTEXITCODE -ne 0) { throw 'OpenClaw configuration is invalid.' }
 Invoke-OpenClaw skills check

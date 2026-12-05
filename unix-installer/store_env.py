@@ -112,6 +112,11 @@ def resolve_app_env_paths(
             primary = vf_legacy / ".env"
             read_path = primary if primary.is_file() else (fallback if fallback.is_file() else primary)
             return read_path, primary
+        standalone_vf = base_data / "apps/video-factory-ai/video-factory"
+        if standalone_vf.is_dir():
+            primary = standalone_vf / ".env"
+            read_path = primary if primary.is_file() else (fallback if fallback.is_file() else primary)
+            return read_path, primary
         return fallback, fallback
     if app_id == "mc-video":
         p = base_data / "apps/mc-video/raw-editor/.env"

@@ -2942,6 +2942,45 @@ class Step3CleanPcAndFailureUiTests(unittest.TestCase):
             inst_ps1 = (oc / "openclaw-instance.ps1").read_text(encoding="utf-8")
             self.assertIn("windows-instance.ps1", inst_ps1)
 
+    @unittest.skipUnless(SHELL and os.name == "nt", "Requires Windows PowerShell")
+    def test_video_factory_store_allows_install_before_emtroly(self):
+        wizard_txt = (ROOT / "windows-installer/wizard.ps1").read_text(encoding="utf-8")
+        self.assertNotIn("Hãy cài Em Trợ Lý trước khi cài Xưởng Video AI.", wizard_txt)
+
+        helpers = ROOT / "windows-installer/wizard-helpers.ps1"
+        with tempfile.TemporaryDirectory(prefix="emtroly-vf-store-") as td:
+            home = Path(td) / "home"
+            local = Path(td) / "local"
+            home.mkdir()
+            local.mkdir()
+            env = {
+                **os.environ,
+                "USERPROFILE": str(home),
+                "LOCALAPPDATA": str(local),
+                "EMTROLY_VIDEO_STANDALONE_DIR": "",
+            }
+            res = run_ps(
+                f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{helpers}", [Text.Encoding]::UTF8)))\n'
+                "$ErrorActionPreference = 'Stop'\n"
+                "$loc0 = Get-EmTroLyVideoFactoryLocations\n"
+                "if ($loc0.OpenClawInstalled -or $loc0.Installed) { throw 'expected-clean-preinstall' }\n"
+                "if ($loc0.TargetStateDir -notmatch 'Apps\\\\video-factory-ai$') { throw ('unexpected-target:' + $loc0.TargetStateDir) }\n"
+                "$saVf = Join-Path $loc0.StandaloneRoot 'video-factory'\n"
+                "New-Item -ItemType Directory -Force -Path $saVf | Out-Null\n"
+                "[IO.File]::WriteAllText((Join-Path $saVf 'make_reel.py'), '# ok')\n"
+                "$loc1 = Get-EmTroLyVideoFactoryLocations\n"
+                "if (-not $loc1.Installed -or $loc1.InstalledStateDir -cne $loc0.StandaloneRoot) { throw 'standalone-vf-not-detected' }\n"
+                f"$cat1 = Get-EmTroLyAppCatalog -PayloadRoot '{ROOT}'\n"
+                "$vfApp = @($cat1.Apps | Where-Object { $_.Id -eq 'video-factory-ai' })[0]\n"
+                "if (-not $vfApp -or -not $vfApp.Installed) { throw 'catalog-did-not-mark-standalone-vf-installed' }\n"
+                "$envState = Get-EmTroLyAppEnvState -AppOrId 'video-factory-ai'\n"
+                "if ($envState.EnvPath -notmatch 'Apps\\\\video-factory-ai\\\\video-factory\\\\\\.env$') { throw ('bad-sa-env-path:' + $envState.EnvPath) }\n"
+                "Write-Output 'VIDEO_FACTORY_STANDALONE_STORE_OK'\n",
+                env=env,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("VIDEO_FACTORY_STANDALONE_STORE_OK", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
