@@ -140,6 +140,14 @@ class ZaloQrDualDeliveryTests(unittest.TestCase):
                 self.assertTrue(persisted_status["linked"])
                 self.assertTrue(persisted_status["connected"])
 
+                # Verify zalouser policy enforces DM pairing (ID verification) + open groups with tag/mention required
+                updated_cfg = json.loads((oc_root / "openclaw.json").read_text(encoding="utf-8"))
+                for zpol in (updated_cfg["channels"]["zalouser"], updated_cfg["channels"]["zalouser"]["accounts"]["default"]):
+                    self.assertEqual(zpol["dmPolicy"], "pairing")
+                    self.assertNotIn("*", zpol.get("allowFrom", []))
+                    self.assertEqual(zpol["groupPolicy"], "open")
+                    self.assertEqual(zpol["groups"]["*"], {"enabled": True, "requireMention": True})
+
                 # Verify QR image AND completion notification were both sent to Telegram Owner ID
                 self.assertEqual(len(received["photos"]), 1)
                 self.assertIn(owner_id.encode("ascii"), received["photos"][0])

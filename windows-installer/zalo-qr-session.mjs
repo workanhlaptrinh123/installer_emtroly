@@ -120,30 +120,53 @@ function resolveCliEntry(root) {
   throw new Error("Không tìm thấy tệp thực thi OpenClaw CLI.");
 }
 
-function ensureZaloDmOpenForLegacyEmptyAllowlist(root, accountId = "default") {
+function ensureZalouserPairingAndOpenGroupTagPolicy(root, accountId = "default") {
   const cfgPath = path.join(root, "openclaw.json");
   if (!fs.existsSync(cfgPath)) return false;
   try {
     const raw = fs.readFileSync(cfgPath, "utf8");
     const cfg = JSON.parse(raw);
-    const zChan = cfg?.channels?.zalouser;
-    if (!zChan || typeof zChan !== "object") return false;
-    let changed = false;
-    const targets = [zChan];
-    if (zChan.accounts && typeof zChan.accounts[accountId] === "object") {
-      targets.push(zChan.accounts[accountId]);
-    }
-    for (const policy of targets) {
-      const allowList = Array.isArray(policy.allowFrom) ? policy.allowFrom : [];
-      if (policy.dmPolicy === "allowlist" && allowList.length === 0) {
-        policy.dmPolicy = "open";
-        policy.allowFrom = ["*"];
-        changed = true;
+    const channels = (cfg.channels && typeof cfg.channels === "object") ? cfg.channels : (cfg.channels = {});
+    const zChan = (channels.zalouser && typeof channels.zalouser === "object")
+      ? channels.zalouser
+      : (channels.zalouser = { enabled: true });
+    zChan.enabled = true;
+    const zAccounts = (zChan.accounts && typeof zChan.accounts === "object")
+      ? zChan.accounts
+      : (zChan.accounts = {});
+    const zAcc = (zAccounts[accountId] && typeof zAccounts[accountId] === "object")
+      ? zAccounts[accountId]
+      : (zAccounts[accountId] = { enabled: true });
+    zAcc.enabled = true;
+
+    for (const policy of [zChan, zAcc]) {
+      policy.dmPolicy = "pairing";
+      if (Array.isArray(policy.allowFrom)) {
+        const cleaned = policy.allowFrom.filter((x) => String(x) !== "*");
+        if (cleaned.length > 0) policy.allowFrom = cleaned;
+        else delete policy.allowFrom;
       }
+      policy.groupPolicy = "open";
+      if (Array.isArray(policy.groupAllowFrom)) {
+        const cleanedGrp = policy.groupAllowFrom.filter((x) => String(x) !== "*");
+        if (cleanedGrp.length > 0) policy.groupAllowFrom = cleanedGrp;
+        else delete policy.groupAllowFrom;
+      }
+      const prevGroups = (policy.groups && typeof policy.groups === "object" && !Array.isArray(policy.groups))
+        ? { ...policy.groups }
+        : {};
+      prevGroups["*"] = {
+        ...(prevGroups["*"] && typeof prevGroups["*"] === "object" ? prevGroups["*"] : {}),
+        enabled: true,
+        requireMention: true,
+      };
+      policy.groups = prevGroups;
     }
-    if (changed) {
-      const tmp = `${cfgPath}.zalo-open-${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+
+    const nextRaw = JSON.stringify(cfg, null, 2) + "\n";
+    if (nextRaw !== raw) {
+      const tmp = `${cfgPath}.zalo-policy-${process.pid}.tmp`;
+      fs.writeFileSync(tmp, nextRaw, { encoding: "utf8", mode: 0o600 });
       fs.renameSync(tmp, cfgPath);
       return true;
     }
@@ -339,17 +362,8 @@ function promoteZaloSelfToFullOwner(root, zaloUid, accountId = "default") {
 }
 
 async function finishConnected(opts, cliEntry, childEnv, ownerId, tgToken, qrHandled, tgDeliveryState) {
-  ensureZaloDmOpenForLegacyEmptyAllowlist(opts.root, opts.accountId);
+  ensureZalouserPairingAndOpenGroupTagPolicy(opts.root, opts.accountId);
   runGatewayCall(cliEntry, childEnv, "channels.start", { channel: "zalouser", accountId: opts.accountId }, 20_000);
-  try {
-    const statusProbe = runGatewayCall(cliEntry, childEnv, "channels.status", { probe: true, timeoutMs: 8000 }, 12_000);
-    const zu = statusProbe?.channels?.zalouser;
-    const acc = zu?.accounts?.[opts.accountId] ?? zu;
-    const detectedUid = String(acc?.probe?.user?.userId ?? zu?.probe?.user?.userId ?? acc?.self?.userId ?? "").trim();
-    if (/^[1-9]\d{4,24}$/.test(detectedUid)) {
-      promoteZaloSelfToFullOwner(opts.root, detectedUid, opts.accountId);
-    }
-  } catch {}
   writePersistentZaloStatus(opts.root, {
     gatewayHealthy: true,
     linked: true,
@@ -362,7 +376,7 @@ async function finishConnected(opts, cliEntry, childEnv, ownerId, tgToken, qrHan
       opts.telegramApiBase,
       tgToken,
       ownerId,
-      "✅ Đăng nhập Zalo thành công! Em Trợ Lý đã kết nối tài khoản Zalo cá nhân của bạn.",
+      "✅ Đăng nhập Zalo thành công! Kênh Zalo đã bật chế độ: Chat riêng = Pairing (cần xác thực ID / gõ /zalopair <MÃ> để duyệt), Nhóm = Open (bất kỳ nhóm nào tag @tên thì trả lời).",
     );
   }
   writeState(opts.stateFile, {
