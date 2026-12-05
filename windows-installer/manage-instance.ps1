@@ -476,6 +476,14 @@ function Invoke-ManageWorkerMain {
     . ([ScriptBlock]::Create([IO.File]::ReadAllText($wizardHelperFile, [System.Text.Encoding]::UTF8)))
   }
 
+  function Invoke-ManageTelegramOwnerNotice([hashtable]$NoticeParams) {
+    if ($env:EMTROLY_DISABLE_TELEGRAM_NOTICE -eq '1') { return }
+    if ($req -and $req.PSObject.Properties['skip_telegram_notice'] -and [bool]$req.skip_telegram_notice) { return }
+    if (Get-Command -Name 'Send-EmTroLyTelegramOwnerNotice' -ErrorAction Ignore) {
+      try { [void](Send-EmTroLyTelegramOwnerNotice @NoticeParams) } catch { }
+    }
+  }
+
   function Resolve-EmTroLyNodeBinary([string]$OpenClawRoot) {
     if (Get-Command -Name 'Resolve-EmTroLyNodeToolchains' -ErrorAction SilentlyContinue) {
       try {
@@ -1255,6 +1263,14 @@ requires_openai_auth = true
         }
       }
       Write-ManageStatus $StatusPath "Hoàn tất: Đã cài đặt và đồng bộ Zalo (/zaloqr, /zalostatus) thành công!$menuNote"
+      Invoke-ManageTelegramOwnerNotice @{
+        TargetType   = 'app'
+        AppId        = 'zalo-personal'
+        AppName      = 'Kết Nối Zalo Cá Nhân'
+        Token        = $tgToken
+        OwnerIds     = ($owners -join ',')
+        OpenClawRoot = $root
+      }
       exit 0
     }
 
@@ -1328,6 +1344,12 @@ requires_openai_auth = true
             try { [void](Install-EmTroLyAppShortcut -PayloadRoot $PayloadDir) } catch { }
           }
           Write-ManageStatus $StatusPath 'Hoàn tất: Antigravity IDE, Codex Extension và Codex CLI đã sẵn sàng đúng chuẩn hệ điều hành!'
+          Invoke-ManageTelegramOwnerNotice @{
+            TargetType   = 'app'
+            AppId        = 'antigravity-suite'
+            AppName      = 'Antigravity IDE & Codex CLI'
+            OpenClawRoot = $root
+          }
           exit 0
         }
       }
@@ -1394,6 +1416,12 @@ try {
         try { [void](Install-EmTroLyAppShortcut -PayloadRoot $PayloadDir) } catch { }
       }
       Write-ManageStatus $StatusPath 'Hoàn tất: Đã cài đặt xong Antigravity IDE, Codex Extension và lệnh Codex CLI chuẩn hệ điều hành!'
+      Invoke-ManageTelegramOwnerNotice @{
+        TargetType   = 'app'
+        AppId        = 'antigravity-suite'
+        AppName      = 'Antigravity IDE & Codex CLI'
+        OpenClawRoot = $root
+      }
       exit 0
     }
 
@@ -1559,6 +1587,12 @@ try {
         $gRes = Invoke-SafeSubProcess -FilePath $npmUpCmd -ArgumentList @('install', '-g', "openclaw@$targetVer", '--no-audit', '--no-fund') -TimeoutSeconds 600 -CloseStdin
         if ($gRes.ExitCode -ne 0) { throw 'openclaw-upgrade-install-failed' }
         Write-ManageStatus $StatusPath "Hoàn tất: Đã nâng cấp OpenClaw trên máy lên v$targetVer thành công (giữ nguyên dữ liệu sẵn có)!"
+        Invoke-ManageTelegramOwnerNotice @{
+          TargetType   = 'emtroly'
+          Version      = $targetVer
+          IsUpdate     = $true
+          OpenClawRoot = $root
+        }
         exit 0
       }
       if (-not $hasNativeOcCfg) {
@@ -1813,6 +1847,12 @@ try {
               if ($hadSkipMod) { $env:OPENCLAW_SKIP_MODULE_RESTART = $prevSkipMod } elseif (Test-Path Env:OPENCLAW_SKIP_MODULE_RESTART) { Remove-Item Env:OPENCLAW_SKIP_MODULE_RESTART -ErrorAction SilentlyContinue }
             }
           }
+          $applyPackPy = Join-Path $PayloadDir 'native\apply_skill_pack.py'
+          if ((Test-Path -LiteralPath $applyPackPy -PathType Leaf) -and $pyForHelper) {
+            $upgPackArgs = @('-X', 'utf8', $applyPackPy, 'apply', '--openclaw-root', $root, '--pack', 'customer-essential', '--sync-installed-packs', '--auto-global-if-under-home')
+            if ($state.ZaloInstalled) { $upgPackArgs += '--include-zalo' }
+            [void](Invoke-SafeSubProcess -FilePath $pyForHelper -ArgumentList $upgPackArgs -TimeoutSeconds 120 -CloseStdin)
+          }
         } catch { }
       } elseif ((Test-Path -LiteralPath (Join-Path $PayloadDir 'native\sync-skills.ps1') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $root 'workspace\skills') -PathType Container)) {
         try {
@@ -1930,6 +1970,12 @@ try {
       }
       $fromLabel = if ($curVer) { "v$curVer " } else { '' }
       Write-ManageStatus $StatusPath "Hoàn tất: Đã nâng cấp Em Trợ Lý (OpenClaw) từ ${fromLabel}lên v$targetVer thành công (giữ nguyên cấu hình, Telegram & Zalo)!$zaloUpgradeNote"
+      Invoke-ManageTelegramOwnerNotice @{
+        TargetType   = 'emtroly'
+        Version      = $targetVer
+        IsUpdate     = $true
+        OpenClawRoot = $root
+      }
       exit 0
     }
   } catch {

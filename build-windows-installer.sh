@@ -74,6 +74,12 @@ esac
 find "$payload" -type d -name '__pycache__' -prune -exec rm -rf {} +
 find "$payload" -type f -name '*.pyc' -delete
 find "$payload" -type f -name '*.bak-*' -delete
+if [[ -f "$payload/native/apply_skill_pack.py" && -f "$payload/profiles/customer-skill-packs.json" ]]; then
+  "$PYTHON_BIN" "$payload/native/apply_skill_pack.py" prune-bundle \
+    --bundle-skills-dir "$payload/native/skills" \
+    --catalog-file "$payload/profiles/customer-skill-packs.json" \
+    --module-skills-file "$payload/native/module-skills.json"
+fi
 "$PYTHON_BIN" - "$payload" <<'PY'
 import sys
 from pathlib import Path

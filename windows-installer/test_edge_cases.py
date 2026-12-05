@@ -555,6 +555,82 @@ class PureUnitTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
                 self.assertIn("SETUP_DRAFT_UNIT_OK", res.stdout)
 
+    def test_telegram_owner_completion_notice_emtroly_and_store_apps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            home = t / "home"
+            oc_root = home / "openclaw"
+            oc_root.mkdir(parents=True)
+            tok = "888888:SECRET_OWNER_NOTICE_BOT_TOKEN_1234567890"
+            (oc_root / "telegram.token").write_text(tok + "\n", encoding="utf-8")
+            (oc_root / "openclaw.json").write_text(
+                json.dumps(
+                    {
+                        "agents": {"entries": {"main": {"name": "Trợ Lý VIP"}}},
+                        "commands": {
+                            "ownerAllowFrom": [
+                                "telegram:111222333",
+                                "zalouser:999888777",
+                                "telegram:444555666",
+                            ]
+                        },
+                        "channels": {
+                            "telegram": {
+                                "defaultAccount": "emtroly",
+                                "allowFrom": ["111222333", "444555666"],
+                                "accounts": {
+                                    "emtroly": {
+                                        "enabled": True,
+                                        "groupAllowFrom": ["-100999888777"],
+                                    }
+                                },
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            env = {
+                **os.environ,
+                "USERPROFILE": str(home),
+                "EMTROLY_TEST_USERPROFILE": str(home),
+                "LOCALAPPDATA": str(t / "local"),
+            }
+            wh_path = str(ROOT / "windows-installer/wizard-helpers.ps1").replace("'", "''")
+            res = run_ps(
+                f". '{wh_path}'\n"
+                "$global:sentCalls = New-Object System.Collections.Generic.List[object]\n"
+                "function global:Invoke-RestMethod {\n"
+                "  param([switch]$UseBasicParsing, $Method, $Uri, $ContentType, $Body, $TimeoutSec, $MaximumRedirection)\n"
+                "  if ($Method -ne 'Post' -or $MaximumRedirection -ne 0) { throw 'bad-request-flags' }\n"
+                "  if (-not ($Body -is [byte[]])) { throw 'body-must-be-utf8-bytes' }\n"
+                "  $decoded = [Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json\n"
+                "  if ($decoded.chat_id -eq '777000111') { throw ('simulated-err-with-' + '" + tok + "') }\n"
+                "  [void]$global:sentCalls.Add([pscustomobject]@{ Uri = $Uri; ChatId = [string]$decoded.chat_id; Text = [string]$decoded.text })\n"
+                "  return @{ ok = $true; result = @{ message_id = (500 + $global:sentCalls.Count) } }\n"
+                "}\n"
+                "$r1 = Send-EmTroLyTelegramOwnerNotice -TargetType 'emtroly'\n"
+                "if (-not $r1.Sent -or $r1.SentCount -ne 2 -or $r1.OwnerCount -ne 2) { throw ('r1-failed:' + ($r1 | ConvertTo-Json -Compress)) }\n"
+                "$r2 = Send-EmTroLyTelegramOwnerNotice -TargetType 'app' -AppId 'mc-video' -AppName 'Video Người Dẫn AI'\n"
+                "if (-not $r2.Sent -or $r2.SentCount -ne 2) { throw 'r2-failed' }\n"
+                "$r3 = Send-EmTroLyTelegramOwnerNotice -TargetType 'app' -AppId 'social-auto-publisher' -IsUpdate\n"
+                "if (-not $r3.Sent -or $r3.SentCount -ne 2) { throw 'r3-failed' }\n"
+                "$rErr = Send-EmTroLyTelegramOwnerNotice -TargetType 'emtroly' -OwnerIds '777000111'\n"
+                "if ($rErr.Sent -or $rErr.Error -match 'SECRET_OWNER_NOTICE_BOT_TOKEN') { throw ('token-leaked:' + $rErr.Error) }\n"
+                "$env:EMTROLY_DISABLE_TELEGRAM_NOTICE = '1'\n"
+                "$rOff = Send-EmTroLyTelegramOwnerNotice -TargetType 'emtroly'\n"
+                "if ($rOff.Sent -or $rOff.Error -ne 'disabled') { throw 'disable-flag-ignored' }\n"
+                "if ($global:sentCalls.Count -ne 6) { throw ('unexpected-call-count:' + $global:sentCalls.Count) }\n"
+                "if ($global:sentCalls[0].ChatId -ne '111222333' -or $global:sentCalls[1].ChatId -ne '444555666') { throw 'wrong-owner-filter' }\n"
+                "if ($global:sentCalls[0].Text -notmatch 'Em Trợ Lý \\(Trợ Lý VIP\\) đã cài xong, xin mời sử dụng!') { throw ('bad-r1-text:' + $global:sentCalls[0].Text) }\n"
+                "if ($global:sentCalls[2].Text -notmatch 'Video Người Dẫn AI.*đã cài xong, xin mời sử dụng!') { throw ('bad-r2-text:' + $global:sentCalls[2].Text) }\n"
+                "if ($global:sentCalls[4].Text -notmatch 'Đăng Bài Đa Kênh.*đã cập nhật xong, xin mời sử dụng!') { throw ('bad-r3-text:' + $global:sentCalls[4].Text) }\n"
+                "Write-Output 'TG_OWNER_NOTICE_OK'\n",
+                env=env,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("TG_OWNER_NOTICE_OK", res.stdout)
+
 
 # =============================================================================
 # 2. EDGE-CASE INTEGRATION & COMPONENT TESTS (Real isolated temp environments)

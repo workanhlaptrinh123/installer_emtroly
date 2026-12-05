@@ -1893,6 +1893,21 @@ function Test-EmTroLyCatalogAppInstalled {
     $vfLoc = Get-EmTroLyVideoFactoryLocations -InstalledState $InstalledState
     if ($vfLoc.Installed) { return $true }
   }
+  if ($actType -eq 'skill-pack') {
+    $spId = if ($App.PSObject.Properties['skill_pack_id'] -and $App.skill_pack_id) {
+      ([string]$App.skill_pack_id).Trim()
+    } elseif ($App.PSObject.Properties['SkillPackId'] -and $App.SkillPackId) {
+      ([string]$App.SkillPackId).Trim()
+    } elseif ($App.PSObject.Properties['id'] -and $App.id) {
+      ([string]$App.id).Trim()
+    } else {
+      ''
+    }
+    if ($spId) {
+      return (Test-EmTroLySkillPackInstalled -PackId $spId -InstalledState $InstalledState)
+    }
+    return $false
+  }
   if ($App.PSObject.Properties['detect_path'] -and -not [string]::IsNullOrWhiteSpace([string]$App.detect_path)) {
     $expanded = [Environment]::ExpandEnvironmentVariables([string]$App.detect_path)
     if ($expanded -and (Test-Path -LiteralPath $expanded)) { return $true }
@@ -2546,11 +2561,13 @@ function Get-EmTroLyAppCatalog {
       $cbInstalled = Test-EmTroLyCatalogAppInstalled -App $cb -ModularStatus $ms -InstalledState $st
       $combos += [pscustomobject]@{
         Id           = [string]$cb.id
+        Category     = if ($cb.PSObject.Properties['category']) { [string]$cb.category } else { 'all' }
         Name         = [string]$cb.name
         Badge        = if ($cb.PSObject.Properties['badge']) { [string]$cb.badge } else { '' }
         Description  = [string]$cb.description
         ButtonLabel  = if ($cb.PSObject.Properties['button_label']) { [string]$cb.button_label } else { 'Cài cả gói' }
         ActionType   = if ($cb.PSObject.Properties['action_type']) { [string]$cb.action_type } else { 'modular' }
+        SkillPackId  = if ($cb.PSObject.Properties['skill_pack_id']) { [string]$cb.skill_pack_id } else { '' }
         Components   = if ($cb.PSObject.Properties['components']) { @($cb.components | ForEach-Object { [string]$_ }) } else { @() }
         Installed    = [bool]$cbInstalled
       }
@@ -2576,6 +2593,7 @@ function Get-EmTroLyAppCatalog {
         IconFg         = if ($ap.PSObject.Properties['icon_fg']) { [string]$ap.icon_fg } else { '#2563EB' }
         IconPath       = if ($ap.PSObject.Properties['icon_path']) { [string]$ap.icon_path } else { 'M 4,8 L 20,8 L 20,19 L 4,19 Z' }
         ActionType     = $actType
+        SkillPackId    = if ($ap.PSObject.Properties['skill_pack_id']) { [string]$ap.skill_pack_id } else { '' }
         Components     = if ($ap.PSObject.Properties['components']) { @($ap.components | ForEach-Object { [string]$_ }) } else { @() }
         InstallScript  = if ($ap.PSObject.Properties['install_script']) { [string]$ap.install_script } else { '' }
         LaunchUrl      = if ($ap.PSObject.Properties['launch_url']) { [string]$ap.launch_url } else { '' }
@@ -2598,6 +2616,239 @@ function Get-EmTroLyAppCatalog {
     Categories  = $categories
     Combos      = $combos
     Apps        = $apps
+  }
+}
+
+function Resolve-EmTroLySkillPacksCatalogPath([string]$PayloadRoot = '') {
+  $candidates = @()
+  if ($PayloadRoot) {
+    $candidates += (Join-Path $PayloadRoot 'profiles\customer-skill-packs.json')
+    $candidates += (Join-Path $PayloadRoot 'customer-skill-packs.json')
+  }
+  if ($PSScriptRoot) {
+    $parent = Split-Path -Parent $PSScriptRoot
+    if ($parent) {
+      $candidates += (Join-Path $parent 'profiles\customer-skill-packs.json')
+    }
+  }
+  if ($env:USERPROFILE) {
+    $candidates += (Join-Path $env:USERPROFILE 'openclaw\module-catalog\profiles\customer-skill-packs.json')
+    $candidates += (Join-Path $env:USERPROFILE '.openclaw\module-catalog\profiles\customer-skill-packs.json')
+  }
+  foreach ($cand in @($candidates | Select-Object -Unique)) {
+    if ($cand -and (Test-Path -LiteralPath $cand -PathType Leaf)) { return $cand }
+  }
+  return ''
+}
+
+function Get-EmTroLySkillPackDetails {
+  param(
+    [Parameter(Mandatory=$true)][string]$PackId,
+    [string]$PayloadRoot = ''
+  )
+  $catFile = Resolve-EmTroLySkillPacksCatalogPath -PayloadRoot $PayloadRoot
+  if (-not $catFile) { return $null }
+  try {
+    $doc = [IO.File]::ReadAllText($catFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
+  } catch { return $null }
+  $packMap = @{}
+  foreach ($p in @($doc.packs)) {
+    if ($p -and $p.id) { $packMap[[string]$p.id] = $p }
+  }
+  if (-not $packMap.ContainsKey($PackId)) { return $null }
+  $excluded = @{}
+  foreach ($ex in @($doc.internal_exclude)) {
+    if ($ex) { $excluded[[string]$ex] = $true }
+  }
+  $visited = @{}
+  $orderedPacks = New-Object System.Collections.Generic.List[string]
+  $visit = $null
+  $visit = {
+    param([string]$TargetPackId)
+    if (-not $packMap.ContainsKey($TargetPackId) -or $visited.ContainsKey($TargetPackId)) { return }
+    $visited[$TargetPackId] = $true
+    $pObj = $packMap[$TargetPackId]
+    if ($pObj.PSObject.Properties['includes_packs'] -and $pObj.includes_packs) {
+      foreach ($ch in @($pObj.includes_packs)) {
+        if ($ch) { & $visit ([string]$ch) }
+      }
+    }
+    [void]$orderedPacks.Add($TargetPackId)
+  }
+  & $visit $PackId
+  $seenSkills = @{}
+  $skills = New-Object System.Collections.Generic.List[string]
+  foreach ($pidItem in $orderedPacks) {
+    $pObj = $packMap[$pidItem]
+    foreach ($sk in @($pObj.skills)) {
+      $sName = ([string]$sk).Trim()
+      if ($sName -and -not $excluded.ContainsKey($sName) -and -not $seenSkills.ContainsKey($sName)) {
+        $seenSkills[$sName] = $true
+        [void]$skills.Add($sName)
+      }
+    }
+  }
+  $rootPack = $packMap[$PackId]
+  return [pscustomobject]@{
+    Id          = $PackId
+    Name        = [string]$rootPack.name
+    Description = [string]$rootPack.description
+    Packs       = @($orderedPacks.ToArray())
+    Skills      = @($skills.ToArray())
+    SkillCount  = $skills.Count
+    CatalogPath = $catFile
+  }
+}
+
+function Test-EmTroLySkillPackInstalled {
+  param(
+    [Parameter(Mandatory=$true)][string]$PackId,
+    $InstalledState = $null,
+    [string]$PayloadRoot = ''
+  )
+  $details = Get-EmTroLySkillPackDetails -PackId $PackId -PayloadRoot $PayloadRoot
+  if (-not $details -or $details.SkillCount -eq 0) { return $false }
+  $st = if ($InstalledState) { $InstalledState } elseif (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore) { Get-EmTroLyInstalledState } else { $null }
+  $ocRoot = if ($st -and $st.Root -and (Test-Path -LiteralPath (Join-Path ([string]$st.Root) 'openclaw.json') -PathType Leaf)) {
+    [string]$st.Root
+  } elseif ($env:USERPROFILE -and (Test-Path -LiteralPath (Join-Path $env:USERPROFILE 'openclaw\openclaw.json') -PathType Leaf)) {
+    Join-Path $env:USERPROFILE 'openclaw'
+  } elseif ($env:USERPROFILE -and (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.openclaw\openclaw.json') -PathType Leaf)) {
+    Join-Path $env:USERPROFILE '.openclaw'
+  } else {
+    ''
+  }
+  if ($ocRoot) {
+    $wsSkills = Join-Path $ocRoot 'workspace\skills'
+    foreach ($sk in $details.Skills) {
+      if (-not (Test-Path -LiteralPath (Join-Path $wsSkills "$sk\SKILL.md") -PathType Leaf)) {
+        return $false
+      }
+    }
+    return $true
+  }
+  $localBase = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'EmTroLy' } elseif ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.emtroly' } else { '' }
+  if (-not $localBase) { return $false }
+  $receipt = Join-Path $localBase "skill-packs\$PackId.json"
+  if (-not (Test-Path -LiteralPath $receipt -PathType Leaf)) { return $false }
+  $userHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { [Environment]::GetFolderPath('UserProfile') }
+  $codexSkills = Join-Path $userHome '.codex\skills'
+  $agySkills = Join-Path $userHome '.agents\skills'
+  foreach ($sk in $details.Skills) {
+    if (-not ((Test-Path -LiteralPath (Join-Path $codexSkills "$sk\SKILL.md") -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $agySkills "$sk\SKILL.md") -PathType Leaf))) {
+      return $false
+    }
+  }
+  return $true
+}
+
+function Invoke-EmTroLySkillPack {
+  param(
+    [Parameter(Mandatory=$true)][string]$PackId,
+    [string]$PayloadRoot = '',
+    [string]$OpenClawRoot = '',
+    [string]$HomeOverride = ''
+  )
+  $details = Get-EmTroLySkillPackDetails -PackId $PackId -PayloadRoot $PayloadRoot
+  if (-not $details -or $details.SkillCount -eq 0) {
+    throw "Không tìm thấy gói kỹ năng '$PackId' trong danh mục Kho Skill."
+  }
+  $repoBase = if ($PayloadRoot) { $PayloadRoot } elseif ($PSScriptRoot) { Split-Path -Parent $PSScriptRoot } else { '' }
+  $applierPy = ''
+  foreach ($cand in @(
+    $(if ($repoBase) { Join-Path $repoBase 'native\apply_skill_pack.py' }),
+    $(if ($OpenClawRoot) { Join-Path $OpenClawRoot 'apply_skill_pack.py' }),
+    $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE 'openclaw\apply_skill_pack.py' })
+  )) {
+    if ($cand -and (Test-Path -LiteralPath $cand -PathType Leaf)) { $applierPy = $cand; break }
+  }
+
+  $pyExe = ''
+  $pyCandidates = New-Object System.Collections.Generic.List[string]
+  $depBase = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'MemberInstaller\dependencies' } else { '' }
+  if ($depBase) {
+    [void]$pyCandidates.Add((Join-Path $depBase 'python313\python.exe'))
+    [void]$pyCandidates.Add((Join-Path $depBase 'python312\python.exe'))
+  }
+  if ($env:LOCALAPPDATA) {
+    foreach ($pItem in @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs\Python\*\python.exe') -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName)) {
+      if ($pItem) { [void]$pyCandidates.Add([string]$pItem) }
+    }
+  }
+  foreach ($cmdItem in @(Get-Command python.exe -All -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -and $_.Source -notlike '*\WindowsApps\*' } | Select-Object -ExpandProperty Source)) {
+    if ($cmdItem) { [void]$pyCandidates.Add([string]$cmdItem) }
+  }
+  foreach ($candPy in $pyCandidates) {
+    if ($candPy -and (Test-Path -LiteralPath $candPy -PathType Leaf)) { $pyExe = $candPy; break }
+  }
+
+  if ($applierPy -and $pyExe) {
+    $pyArgs = @('-X', 'utf8', $applierPy, 'apply', '--pack', $PackId, '--catalog-file', $details.CatalogPath, '--json')
+    if ($OpenClawRoot) { $pyArgs += @('--openclaw-root', $OpenClawRoot) }
+    if ($HomeOverride) { $pyArgs += @('--home', $HomeOverride) }
+    $rawOut = (& $pyExe @pyArgs 2>&1 | Out-String)
+    if ($LASTEXITCODE -eq 0 -and $rawOut -match '\{.*\}') {
+      $jsonText = $rawOut.Substring($rawOut.IndexOf('{'))
+      $parsed = $jsonText | ConvertFrom-Json
+      return [pscustomobject]@{
+        Ok         = [bool]$parsed.ok
+        PackId     = $PackId
+        Name       = $details.Name
+        SkillCount = [int]$parsed.skill_count
+        Skills     = @($parsed.skills | ForEach-Object { [string]$_ })
+        Targets    = $parsed.targets
+      }
+    }
+  }
+
+  # Pure PowerShell offline fallback when Python has not been installed yet on a fresh Windows PC
+  $srcSkillsDir = ''
+  foreach ($candSrc in @(
+    $(if ($repoBase) { Join-Path $repoBase 'native\skills' }),
+    $(if ($OpenClawRoot) { Join-Path $OpenClawRoot 'module-catalog\skills' }),
+    $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE 'openclaw\module-catalog\skills' })
+  )) {
+    if ($candSrc -and (Test-Path -LiteralPath $candSrc -PathType Container)) { $srcSkillsDir = $candSrc; break }
+  }
+  if (-not $srcSkillsDir) { throw 'Không tìm thấy kho kỹ năng đóng gói sẵn (native/skills).' }
+  $homeDir = if ($HomeOverride) { $HomeOverride } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { [Environment]::GetFolderPath('UserProfile') }
+  $ocDir = if ($OpenClawRoot) { $OpenClawRoot } elseif (Test-Path -LiteralPath (Join-Path $homeDir 'openclaw\openclaw.json') -PathType Leaf) { Join-Path $homeDir 'openclaw' } else { '' }
+  $targetMap = [ordered]@{}
+  if ($ocDir) { $targetMap['openclaw'] = (Join-Path $ocDir 'workspace\skills') }
+  $targetMap['codex'] = (Join-Path $homeDir '.codex\skills')
+  $targetMap['antigravity'] = (Join-Path $homeDir '.agents\skills')
+  foreach ($k in $targetMap.Keys) {
+    $destBase = $targetMap[$k]
+    New-Item -ItemType Directory -Force -Path $destBase | Out-Null
+    foreach ($sk in $details.Skills) {
+      $srcSk = Join-Path $srcSkillsDir $sk
+      $dstSk = Join-Path $destBase $sk
+      if ((Test-Path -LiteralPath (Join-Path $srcSk 'SKILL.md') -PathType Leaf) -and ($srcSk -ine $dstSk)) {
+        if (Test-Path -LiteralPath $dstSk) { Remove-Item -LiteralPath $dstSk -Recurse -Force -ErrorAction SilentlyContinue }
+        Copy-Item -LiteralPath $srcSk -Destination $dstSk -Recurse -Force
+      }
+    }
+  }
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  $stateBase = if ($HomeOverride) { Join-Path $HomeOverride '.emtroly' } elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'EmTroLy' } else { Join-Path $homeDir '.emtroly' }
+  foreach ($pidRec in $details.Packs) {
+    $recJson = (@{ id = $pidRec; status = 'installed'; skill_count = $details.SkillCount; skills = $details.Skills; targets = $targetMap } | ConvertTo-Json -Depth 6)
+    $recFile = Join-Path $stateBase "skill-packs\$pidRec.json"
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $recFile) | Out-Null
+    [IO.File]::WriteAllText($recFile, "$recJson`n", $utf8NoBom)
+    if ($ocDir) {
+      $ocRec = Join-Path $ocDir "module-state\$pidRec.json"
+      New-Item -ItemType Directory -Force -Path (Split-Path -Parent $ocRec) | Out-Null
+      [IO.File]::WriteAllText($ocRec, "$recJson`n", $utf8NoBom)
+    }
+  }
+  return [pscustomobject]@{
+    Ok         = $true
+    PackId     = $PackId
+    Name       = $details.Name
+    SkillCount = $details.SkillCount
+    Skills     = $details.Skills
+    Targets    = $targetMap
   }
 }
 
@@ -3349,5 +3600,333 @@ function Set-EmTroLyOpenClawAutoUpgradeAttempted {
     return $true
   } catch {
     return $false
+  }
+}
+
+function Resolve-EmTroLyTelegramNoticeTargets {
+  param(
+    [string]$Token = '',
+    [string]$OwnerIds = '',
+    [string]$AssistantName = '',
+    [string]$OpenClawRoot = ''
+  )
+  $cleanTokenFn = {
+    param([string]$Raw)
+    if ([string]::IsNullOrWhiteSpace($Raw)) { return '' }
+    $norm = if (Get-Command -Name 'Normalize-EmTroLyTelegramToken' -ErrorAction Ignore) {
+      Normalize-EmTroLyTelegramToken $Raw
+    } else {
+      ($Raw.Trim() -replace '^(?i)bot', '')
+    }
+    if ($norm -match '^[0-9]{5,}:[A-Za-z0-9_-]{20,}$') { return $norm }
+    return ''
+  }
+
+  $ownerList = New-Object System.Collections.Generic.List[string]
+  $addOwnerFn = {
+    param([string]$Val, [bool]$RequireTelegramOrBare = $true)
+    if ([string]::IsNullOrWhiteSpace($Val)) { return }
+    $s = $Val.Trim()
+    if ($s -match '^(?i)zalouser:') { return }
+    if ($RequireTelegramOrBare) {
+      if ($s -match '^(?i)(?:telegram:)?([1-9][0-9]*)$') {
+        $id = $Matches[1]
+        if (-not $ownerList.Contains($id)) { [void]$ownerList.Add($id) }
+      }
+    }
+  }
+
+  $resolvedRoot = ''
+  if (-not [string]::IsNullOrWhiteSpace($OpenClawRoot)) {
+    $candRoot = $OpenClawRoot.Trim().TrimEnd('\')
+    if (Test-Path -LiteralPath (Join-Path $candRoot 'openclaw.json') -PathType Leaf) {
+      $resolvedRoot = $candRoot
+    }
+  }
+  if ([string]::IsNullOrWhiteSpace($resolvedRoot) -and (Get-Command -Name 'Resolve-EmTroLyExistingOpenClawRoot' -ErrorAction Ignore)) {
+    $resolvedRoot = [string](Resolve-EmTroLyExistingOpenClawRoot -PreferredCustomRoot $OpenClawRoot)
+  }
+
+  $resolvedToken = & $cleanTokenFn $Token
+  if (-not [string]::IsNullOrWhiteSpace($OwnerIds)) {
+    foreach ($part in ($OwnerIds -split '[,;\s]+')) {
+      & $addOwnerFn $part $true
+    }
+  }
+
+  $resolvedAssistant = if (-not [string]::IsNullOrWhiteSpace($AssistantName)) { $AssistantName.Trim() } else { '' }
+  $cfg = $null
+  if ($resolvedRoot) {
+    if ([string]::IsNullOrWhiteSpace($resolvedToken)) {
+      $tokFile = Join-Path $resolvedRoot 'telegram.token'
+      if (Test-Path -LiteralPath $tokFile -PathType Leaf) {
+        try {
+          $rawTokFile = Read-EmTroLySharedUtf8File -Path $tokFile
+          $resolvedToken = & $cleanTokenFn $rawTokFile
+        } catch { }
+      }
+    }
+    $cfgFile = Join-Path $resolvedRoot 'openclaw.json'
+    if (Test-Path -LiteralPath $cfgFile -PathType Leaf) {
+      try {
+        $cfg = (Read-EmTroLySharedUtf8File -Path $cfgFile) | ConvertFrom-Json
+      } catch { $cfg = $null }
+    }
+  }
+
+  if ($cfg) {
+    if ([string]::IsNullOrWhiteSpace($resolvedAssistant)) {
+      try {
+        if ($cfg.agents -and $cfg.agents.entries -and $cfg.agents.entries.main -and $cfg.agents.entries.main.name) {
+          $resolvedAssistant = ([string]$cfg.agents.entries.main.name).Trim()
+        }
+      } catch { }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($resolvedToken) -and $cfg.channels -and $cfg.channels.telegram) {
+      $tgCfg = $cfg.channels.telegram
+      $tryReadTokenFile = {
+        param([string]$CandidatePath)
+        if ([string]::IsNullOrWhiteSpace($CandidatePath)) { return '' }
+        $pathsToTry = @($CandidatePath.Trim())
+        if ($resolvedRoot) {
+          $leafName = Split-Path -Leaf $CandidatePath.Trim()
+          if ($leafName) { $pathsToTry += (Join-Path $resolvedRoot $leafName) }
+        }
+        foreach ($pt in $pathsToTry) {
+          if ($pt -and (Test-Path -LiteralPath $pt -PathType Leaf)) {
+            try {
+              $t = & $cleanTokenFn (Read-EmTroLySharedUtf8File -Path $pt)
+              if ($t) { return $t }
+            } catch { }
+          }
+        }
+        return ''
+      }
+      if ($tgCfg.accounts) {
+        $acctNames = @()
+        if ($tgCfg.defaultAccount) { $acctNames += [string]$tgCfg.defaultAccount }
+        foreach ($p in @($tgCfg.accounts.PSObject.Properties)) {
+          if ($p.Name -notin $acctNames) { $acctNames += [string]$p.Name }
+        }
+        foreach ($aName in $acctNames) {
+          $accObj = $tgCfg.accounts.$aName
+          if (-not $accObj) { continue }
+          if ($accObj.botToken) {
+            $resolvedToken = & $cleanTokenFn ([string]$accObj.botToken)
+            if ($resolvedToken) { break }
+          }
+          if ($accObj.tokenFile) {
+            $resolvedToken = & $tryReadTokenFile ([string]$accObj.tokenFile)
+            if ($resolvedToken) { break }
+          }
+        }
+      }
+      if ([string]::IsNullOrWhiteSpace($resolvedToken) -and $tgCfg.botToken) {
+        $resolvedToken = & $cleanTokenFn ([string]$tgCfg.botToken)
+      }
+      if ([string]::IsNullOrWhiteSpace($resolvedToken) -and $tgCfg.tokenFile) {
+        $resolvedToken = & $tryReadTokenFile ([string]$tgCfg.tokenFile)
+      }
+    }
+
+    if ($ownerList.Count -eq 0) {
+      try {
+        if ($cfg.commands -and $cfg.commands.ownerAllowFrom) {
+          foreach ($entry in @($cfg.commands.ownerAllowFrom)) {
+            $txt = ([string]$entry).Trim()
+            if ($txt -match '^(?i)telegram:([1-9][0-9]*)$') {
+              & $addOwnerFn $Matches[1] $true
+            }
+          }
+        }
+        if ($ownerList.Count -eq 0 -and $cfg.tools -and $cfg.tools.elevated -and $cfg.tools.elevated.allowFrom -and $cfg.tools.elevated.allowFrom.telegram) {
+          foreach ($entry in @($cfg.tools.elevated.allowFrom.telegram)) {
+            & $addOwnerFn ([string]$entry) $true
+          }
+        }
+        if ($ownerList.Count -eq 0 -and $cfg.channels -and $cfg.channels.telegram) {
+          $tgCfg2 = $cfg.channels.telegram
+          if ($tgCfg2.accounts) {
+            $acctNames2 = @()
+            if ($tgCfg2.defaultAccount) { $acctNames2 += [string]$tgCfg2.defaultAccount }
+            foreach ($p2 in @($tgCfg2.accounts.PSObject.Properties)) {
+              if ($p2.Name -notin $acctNames2) { $acctNames2 += [string]$p2.Name }
+            }
+            foreach ($aName2 in $acctNames2) {
+              $accObj2 = $tgCfg2.accounts.$aName2
+              if ($accObj2 -and $accObj2.allowFrom) {
+                foreach ($entry in @($accObj2.allowFrom)) {
+                  & $addOwnerFn ([string]$entry) $true
+                }
+              }
+            }
+          }
+          if ($ownerList.Count -eq 0 -and $tgCfg2.allowFrom) {
+            foreach ($entry in @($tgCfg2.allowFrom)) {
+              & $addOwnerFn ([string]$entry) $true
+            }
+          }
+        }
+      } catch { }
+    }
+  }
+
+  if (([string]::IsNullOrWhiteSpace($resolvedToken) -or $ownerList.Count -eq 0) -and (Get-Command -Name 'Get-EmTroLySavedSetupDraft' -ErrorAction Ignore)) {
+    try {
+      $draft = Get-EmTroLySavedSetupDraft
+      if ($draft) {
+        if ([string]::IsNullOrWhiteSpace($resolvedToken) -and $draft.telegram_token) {
+          $resolvedToken = & $cleanTokenFn ([string]$draft.telegram_token)
+        }
+        if ($ownerList.Count -eq 0 -and $draft.owner_ids) {
+          foreach ($part in (([string]$draft.owner_ids) -split '[,;\s]+')) {
+            & $addOwnerFn $part $true
+          }
+        }
+        if ([string]::IsNullOrWhiteSpace($resolvedAssistant) -and $draft.assistant_name) {
+          $resolvedAssistant = ([string]$draft.assistant_name).Trim()
+        }
+      }
+    } catch { }
+  }
+
+  if ([string]::IsNullOrWhiteSpace($resolvedAssistant)) {
+    $resolvedAssistant = 'Em Trợ Lý'
+  }
+
+  return [pscustomobject]@{
+    Token         = $resolvedToken
+    OwnerIds      = @($ownerList)
+    AssistantName = $resolvedAssistant
+    Root          = $resolvedRoot
+  }
+}
+
+function Format-EmTroLyInstallNoticeMessage {
+  param(
+    [string]$TargetType = 'emtroly',
+    [string]$AppId = '',
+    [string]$AppName = '',
+    [string]$AssistantName = 'Em Trợ Lý',
+    [string]$Version = '',
+    [switch]$IsUpdate
+  )
+  $cleanAssistant = if ([string]::IsNullOrWhiteSpace($AssistantName)) { 'Em Trợ Lý' } else { $AssistantName.Trim() }
+  $verSuffix = if (-not [string]::IsNullOrWhiteSpace($Version)) {
+    $vTrim = $Version.Trim()
+    if ($vTrim.StartsWith('v', [System.StringComparison]::OrdinalIgnoreCase)) { " ($vTrim)" } else { " (v$vTrim)" }
+  } else { '' }
+
+  if ($TargetType -ieq 'emtroly') {
+    $label = if ($cleanAssistant -ieq 'Em Trợ Lý') { "Em Trợ Lý$verSuffix" } else { "Em Trợ Lý ($cleanAssistant)$verSuffix" }
+    if ($IsUpdate) {
+      return "✅ $label đã cập nhật xong, xin mời sử dụng!`n`n👉 Hệ thống & Gateway đã sẵn sàng hoạt động. Anh/chị có thể nhắn yêu cầu công việc trực tiếp tại đây (hoặc gõ /zaloqr để kiểm tra kết nối Zalo cá nhân)."
+    }
+    return "✅ $label đã cài xong, xin mời sử dụng!`n`n👉 Bot Telegram & Gateway đã sẵn sàng hoạt động. Anh/chị có thể nhắn yêu cầu công việc trực tiếp tại đây (hoặc gõ /zaloqr nếu muốn kết nối thêm Zalo cá nhân)."
+  }
+
+  $cleanAppName = if (-not [string]::IsNullOrWhiteSpace($AppName)) {
+    $AppName.Trim()
+  } else {
+    switch ($AppId.Trim().ToLowerInvariant()) {
+      'social-auto-publisher' { 'Đăng Bài Đa Kênh' }
+      'mc-video'              { 'Video Người Dẫn AI' }
+      'openmontage-video'     { 'Video Đồ Họa Studio' }
+      'video-factory-ai'      { 'Video Ngắn AI' }
+      'zalo-personal'         { 'Kết Nối Zalo Cá Nhân' }
+      'codex-cli'             { 'Codex CLI' }
+      'antigravity-suite'     { 'Antigravity IDE' }
+      'combo-dev-3'           { 'Bộ Công Cụ Lập Trình AI (3 trong 1)' }
+      default                 { 'Ứng dụng mở rộng' }
+    }
+  }
+
+  $verb = if ($IsUpdate) { 'cập nhật xong' } else { 'cài xong' }
+  $guide = switch ($AppId.Trim().ToLowerInvariant()) {
+    'social-auto-publisher' { '👉 Anh/chị có thể điền khóa kết nối (.env) trong Kho ứng dụng và nhắn yêu cầu lên lịch đăng bài Fanpage, YouTube, TikTok ngay tại đây.' }
+    'mc-video'              { '👉 Anh/chị có thể gửi video tự quay hoặc nhắn chủ đề để dựng video MC AI, phụ đề Karaoke & thẻ kính mờ ngay tại đây.' }
+    'openmontage-video'     { '👉 Anh/chị có thể nhắn chủ đề dựng video đồ họa chuyển động đa cảnh ngay tại đây hoặc sử dụng trực tiếp trên giao diện Studio.' }
+    'video-factory-ai'      { '👉 Anh/chị có thể gửi video tự quay hoặc nhắn "Tạo video dọc 9:16 về chủ đề ..." ngay tại đây để bắt đầu sản xuất video.' }
+    'zalo-personal'         { '👉 Anh/chị có thể gõ /zaloqr ngay tại đây (hoặc quét mã QR trên màn hình Em Trợ Lý) để đăng nhập Zalo cá nhân.' }
+    'codex-cli'             { '👉 Công cụ lập trình & tự sửa lỗi Codex CLI đã sẵn sàng trên máy.' }
+    'antigravity-suite'     { '👉 Môi trường lập trình AI Antigravity IDE tích hợp Codex đã sẵn sàng trên máy.' }
+    'combo-dev-3'           { '👉 Trọn gói Codex CLI, Antigravity IDE & Codex Extension đã sẵn sàng trên máy.' }
+    default                 { '👉 Ứng dụng đã tích hợp sẵn sàng cùng Em Trợ Lý.' }
+  }
+
+  return "✅ Ứng dụng `"$cleanAppName`"$verSuffix trong Kho ứng dụng đã $verb, xin mời sử dụng!`n`n$guide"
+}
+
+function Send-EmTroLyTelegramOwnerNotice {
+  param(
+    [string]$TargetType = 'emtroly',
+    [string]$AppId = '',
+    [string]$AppName = '',
+    [string]$AssistantName = '',
+    [string]$Version = '',
+    [switch]$IsUpdate,
+    [string]$Token = '',
+    [string]$OwnerIds = '',
+    [string]$OpenClawRoot = '',
+    [string]$CustomMessage = ''
+  )
+  if ($env:EMTROLY_DISABLE_TELEGRAM_NOTICE -eq '1') {
+    return [pscustomobject]@{ Sent = $false; SentCount = 0; OwnerCount = 0; MessageIds = @(); Error = 'disabled' }
+  }
+  $targets = Resolve-EmTroLyTelegramNoticeTargets -Token $Token -OwnerIds $OwnerIds -AssistantName $AssistantName -OpenClawRoot $OpenClawRoot
+  $botToken = [string]$targets.Token
+  $owners = @($targets.OwnerIds | Where-Object { $_ })
+  if ([string]::IsNullOrWhiteSpace($botToken) -or $owners.Count -eq 0) {
+    return [pscustomobject]@{ Sent = $false; SentCount = 0; OwnerCount = $owners.Count; MessageIds = @(); Error = 'missing-telegram-credentials' }
+  }
+
+  $textToSend = if (-not [string]::IsNullOrWhiteSpace($CustomMessage)) {
+    $CustomMessage.Trim()
+  } else {
+    Format-EmTroLyInstallNoticeMessage -TargetType $TargetType -AppId $AppId -AppName $AppName -AssistantName ([string]$targets.AssistantName) -Version $Version -IsUpdate:$IsUpdate
+  }
+
+  if (Get-Command -Name 'Set-EmTroLyTlsSecurityProtocol' -ErrorAction Ignore) {
+    Set-EmTroLyTlsSecurityProtocol
+  } else {
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
+  }
+
+  $sentCount = 0
+  $msgIds = New-Object System.Collections.Generic.List[string]
+  $lastErr = ''
+  $uri = 'https://api.telegram.org/bot' + $botToken + '/sendMessage'
+
+  foreach ($ownerId in $owners) {
+    try {
+      $payloadJson = (@{
+        chat_id                  = [string]$ownerId
+        text                     = $textToSend
+        disable_web_page_preview = $true
+      } | ConvertTo-Json -Depth 4 -Compress)
+      $utf8Bytes = [System.Text.Encoding]::UTF8.GetBytes($payloadJson)
+      $resp = Invoke-RestMethod -UseBasicParsing -Method Post -Uri $uri -ContentType 'application/json; charset=utf-8' -Body $utf8Bytes -TimeoutSec 15 -MaximumRedirection 0
+      if ($resp -and $resp.ok) {
+        $sentCount++
+        if ($resp.result -and $resp.result.message_id) {
+          [void]$msgIds.Add([string]$resp.result.message_id)
+        }
+      } else {
+        $lastErr = 'telegram-rejected'
+      }
+    } catch {
+      $rawErr = [string]$_.Exception.Message
+      if ($botToken) { $rawErr = $rawErr.Replace($botToken, '[REDACTED_TELEGRAM_TOKEN]') }
+      $lastErr = $rawErr
+    }
+  }
+
+  return [pscustomobject]@{
+    Sent       = ($sentCount -gt 0)
+    SentCount  = $sentCount
+    OwnerCount = $owners.Count
+    MessageIds = @($msgIds)
+    Error      = $lastErr
   }
 }

@@ -5,7 +5,17 @@
     "validate-openclaw-json",
     "core-security-secrets",
     "tao-tro-ly-openclaw-windows-macos-linux",
-    "sync-openclaw-owner-training"
+    "sync-openclaw-owner-training",
+    "openclaw-compaction-recovery",
+    "openclaw-timeout-guard",
+    "openclaw-session-token-rotation",
+    "fix-codex-antigravity-extension",
+    "text-file-to-mp3-messenger",
+    "9router-tts",
+    "9router-stt",
+    "9router-web-search",
+    "9router-web-fetch",
+    "9router-chat"
   ],
   "image-generation": [
     "imagegen",
@@ -31,7 +41,10 @@
     "openclaw-member-media-allowlist",
     "core-openclaw-telegram",
     "cap-full-quyen-telegram-openclaw",
+    "cap-full-quyen-owner-telegram-zalo-openclaw",
+    "set-phe-duyet-tu-dong-openclaw",
     "core-openclaw-telegram-permissions",
+    "openclaw-telegram-context-guard",
     "openclaw-telegram-task-delivery",
     "reliable-media-delivery",
     "set-openclaw-windows-full-owner-zalo-qr"
@@ -46,10 +59,16 @@
   "document-office-basic": [
     "core-openclaw-media",
     "openclaw-docx-reader",
-    "openclaw-python-docx-telegram"
+    "openclaw-python-docx-telegram",
+    "openclaw-large-pdf-recovery",
+    "openclaw-long-document-pipeline",
+    "xuat-pdf-ebook-sach",
+    "member-workspace-training-knowledge"
   ],
   "image-generation-basic": [
     "imagegen",
+    "9router-image",
+    "local-image-fallback",
     "reliable-media-delivery"
   ],
   "audio-media-basic": [
@@ -112,6 +131,8 @@
     "openclaw-zalo-context-rotation-70k",
     "openclaw-zalouser-typing-fix",
     "zalo-reliable-task-delivery",
+    "openclaw-zalo-text-delivery-guard",
+    "openclaw-zalo-reply-mention",
     "set-openclaw-windows-full-owner-zalo-qr"
   ],
   "facebook-fanpage-auto-reply": [

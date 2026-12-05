@@ -1382,11 +1382,17 @@ def main():
     store_hdr.grid(row=0, column=0, sticky="ew", pady=(0, 8))
     store_hdr.columnconfigure(0, weight=1)
     ttk.Label(store_hdr, text="Kho ứng dụng mở rộng", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+    ttk.Button(
+        store_hdr,
+        text="⚡ Kho Skill (1 chạm)",
+        style="Primary.TButton",
+        command=lambda: (store_active_cat.__setitem__("id", "skills"), refresh_store_view()),
+    ).grid(row=0, column=1, sticky="e", padx=(8, 4))
     store_search_var = tk.StringVar(value="")
-    store_search_entry = ttk.Entry(store_hdr, textvariable=store_search_var, width=26)
-    store_search_entry.grid(row=0, column=1, sticky="e", padx=(8, 6))
+    store_search_entry = ttk.Entry(store_hdr, textvariable=store_search_var, width=24)
+    store_search_entry.grid(row=0, column=2, sticky="e", padx=(4, 6))
     ttk.Button(store_hdr, text="Làm mới", style="Secondary.TButton", command=lambda: refresh_store_view()).grid(
-        row=0, column=2, sticky="e"
+        row=0, column=3, sticky="e"
     )
 
     store_filter_bar = ttk.Frame(tab_store, style="Card.TFrame")
@@ -1660,6 +1666,9 @@ def main():
             standalone_vf = Path.home() / ".local/share/installer_emtroly/apps/video-factory-ai/video-factory/make_reel.py"
             if standalone_vf.is_file():
                 return True
+        if act_type == "skill-pack":
+            pack_id = (app_item.get("skill_pack_id") or app_item.get("id") or "").strip()
+            return _is_unix_skill_pack_installed(pack_id)
         detect_path = (app_item.get("unix_detect_path") or app_item.get("detect_path") or "").strip()
         if detect_path:
             dp_norm = detect_path.replace("%USERPROFILE%", str(Path.home())).replace("\\", "/")
@@ -1703,8 +1712,113 @@ def main():
             env_copy["PYTHONPATH"] = extra_pythonpath
         return env_copy
 
+    def _load_skill_packs_catalog() -> dict:
+        for cand in (source / "profiles/customer-skill-packs.json", source / "customer-skill-packs.json"):
+            if cand.is_file():
+                try:
+                    return json.loads(cand.read_text(encoding="utf-8-sig"))
+                except Exception:
+                    return {}
+        return {}
+
+    def _resolve_unix_skill_pack_skills(pack_id: str) -> tuple[dict, list[str]]:
+        doc = _load_skill_packs_catalog()
+        pack_map = {str(p.get("id")): p for p in (doc.get("packs") or []) if p.get("id")}
+        if pack_id not in pack_map:
+            return {}, []
+        excluded = {str(x).strip() for x in (doc.get("internal_exclude") or []) if x}
+        visited: set[str] = set()
+        ordered: list[str] = []
+
+        def _visit(pid: str) -> None:
+            if pid not in pack_map or pid in visited:
+                return
+            visited.add(pid)
+            for child in pack_map[pid].get("includes_packs") or []:
+                _visit(str(child).strip())
+            ordered.append(pid)
+
+        _visit(pack_id)
+        skills: list[str] = []
+        for pid in ordered:
+            for sk in pack_map[pid].get("skills") or []:
+                s_name = str(sk).strip()
+                if s_name and s_name not in excluded and s_name not in skills:
+                    skills.append(s_name)
+        return pack_map[pack_id], skills
+
+    def _is_unix_skill_pack_installed(pack_id: str) -> bool:
+        if not pack_id:
+            return False
+        _, skills = _resolve_unix_skill_pack_skills(pack_id)
+        if not skills:
+            return False
+        inst_root = find_installed_instance_root(variables["member"].get().strip() or "emtroly")
+        if inst_root and (inst_root / "openclaw.json").is_file():
+            ws = inst_root / "workspace/skills"
+            return all((ws / sk / "SKILL.md").is_file() for sk in skills)
+        receipt = Path.home() / ".local/share/installer_emtroly/skill-packs" / f"{pack_id}.json"
+        if not receipt.is_file():
+            return False
+        codex_s = Path.home() / ".codex/skills"
+        agy_s = Path.home() / ".agents/skills"
+        return all((codex_s / sk / "SKILL.md").is_file() or (agy_s / sk / "SKILL.md").is_file() for sk in skills)
+
+    def _show_unix_skill_pack_summary(pack_id: str, fallback_title: str = "") -> None:
+        meta, skills = _resolve_unix_skill_pack_skills(pack_id)
+        if not skills:
+            messagebox.showinfo("Kho Skill", "Không đọc được danh sách kỹ năng của gói này.")
+            return
+        preview = ", ".join(skills[:18])
+        if len(skills) > 18:
+            preview += f", ... (+{len(skills) - 18} kỹ năng khác)"
+        title = fallback_title or meta.get("name", pack_id)
+        messagebox.showinfo(
+            title,
+            f"{meta.get('description', '')}\n\n"
+            f"• Tổng cộng: {len(skills)} kỹ năng sạch\n"
+            "• Đồng bộ tự động vào: Em Trợ Lý (workspace/skills), Codex CLI (~/.codex/skills) & Antigravity IDE (~/.agents/skills)\n\n"
+            f"Danh sách tiêu biểu:\n{preview}",
+        )
+
+    def _apply_unix_skill_pack(pack_id: str, display_name: str = "") -> None:
+        applier = source / "native/apply_skill_pack.py"
+        if not applier.is_file():
+            messagebox.showerror("Kho Skill", "Không tìm thấy tệp thực thi native/apply_skill_pack.py.")
+            return
+        inst_root = find_installed_instance_root(variables["member"].get().strip() or "emtroly")
+        py_prefix = _resolve_unix_store_python()
+        extra_args = ["apply", "--pack", pack_id, "--json"]
+        if inst_root:
+            extra_args.extend(["--openclaw-root", str(inst_root)])
+        if py_prefix == [sys.executable] and getattr(sys, "frozen", False):
+            cmd = python_exec.command(applier, *extra_args)
+        else:
+            cmd = [*py_prefix, str(applier), *extra_args]
+        try:
+            proc = subprocess.run(cmd, env=_build_unix_store_env(), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+            if proc.returncode != 0:
+                raise RuntimeError((proc.stderr or proc.stdout or "").strip()[-400:])
+            out = (proc.stdout or "").strip()
+            data = json.loads(out[out.find("{"):]) if "{" in out else {}
+            cnt = int(data.get("skill_count") or 0)
+            refresh_store_view()
+            messagebox.showinfo(
+                "Đã áp dụng Kho Skill",
+                f"✓ Đã áp dụng thành công {cnt} kỹ năng từ '{display_name or pack_id}' vào Em Trợ Lý, Codex CLI và Antigravity IDE!",
+            )
+        except Exception as exc:
+            messagebox.showerror("Lỗi áp dụng Kho Skill", f"Không thể áp dụng gói '{pack_id}':\n{exc}")
+
     def invoke_store_app(app_item, installed, force_reinstall=False):
         act_type = (app_item.get("action_type") or "coming_soon").strip().lower()
+        if act_type == "skill-pack":
+            pack_id = (app_item.get("skill_pack_id") or app_item.get("id") or "").strip()
+            if installed and not force_reinstall:
+                _show_unix_skill_pack_summary(pack_id, app_item.get("name", ""))
+            else:
+                _apply_unix_skill_pack(pack_id, app_item.get("name", ""))
+            return
         if act_type == "coming_soon":
             messagebox.showinfo(
                 f"{app_item.get('name', 'Ứng dụng')} · Sắp ra mắt",
@@ -1771,6 +1885,10 @@ def main():
                     return
 
                 app_title = app_item.get("name", "Ứng dụng")
+                app_id_val = str(app_item.get("id") or "")
+                is_store_update = bool(installed and force_reinstall)
+                env_copy["EMTROLY_CALLER_SENDS_TG_NOTICE"] = "1"
+                member_snap = _current_store_member()
 
                 def _run_store_script_bg():
                     try:
@@ -1790,6 +1908,18 @@ def main():
                     except Exception as exc:
                         ok = False
                         detail = str(exc)
+
+                    if ok:
+                        try:
+                            telegram.send_owner_install_notice(
+                                target_type="app",
+                                app_id=app_id_val,
+                                app_name=app_title,
+                                is_update=is_store_update,
+                                preferred_member=member_snap,
+                            )
+                        except Exception:
+                            pass
 
                     def _on_done():
                         refresh_store_view()
@@ -1838,19 +1968,26 @@ def main():
             w.destroy()
         combos = list(catalog.get("combos") or [])
         if combos:
-            cb = combos[0]
+            matched_cb = [c for c in combos if (c.get("category") == "skills") == (store_active_cat["id"] == "skills")]
+            cb = matched_cb[0] if matched_cb else combos[0]
             cb_done = is_catalog_app_installed(cb, st_map)
+            is_skill_cb = (cb.get("action_type") or "").strip().lower() == "skill-pack"
             ttk.Label(store_combo_frame, text=cb.get("name", "Gói Combo"), font=font_bold, foreground="#1E3A8A", background="#EFF6FF").grid(
                 row=0, column=0, sticky="w"
             )
             ttk.Label(store_combo_frame, text=cb.get("description", ""), font=font_hint, foreground="#2563EB", background="#EFF6FF", wraplength=580).grid(
                 row=1, column=0, sticky="w", pady=(2, 0)
             )
+            done_txt = "✓ Đã áp dụng trọn bộ" if is_skill_cb else "✓ Đã cài cả gói"
             ttk.Button(
                 store_combo_frame,
-                text="✓ Đã cài cả gói" if cb_done else (cb.get("button_label") or "Cài cả gói"),
+                text=done_txt if cb_done else (cb.get("button_label") or "Cài cả gói"),
                 style="Primary.TButton",
-                command=lambda item=cb: (notebook.select(tab_modular), start_modular_components(list(item.get("components") or []))),
+                command=(
+                    (lambda item=cb: _apply_unix_skill_pack(item.get("skill_pack_id") or "skill-pack-all-customer", item.get("name", "")))
+                    if is_skill_cb
+                    else (lambda item=cb: (notebook.select(tab_modular), start_modular_components(list(item.get("components") or []))))
+                ),
             ).grid(row=0, column=1, rowspan=2, sticky="e", padx=(12, 0))
 
         for w in store_cards_frame.winfo_children():
@@ -1874,9 +2011,10 @@ def main():
             env_state = store_env.read_app_env_state(app_item, preferred_member=_current_store_member())
             key_cnt = int(env_state.get("configured_count", 0))
             url_cnt = int(env_state.get("configured_url_count", 0))
+            is_skill_item = (app_item.get("action_type") or "").strip().lower() == "skill-pack"
             badges = []
             if installed:
-                badges.append("Đã cài")
+                badges.append("Đã áp dụng" if is_skill_item else "Đã cài")
             if key_cnt > 0:
                 badges.append(f"{key_cnt}/6 Key")
             if url_cnt > 0:
@@ -1893,30 +2031,38 @@ def main():
             if installed:
                 ttk.Button(
                     act_wrap,
-                    text="Mở",
+                    text="Xem kỹ năng" if is_skill_item else "Mở",
                     style="Secondary.TButton",
                     command=lambda item=app_item: invoke_store_app(item, True),
                 ).pack(side="left", padx=(0, 4))
                 ttk.Button(
                     act_wrap,
-                    text="Cập nhật từ GitHub" if (app_item.get("id") in ("mc-video", "openmontage-video") or app_item.get("update_source_repo")) else "Cập nhật",
+                    text="↻ Đồng bộ lại" if is_skill_item else ("Cập nhật từ GitHub" if (app_item.get("id") in ("mc-video", "openmontage-video") or app_item.get("update_source_repo")) else "Cập nhật"),
                     style="Secondary.TButton",
                     command=lambda item=app_item: invoke_store_app(item, True, force_reinstall=True),
-                ).pack(side="left", padx=(0, 4))
+                ).pack(side="left", padx=(0, 0 if is_skill_item else 4))
             else:
-                btn_lbl = "Chi tiết" if app_item.get("action_type") == "coming_soon" else "Cài đặt"
+                if is_skill_item:
+                    ttk.Button(
+                        act_wrap,
+                        text="Xem kỹ năng",
+                        style="Secondary.TButton",
+                        command=lambda item=app_item: _show_unix_skill_pack_summary(item.get("skill_pack_id") or item.get("id", ""), item.get("name", "")),
+                    ).pack(side="left", padx=(0, 4))
+                btn_lbl = "Chi tiết" if app_item.get("action_type") == "coming_soon" else ("⚡ Áp dụng ngay" if is_skill_item else "Cài đặt")
                 ttk.Button(
                     act_wrap,
                     text=btn_lbl,
-                    style="Secondary.TButton",
+                    style="Primary.TButton" if is_skill_item else "Secondary.TButton",
                     command=lambda item=app_item: invoke_store_app(item, False),
-                ).pack(side="left", padx=(0, 4))
-            ttk.Button(
-                act_wrap,
-                text="API Key & URL" if (key_cnt > 0 or url_cnt > 0) else "API Key & URL (.env)",
-                style="Secondary.TButton",
-                command=lambda item=app_item: open_store_env_editor(item),
-            ).pack(side="left")
+                ).pack(side="left", padx=(0, 0 if is_skill_item else 4))
+            if not is_skill_item:
+                ttk.Button(
+                    act_wrap,
+                    text="API Key & URL" if (key_cnt > 0 or url_cnt > 0) else "API Key & URL (.env)",
+                    style="Secondary.TButton",
+                    command=lambda item=app_item: open_store_env_editor(item),
+                ).pack(side="left")
             shown += 1
         if shown == 0:
             ttk.Label(store_cards_frame, text="Không tìm thấy ứng dụng phù hợp.", style="Hint.TLabel", padding=14).grid(

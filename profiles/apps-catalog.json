@@ -2,6 +2,7 @@
   "schema_version": 1,
   "categories": [
     { "id": "all", "label": "Tất cả" },
+    { "id": "skills", "label": "Kho Skill" },
     { "id": "core", "label": "Lập trình AI" },
     { "id": "automation", "label": "Tự động hóa" },
     { "id": "media", "label": "Video & Nội dung" },
@@ -16,6 +17,17 @@
       "button_label": "Cài trọn gói (3 trong 1)",
       "action_type": "modular",
       "components": ["codex-cli", "antigravity-ide", "codex-extension"]
+    },
+    {
+      "id": "combo-skills-all",
+      "category": "skills",
+      "name": "Kho Skill 1 Chạm: Trọn Bộ 93 Kỹ Năng Khách Hàng",
+      "badge": "1 CHẠM",
+      "description": "Áp dụng tức thì toàn bộ 93 kỹ năng sạch (Văn phòng, Viết bài, Video AI, Thiết kế Web, Tự động hóa & Zalo) vào cả Em Trợ Lý, Codex CLI và Antigravity IDE",
+      "button_label": "⚡ Áp dụng trọn bộ Skill",
+      "action_type": "skill-pack",
+      "skill_pack_id": "skill-pack-all-customer",
+      "components": []
     }
   ],
   "apps": [
@@ -296,6 +308,186 @@
         { "env_key": "EXTERNAL_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
         { "env_key": "EXTERNAL_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
         { "env_key": "EXTERNAL_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
+      ]
+    },
+    {
+      "id": "skill-pack-all-customer",
+      "name": "Trọn Bộ Kho Skill Khách Hàng (1 chạm)",
+      "category": "skills",
+      "badge": "1 CHẠM",
+      "description": "Áp dụng toàn bộ 93 kỹ năng sạch cho Em Trợ Lý (Telegram/Zalo), Codex CLI và Antigravity IDE chỉ bằng 1 lần bấm (< 2 giây)",
+      "version": "93 Skills",
+      "icon_bg": "#EFF6FF",
+      "icon_fg": "#2563EB",
+      "icon_path": "M 13,2 L 4,14 L 11,14 L 10,22 L 20,10 L 13,10 Z",
+      "action_type": "skill-pack",
+      "skill_pack_id": "skill-pack-all-customer",
+      "note": "Bao gồm đầy đủ Bộ Chuẩn Khách Hàng + Văn phòng/Drive + Viết bài/MXH + Video AI + Thiết kế Web + Zalo nâng cao. Không cần mạng khi áp dụng.",
+      "api_keys": [
+        { "env_key": "SKILL_ALL_API_KEY_1", "label": "API Key 1 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_ALL_API_KEY_2", "label": "API Key 2 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_ALL_API_KEY_3", "label": "API Key 3 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_ALL_API_KEY_4", "label": "API Key 4 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_ALL_API_KEY_5", "label": "API Key 5 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_ALL_API_KEY_6", "label": "API Key 6 (Tùy chọn mở rộng)" }
+      ],
+      "base_urls": [
+        { "env_key": "SKILL_ALL_BASE_URL_1", "label": "Base URL 1 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_ALL_BASE_URL_2", "label": "Base URL 2 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_ALL_BASE_URL_3", "label": "Base URL 3 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_ALL_BASE_URL_4", "label": "Base URL 4 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_ALL_BASE_URL_5", "label": "Base URL 5 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_ALL_BASE_URL_6", "label": "Base URL 6 (Tùy chọn mở rộng)" }
+      ]
+    },
+    {
+      "id": "skill-pack-office-data",
+      "name": "Kho Skill: Văn Phòng, PDF, Obsidian & Drive",
+      "category": "skills",
+      "badge": "KỸ NĂNG",
+      "description": "Đọc/xuất báo cáo Word, xử lý PDF lớn hàng trăm trang, tạo dữ liệu mẫu Excel/CSV, chuẩn hóa thư mục, Obsidian & Google Drive",
+      "version": "12 Skills",
+      "icon_bg": "#ECFDF5",
+      "icon_fg": "#059669",
+      "icon_path": "M 6,3 L 14,3 L 19,8 L 19,21 L 6,21 Z M 14,3 L 14,8 L 19,8 M 9,13 L 16,13 M 9,17 L 15,17",
+      "action_type": "skill-pack",
+      "skill_pack_id": "skill-pack-office-data",
+      "note": "Trang bị năng lực xử lý tài liệu văn phòng nâng cao, bóc tách PDF nặng và đồng bộ kho tri thức cá nhân.",
+      "api_keys": [
+        { "env_key": "SKILL_OFFICE_API_KEY_1", "label": "API Key 1 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_OFFICE_API_KEY_2", "label": "API Key 2 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_OFFICE_API_KEY_3", "label": "API Key 3 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_OFFICE_API_KEY_4", "label": "API Key 4 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_OFFICE_API_KEY_5", "label": "API Key 5 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_OFFICE_API_KEY_6", "label": "API Key 6 (Tùy chọn mở rộng)" }
+      ],
+      "base_urls": [
+        { "env_key": "SKILL_OFFICE_BASE_URL_1", "label": "Base URL 1 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_OFFICE_BASE_URL_2", "label": "Base URL 2 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_OFFICE_BASE_URL_3", "label": "Base URL 3 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_OFFICE_BASE_URL_4", "label": "Base URL 4 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_OFFICE_BASE_URL_5", "label": "Base URL 5 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_OFFICE_BASE_URL_6", "label": "Base URL 6 (Tùy chọn mở rộng)" }
+      ]
+    },
+    {
+      "id": "skill-pack-content-social",
+      "name": "Kho Skill: Viết Bài, Ebook, CSKH & Mạng Xã Hội",
+      "category": "skills",
+      "badge": "KỸ NĂNG",
+      "description": "Biên tập bài đăng MXH, Việt hóa thông báo, xuất Ebook PDF đẹp, hộp thư CSKH tự nhường quyền cho nhân sự & đăng đa kênh",
+      "version": "12 Skills",
+      "icon_bg": "#FDF2F8",
+      "icon_fg": "#DB2777",
+      "icon_path": "M 4,19 L 9,18 L 19,8 L 15,4 L 5,14 Z M 13,6 L 17,10",
+      "action_type": "skill-pack",
+      "skill_pack_id": "skill-pack-content-social",
+      "note": "Giúp trợ lý viết nội dung tự nhiên tiếng Việt, đóng gói sách Ebook PDF và hỗ trợ quy trình chăm sóc khách hàng.",
+      "api_keys": [
+        { "env_key": "SKILL_CONTENT_API_KEY_1", "label": "API Key 1 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_CONTENT_API_KEY_2", "label": "API Key 2 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_CONTENT_API_KEY_3", "label": "API Key 3 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_CONTENT_API_KEY_4", "label": "API Key 4 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_CONTENT_API_KEY_5", "label": "API Key 5 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_CONTENT_API_KEY_6", "label": "API Key 6 (Tùy chọn mở rộng)" }
+      ],
+      "base_urls": [
+        { "env_key": "SKILL_CONTENT_BASE_URL_1", "label": "Base URL 1 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_CONTENT_BASE_URL_2", "label": "Base URL 2 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_CONTENT_BASE_URL_3", "label": "Base URL 3 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_CONTENT_BASE_URL_4", "label": "Base URL 4 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_CONTENT_BASE_URL_5", "label": "Base URL 5 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_CONTENT_BASE_URL_6", "label": "Base URL 6 (Tùy chọn mở rộng)" }
+      ]
+    },
+    {
+      "id": "skill-pack-video-media",
+      "name": "Kho Skill: Kịch Bản, Dựng Video AI & Âm Thanh",
+      "category": "skills",
+      "badge": "KỸ NĂNG",
+      "description": "Viết kịch bản Reels/TikTok/Shorts 30–60s, điều phối Xưởng Video AI, MC Video, bóc phụ đề Facebook/YouTube & lồng tiếng MP3",
+      "version": "13 Skills",
+      "icon_bg": "#FFF1F2",
+      "icon_fg": "#E11D48",
+      "icon_path": "M 4,6 L 15,6 L 15,18 L 4,18 Z M 15,10 L 20,7 L 20,17 L 15,14",
+      "action_type": "skill-pack",
+      "skill_pack_id": "skill-pack-video-media",
+      "note": "Kết hợp hoàn hảo với Xưởng Video AI, MC Video và Video Đồ Họa Studio để sản xuất video ngắn từ kịch bản đến thành phẩm.",
+      "api_keys": [
+        { "env_key": "SKILL_VIDEO_API_KEY_1", "label": "API Key 1 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_VIDEO_API_KEY_2", "label": "API Key 2 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_VIDEO_API_KEY_3", "label": "API Key 3 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_VIDEO_API_KEY_4", "label": "API Key 4 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_VIDEO_API_KEY_5", "label": "API Key 5 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_VIDEO_API_KEY_6", "label": "API Key 6 (Tùy chọn mở rộng)" }
+      ],
+      "base_urls": [
+        { "env_key": "SKILL_VIDEO_BASE_URL_1", "label": "Base URL 1 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_VIDEO_BASE_URL_2", "label": "Base URL 2 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_VIDEO_BASE_URL_3", "label": "Base URL 3 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_VIDEO_BASE_URL_4", "label": "Base URL 4 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_VIDEO_BASE_URL_5", "label": "Base URL 5 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_VIDEO_BASE_URL_6", "label": "Base URL 6 (Tùy chọn mở rộng)" }
+      ]
+    },
+    {
+      "id": "skill-pack-web-automation",
+      "name": "Kho Skill: Thiết Kế Web, Tìm Kiếm AI & Tự Động Hóa",
+      "category": "skills",
+      "badge": "KỸ NĂNG",
+      "description": "Thiết kế giao diện Landing Page chuẩn chuyển đổi, tìm kiếm & đọc Web sang Markdown, tạo ảnh SVG local, lập lịch & tự sửa lỗi",
+      "version": "14 Skills",
+      "icon_bg": "#FFFBEB",
+      "icon_fg": "#D97706",
+      "icon_path": "M 12,3 A 9,9 0 1,0 12,21 A 9,9 0 1,0 12,3 M 3.5,12 L 20.5,12 M 12,3 C 14.8,6 14.8,18 12,21 C 9.2,18 9.2,6 12,3",
+      "action_type": "skill-pack",
+      "skill_pack_id": "skill-pack-web-automation",
+      "note": "Bổ sung năng lực tra cứu thông tin thời gian thực, thiết kế giao diện website đẹp và giám sát lịch chạy tự động.",
+      "api_keys": [
+        { "env_key": "SKILL_WEB_API_KEY_1", "label": "API Key 1 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_WEB_API_KEY_2", "label": "API Key 2 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_WEB_API_KEY_3", "label": "API Key 3 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_WEB_API_KEY_4", "label": "API Key 4 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_WEB_API_KEY_5", "label": "API Key 5 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_WEB_API_KEY_6", "label": "API Key 6 (Tùy chọn mở rộng)" }
+      ],
+      "base_urls": [
+        { "env_key": "SKILL_WEB_BASE_URL_1", "label": "Base URL 1 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_WEB_BASE_URL_2", "label": "Base URL 2 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_WEB_BASE_URL_3", "label": "Base URL 3 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_WEB_BASE_URL_4", "label": "Base URL 4 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_WEB_BASE_URL_5", "label": "Base URL 5 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_WEB_BASE_URL_6", "label": "Base URL 6 (Tùy chọn mở rộng)" }
+      ]
+    },
+    {
+      "id": "skill-pack-dev-zalo",
+      "name": "Kho Skill: Tác Giả Skill, Bảo Mật & Mở Rộng Zalo",
+      "category": "skills",
+      "badge": "KỸ NĂNG",
+      "description": "Tự tạo Skill & Plugin mới cho trợ lý, quét khử lộ API Key trước khi chia sẻ code, review code & trọn bộ kỹ năng Zalo nâng cao",
+      "version": "24 Skills",
+      "icon_bg": "#EEF2FF",
+      "icon_fg": "#4F46E5",
+      "icon_path": "M 12,3 L 19,6 L 19,12 C 19,16.5 15.8,19.8 12,21 C 8.2,19.8 5,16.5 5,12 L 5,6 Z M 9,12 L 11,14 L 15,10",
+      "action_type": "skill-pack",
+      "skill_pack_id": "skill-pack-dev-zalo",
+      "note": "Dành cho khách hàng muốn tự dạy thêm kỹ năng riêng cho trợ lý, kiểm tra bảo mật code và mở rộng tính năng nhóm Zalo.",
+      "api_keys": [
+        { "env_key": "SKILL_DEV_API_KEY_1", "label": "API Key 1 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_DEV_API_KEY_2", "label": "API Key 2 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_DEV_API_KEY_3", "label": "API Key 3 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_DEV_API_KEY_4", "label": "API Key 4 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_DEV_API_KEY_5", "label": "API Key 5 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_DEV_API_KEY_6", "label": "API Key 6 (Tùy chọn mở rộng)" }
+      ],
+      "base_urls": [
+        { "env_key": "SKILL_DEV_BASE_URL_1", "label": "Base URL 1 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_DEV_BASE_URL_2", "label": "Base URL 2 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_DEV_BASE_URL_3", "label": "Base URL 3 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_DEV_BASE_URL_4", "label": "Base URL 4 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_DEV_BASE_URL_5", "label": "Base URL 5 (Tùy chọn mở rộng)" },
+        { "env_key": "SKILL_DEV_BASE_URL_6", "label": "Base URL 6 (Tùy chọn mở rộng)" }
       ]
     }
   ]

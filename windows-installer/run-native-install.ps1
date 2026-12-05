@@ -183,6 +183,70 @@ function Ensure-TelegramCommandMenu {
   throw 'telegram-command-menu-not-registered'
 }
 
+function Invoke-SafeTelegramInstallNotice {
+  param(
+    [string]$TargetType = 'emtroly',
+    [string]$AppId = '',
+    [string]$AppName = '',
+    [switch]$IsUpdate,
+    [psobject]$SettingsObj = $null,
+    [string]$OpenClawRoot = ''
+  )
+  if ($env:EMTROLY_DISABLE_TELEGRAM_NOTICE -eq '1') { return }
+  $tok = if ($SettingsObj -and $SettingsObj.PSObject.Properties['telegram_token']) { [string]$SettingsObj.telegram_token } else { '' }
+  $ownersRaw = if ($SettingsObj -and $SettingsObj.PSObject.Properties['owner_ids']) { [string]$SettingsObj.owner_ids } else { '' }
+  $aName = if ($SettingsObj -and $SettingsObj.PSObject.Properties['assistant_name']) { [string]$SettingsObj.assistant_name } else { '' }
+  try {
+    if (Get-Command -Name 'Send-EmTroLyTelegramOwnerNotice' -ErrorAction Ignore) {
+      $noticeRes = Send-EmTroLyTelegramOwnerNotice -TargetType $TargetType -AppId $AppId -AppName $AppName -AssistantName $aName -IsUpdate:$IsUpdate -Token $tok -OwnerIds $ownersRaw -OpenClawRoot $OpenClawRoot
+      if ($noticeRes -and $noticeRes.Sent) {
+        Write-RedactedInstallLog -Entry ("TELEGRAM_NOTICE_SENT ($TargetType/$AppId) to $($noticeRes.SentCount) owner(s).")
+      }
+      return
+    }
+    if ([string]::IsNullOrWhiteSpace($tok) -and $OpenClawRoot) {
+      $tf = Join-Path $OpenClawRoot 'telegram.token'
+      if (Test-Path -LiteralPath $tf -PathType Leaf) {
+        $tok = ([IO.File]::ReadAllText($tf, [Text.Encoding]::UTF8)).Trim()
+      }
+    }
+    $cleanTok = ($tok.Trim() -replace '^(?i)bot', '')
+    if ($cleanTok -notmatch '^[0-9]{5,}:[A-Za-z0-9_-]{20,}$') { return }
+    $ownerList = New-Object System.Collections.Generic.List[string]
+    foreach ($part in ($ownersRaw -split '[,;\s]+')) {
+      $p = $part.Trim()
+      if ($p -match '^(?i)(?:telegram:)?([1-9][0-9]*)$' -and -not $ownerList.Contains($Matches[1])) {
+        [void]$ownerList.Add($Matches[1])
+      }
+    }
+    if ($ownerList.Count -eq 0 -and $OpenClawRoot) {
+      $cfgF = Join-Path $OpenClawRoot 'openclaw.json'
+      if (Test-Path -LiteralPath $cfgF -PathType Leaf) {
+        $cfgObj = [IO.File]::ReadAllText($cfgF, [Text.Encoding]::UTF8) | ConvertFrom-Json
+        if ($cfgObj.commands -and $cfgObj.commands.ownerAllowFrom) {
+          foreach ($it in @($cfgObj.commands.ownerAllowFrom)) {
+            if (([string]$it).Trim() -match '^(?i)telegram:([1-9][0-9]*)$' -and -not $ownerList.Contains($Matches[1])) {
+              [void]$ownerList.Add($Matches[1])
+            }
+          }
+        }
+      }
+    }
+    if ($ownerList.Count -eq 0) { return }
+    $dispTitle = if ($TargetType -ieq 'emtroly') {
+      if ($aName -and $aName -notmatch '^(?i)Em Trợ Lý$') { "Em Trợ Lý ($aName)" } else { 'Em Trợ Lý' }
+    } elseif ($AppName) { "Ứng dụng `"$AppName`" trong Kho ứng dụng" } else { 'Ứng dụng trong Kho ứng dụng' }
+    $verbTxt = if ($IsUpdate) { 'cập nhật xong' } else { 'cài xong' }
+    $msgBody = "✅ $dispTitle đã $verbTxt, xin mời sử dụng!"
+    foreach ($oid in $ownerList) {
+      try {
+        $payloadBytes = [Text.Encoding]::UTF8.GetBytes((@{ chat_id = [string]$oid; text = $msgBody; disable_web_page_preview = $true } | ConvertTo-Json -Compress))
+        [void](Invoke-RestMethod -UseBasicParsing -Method Post -Uri ('https://api.telegram.org/bot' + $cleanTok + '/sendMessage') -ContentType 'application/json; charset=utf-8' -Body $payloadBytes -TimeoutSec 15 -MaximumRedirection 0)
+      } catch { }
+    }
+  } catch { }
+}
+
 function Test-FreshOpenClawCommand {
   param([string]$Root, [string]$Version)
   $probe = Join-Path $PayloadRoot 'windows-installer\verify-openclaw-command.ps1'
@@ -911,6 +975,19 @@ requires_openai_auth = true
         } else {
           Write-SafeStatus ("Hoàn tất: Tất cả ứng dụng đã chọn đều đã cài đặt sẵn ($($allSkippedOrLatest -join ', ')) — không cần cài lại!")
         }
+        $modAppId = if (('codex-cli' -in $requestedComponents) -and (('antigravity-ide' -in $requestedComponents) -or ('codex-extension' -in $requestedComponents))) {
+          'combo-dev-3'
+        } elseif (('antigravity-ide' -in $requestedComponents) -or ('codex-extension' -in $requestedComponents)) {
+          'antigravity-suite'
+        } else {
+          'codex-cli'
+        }
+        $modAppName = switch ($modAppId) {
+          'combo-dev-3'       { 'Bộ Công Cụ Lập Trình AI (3 trong 1)' }
+          'antigravity-suite' { 'Antigravity IDE' }
+          default             { 'Codex CLI' }
+        }
+        Invoke-SafeTelegramInstallNotice -TargetType 'app' -AppId $modAppId -AppName $modAppName -IsUpdate:([bool]$forceReinstall) -SettingsObj $settings -OpenClawRoot $root
         exit 0
       }
 
@@ -1010,6 +1087,7 @@ requires_openai_auth = true
       } else {
         Write-SafeStatus "Hoàn tất: OpenClaw ($ocSkipVer) đã có sẵn trên máy — đã giữ nguyên không cài lại!"
       }
+      Invoke-SafeTelegramInstallNotice -TargetType 'emtroly' -SettingsObj $settings -OpenClawRoot $root
       exit 0
     }
 
@@ -1020,19 +1098,20 @@ requires_openai_auth = true
       if (-not (Test-Path -LiteralPath $manageSyncScript -PathType Leaf)) { throw 'missing-payload' }
       $syncReqPath = Join-Path $env:TEMP ('openclaw-sync-req-' + [guid]::NewGuid().ToString('N') + '.json')
       $syncPayload = [ordered]@{
-        action         = 'update-config'
-        assistant_name = [string]$settings.assistant_name
-        base_url       = $baseUrl
-        model          = [string]$settings.model
-        owner_ids      = [string]$settings.owner_ids
-        group_id       = [string]$settings.group_id
-        gateway_port   = [string]$settings.gateway_port
-        audience       = [string]$settings.audience
-        addressing     = [string]$settings.addressing
-        style          = [string]$settings.style
-        qr_owner_id    = [string]$settings.qr_owner_id
-        telegram_token = [string]$settings.telegram_token
-        ai_api_key     = [string]$settings.ai_api_key
+        action               = 'update-config'
+        assistant_name       = [string]$settings.assistant_name
+        base_url             = $baseUrl
+        model                = [string]$settings.model
+        owner_ids            = [string]$settings.owner_ids
+        group_id             = [string]$settings.group_id
+        gateway_port         = [string]$settings.gateway_port
+        audience             = [string]$settings.audience
+        addressing           = [string]$settings.addressing
+        style                = [string]$settings.style
+        qr_owner_id          = [string]$settings.qr_owner_id
+        telegram_token       = [string]$settings.telegram_token
+        ai_api_key           = [string]$settings.ai_api_key
+        skip_telegram_notice = $true
       }
       [IO.File]::WriteAllText($syncReqPath, ($syncPayload | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
       try {
@@ -1044,7 +1123,7 @@ requires_openai_auth = true
       $zaloSkillReady = Test-Path -LiteralPath (Join-Path $root 'workspace\skills\telegram-zalo-owner-login\SKILL.md') -PathType Leaf
       if ([bool]$settings.configure_zalo -and -not $zaloSkillReady) {
         $zaloReqPath = Join-Path $env:TEMP ('openclaw-zalo-req-' + [guid]::NewGuid().ToString('N') + '.json')
-        [IO.File]::WriteAllText($zaloReqPath, (@{ action = 'install-zalo'; qr_owner_id = [string]$settings.qr_owner_id } | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
+        [IO.File]::WriteAllText($zaloReqPath, (@{ action = 'install-zalo'; qr_owner_id = [string]$settings.qr_owner_id; skip_telegram_notice = $true } | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
         try {
           & $manageSyncScript -RunManageWorker -WorkerRequestFile $zaloReqPath -WorkerPayloadRoot $PayloadRoot -WorkerLogFile $LogFile
           if ($LASTEXITCODE -ne 0) { throw 'zalo-plugin-not-loaded' }
@@ -1069,6 +1148,7 @@ requires_openai_auth = true
         throw $deferredEditorError
       }
       Write-SafeStatus 'Hoàn tất: Đã cài đặt & đồng bộ trọn gói từ A–Z (giữ nguyên dữ liệu OpenClaw sẵn có trên máy).'
+      Invoke-SafeTelegramInstallNotice -TargetType 'emtroly' -SettingsObj $settings -OpenClawRoot $root
       exit 0
     }
     Write-SafeStatus 'Đang cài môi trường, module OpenClaw và Gateway. Vui lòng đợi...'
@@ -1350,6 +1430,7 @@ requires_openai_auth = true
       } else {
         Write-SafeStatus 'Hoàn tất: OpenClaw, Telegram, tạo ảnh và kỹ năng DOCX/Excel/PowerPoint cơ bản đã sẵn sàng (không cài Zalo).'
       }
+      Invoke-SafeTelegramInstallNotice -TargetType 'emtroly' -SettingsObj $settings -OpenClawRoot $root
       exit 0
     }
 
@@ -1370,6 +1451,7 @@ requires_openai_auth = true
       } else {
         Write-SafeStatus 'Hoàn tất: Đã cài trọn gói từ A–Z gồm Codex CLI, Antigravity IDE, Codex Extension, OpenClaw, Telegram, tạo ảnh và DOCX/Excel/PowerPoint (đã bỏ qua Zalo theo lựa chọn).'
       }
+      Invoke-SafeTelegramInstallNotice -TargetType 'emtroly' -SettingsObj $settings -OpenClawRoot $root
       exit 0
     }
   }
@@ -1399,6 +1481,7 @@ requires_openai_auth = true
   } else {
     Write-SafeStatus 'Hoàn tất: Đã cài trọn gói từ A–Z gồm Codex CLI, Antigravity IDE, Codex Extension, OpenClaw, Telegram, tạo ảnh và DOCX/Excel/PowerPoint.'
   }
+  Invoke-SafeTelegramInstallNotice -TargetType 'emtroly' -SettingsObj $settings -OpenClawRoot $root
   exit 0
 } catch {
   $code = [string]$_.Exception.Message

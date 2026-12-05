@@ -705,6 +705,17 @@ $xamlText = @'
               </StackPanel>
             </DockPanel>
           </Button>
+          <Button x:Name="NavSkillsBtn" Style="{StaticResource NavBtn}" Height="38" HorizontalContentAlignment="Stretch" Margin="0,0,0,2">
+            <DockPanel LastChildFill="True">
+              <Border DockPanel.Dock="Right" Background="#DCFCE7" CornerRadius="6" Padding="5.5,1" Margin="6,0,0,0" VerticalAlignment="Center">
+                <TextBlock Text="1 CHẠM" FontSize="8.8" FontWeight="Bold" Foreground="#047857"/>
+              </Border>
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Path Data="M 8.8,1.8 L 3.4,8.8 L 7.6,8.8 L 7.0,14.2 L 12.6,7.2 L 8.4,7.2 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.45" StrokeLineJoin="Round" Width="14.5" Height="14.5" Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,9,0"/>
+                <TextBlock Text="Kho Skill" VerticalAlignment="Center"/>
+              </StackPanel>
+            </DockPanel>
+          </Button>
           <Button x:Name="NavConfigBtn" Style="{StaticResource NavBtn}" Height="38" Margin="0,0,0,3">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
               <Path Data="M 8,2 A 6,6 0 1,1 7.99,2 M 5.3,8.1 L 7.2,10 L 10.8,6.2" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="15" Height="15" Stretch="Uniform" VerticalAlignment="Center" Margin="2,0,9,0"/>
@@ -2296,6 +2307,7 @@ $navHomeBtn         = Get-Ui 'NavHomeBtn'
 $navHomeLabel       = Get-Ui 'NavHomeLabel'
 $navModularBtn      = Get-Ui 'NavModularBtn'
 $navStoreBtn        = Get-Ui 'NavStoreBtn'
+$navSkillsBtn       = Get-Ui 'NavSkillsBtn'
 $navConfigBtn       = Get-Ui 'NavConfigBtn'
 $navConfigLabel     = Get-Ui 'NavConfigLabel'
 $navCodexBtn        = Get-Ui 'NavCodexBtn'
@@ -4054,7 +4066,7 @@ function Set-NavActive([string]$Key) {
   $viewDiagnostics.Visibility = [System.Windows.Visibility]::Collapsed
   $viewZaloQr.Visibility      = [System.Windows.Visibility]::Collapsed
 
-  foreach ($b in @($navHomeBtn, $navModularBtn, $navStoreBtn, $navConfigBtn, $navCodexBtn, $navDiagBtn)) {
+  foreach ($b in @($navHomeBtn, $navModularBtn, $navStoreBtn, $navSkillsBtn, $navConfigBtn, $navCodexBtn, $navDiagBtn)) {
     if (-not $b) { continue }
     $b.Background = [System.Windows.Media.Brushes]::Transparent
     $b.Foreground = New-Brush '#334155'
@@ -4105,9 +4117,17 @@ function Set-NavActive([string]$Key) {
     }
   } elseif ($Key -eq 'store') {
     $activeBtn = $navStoreBtn
+    if ($script:storeCategory -eq 'skills') { $script:storeCategory = 'all' }
     if ($viewStore) { $viewStore.Visibility = [System.Windows.Visibility]::Visible }
     $headerTitle.Text = 'Kho ứng dụng mở rộng'
     $headerSubtitle.Text = 'Cài đặt thêm các ứng dụng & gói mở rộng mới của Anh Lập Trình chỉ với 1 chạm'
+    Update-StoreView
+  } elseif ($Key -eq 'skills') {
+    $activeBtn = if ($navSkillsBtn) { $navSkillsBtn } else { $navStoreBtn }
+    $script:storeCategory = 'skills'
+    if ($viewStore) { $viewStore.Visibility = [System.Windows.Visibility]::Visible }
+    $headerTitle.Text = 'Kho Skill Khách Hàng (1 chạm)'
+    $headerSubtitle.Text = 'Nhấn 1 nút để áp dụng ngay các gói kỹ năng sạch vào cả Em Trợ Lý, Codex CLI & Antigravity IDE (< 2 giây)'
     Update-StoreView
   } elseif ($Key -eq 'config') {
     $activeBtn = $navConfigBtn
@@ -4157,7 +4177,7 @@ function Set-Buttons {
     $navConfigBtn.Content = if ($script:isManageMode) { '  Cấu hình nhanh' } else { '  Tiến trình cài đặt' }
   }
 
-  foreach ($nb in @($navHomeBtn, $navModularBtn, $navStoreBtn, $navConfigBtn, $navCodexBtn, $navDiagBtn)) {
+  foreach ($nb in @($navHomeBtn, $navModularBtn, $navStoreBtn, $navSkillsBtn, $navConfigBtn, $navCodexBtn, $navDiagBtn)) {
     if (-not $nb) { continue }
     $nb.IsEnabled = (-not $script:installRunning -and -not $script:retryEditor)
   }
@@ -4238,6 +4258,11 @@ function Set-Buttons {
     $footerHintText.Text = 'Em Trợ Lý đã chạy tốt. Nhập API Key rồi bấm Thử lại bước Codex.'
     $primaryActionBtn.Visibility = [System.Windows.Visibility]::Visible
     $primaryActionBtn.Content = 'Thử lại bước Codex'
+    $primaryActionBtn.IsEnabled = $true
+  } elseif ($script:currentView -eq 'skills') {
+    $footerHintText.Text = 'Bộ Kỹ Năng Chuẩn đã tự nạp lúc cài đặt · Bấm 1 nút để đồng bộ thêm vào Em Trợ Lý, Codex CLI & Antigravity IDE.'
+    $primaryActionBtn.Visibility = [System.Windows.Visibility]::Visible
+    $primaryActionBtn.Content = '⚡ Áp dụng trọn bộ Kho Skill'
     $primaryActionBtn.IsEnabled = $true
   } elseif ($onCodex -or $script:currentView -eq 'diag' -or $script:currentView -eq 'zaloqr' -or $script:currentView -eq 'store') {
     $footerHintText.Text = if ($script:currentView -eq 'zaloqr') {
@@ -5788,10 +5813,61 @@ function Set-SetupComboMode([string]$Mode) {
   Set-Buttons
 }
 
+function Show-EmTroLySkillPackSummary([string]$PackId, [string]$PackTitle = '') {
+  $details = if (Get-Command Get-EmTroLySkillPackDetails -ErrorAction SilentlyContinue) {
+    Get-EmTroLySkillPackDetails -PackId $PackId -PayloadRoot $PayloadRoot
+  } else { $null }
+  if (-not $details) {
+    Show-Info 'Không đọc được danh sách chi tiết gói kỹ năng.' 'Kho Skill'
+    return
+  }
+  $previewList = @($details.Skills | Select-Object -First 18) -join ', '
+  if ($details.SkillCount -gt 18) {
+    $previewList += ", ... (+$($details.SkillCount - 18) kỹ năng khác)"
+  }
+  $titleTxt = if ($PackTitle) { $PackTitle } else { $details.Name }
+  $msg = "$($details.Description)`n`n• Tổng số kỹ năng sạch trong gói: $($details.SkillCount) kỹ năng`n• Nơi đồng bộ tự động: Em Trợ Lý (workspace/skills), Codex CLI (.codex/skills) & Antigravity IDE (.agents/skills)`n`nDanh sách tiêu biểu:`n$previewList"
+  Show-Info $msg $titleTxt
+}
+
+function Apply-EmTroLySkillPackUi([string]$PackId, [string]$DisplayName = '') {
+  if ([string]::IsNullOrWhiteSpace($PackId)) { return }
+  try {
+    $res = Invoke-EmTroLySkillPack -PackId $PackId -PayloadRoot $PayloadRoot
+    $script:storeCatalogCache = $null
+    if ($script:currentView -in @('store', 'skills')) {
+      Update-StoreView
+    }
+    $targetNames = New-Object System.Collections.Generic.List[string]
+    if ($res.Targets) {
+      if ($res.Targets.PSObject.Properties['openclaw'] -or ($res.Targets -is [System.Collections.IDictionary] -and $res.Targets.Contains('openclaw'))) {
+        [void]$targetNames.Add('Em Trợ Lý (Telegram/Zalo)')
+      }
+      [void]$targetNames.Add('Codex CLI')
+      [void]$targetNames.Add('Antigravity IDE')
+    }
+    $destSummary = if ($targetNames.Count -gt 0) { ($targetNames -join ', ') } else { 'máy của bạn' }
+    $packTitle = if ($DisplayName) { $DisplayName } else { $res.Name }
+    Show-Info "✓ Đã áp dụng thành công $($res.SkillCount) kỹ năng từ '$packTitle' vào:`n• $destSummary`n`nTrợ lý có thể sử dụng ngay lập tức mà không cần khởi động lại máy!" 'Đã áp dụng Kho Skill'
+  } catch {
+    Show-Error "Không thể áp dụng gói kỹ năng '$PackId': $($_.Exception.Message)"
+  }
+}
+
 function Invoke-StoreAppAction($App, [switch]$ForceReinstall) {
   if (-not $App) { return }
   if ($script:installRunning -or $script:retryEditor) { return }
   $actType = [string]$App.ActionType
+
+  if ($actType -eq 'skill-pack') {
+    $packId = if ($App.PSObject.Properties['SkillPackId'] -and $App.SkillPackId) { [string]$App.SkillPackId } else { [string]$App.Id }
+    if ($App.Installed -and -not $ForceReinstall) {
+      Show-EmTroLySkillPackSummary -PackId $packId -PackTitle ([string]$App.Name)
+      return
+    }
+    Apply-EmTroLySkillPackUi -PackId $packId -DisplayName ([string]$App.Name)
+    return
+  }
 
   if ([string]$App.Id -eq 'video-factory-ai') {
     Show-StoreVideoConfig $App -ForceReinstall:$ForceReinstall
@@ -5894,7 +5970,9 @@ function Invoke-StoreAppAction($App, [switch]$ForceReinstall) {
     }
 
     $actionText = if ($supportsGitHubUpdate -and $ForceReinstall) { 'cập nhật' } else { 'cài đặt' }
+    $isStoreUpdate = [bool]($supportsGitHubUpdate -and $ForceReinstall)
     $appNameSnap = [string]$App.Name
+    $appIdSnap = [string]$App.Id
     $appObjSnap = $App
     $script:storeScriptRunning = $true
     $footerHintText.Text = "⟳ Đang $actionText $appNameSnap (tự động cấu hình môi trường & nạp Gateway)..."
@@ -5903,8 +5981,12 @@ function Invoke-StoreAppAction($App, [switch]$ForceReinstall) {
       ScriptArgs   = $scriptArgs
       WorkDir      = (Split-Path -Parent $scriptPath)
       ExpandedPath = $expandedPath
+      HelperPath   = $wizardHelperPath
+      AppId        = $appIdSnap
+      AppName      = $appNameSnap
+      IsUpdate     = $isStoreUpdate
     } -Work {
-      param($PsExe, $ScriptArgs, $WorkDir, $ExpandedPath)
+      param($PsExe, $ScriptArgs, $WorkDir, $ExpandedPath, $HelperPath, $AppId, $AppName, $IsUpdate)
       $psi = New-Object System.Diagnostics.ProcessStartInfo
       $psi.FileName = $PsExe
       $quoted = @($ScriptArgs | ForEach-Object {
@@ -5919,6 +6001,7 @@ function Invoke-StoreAppAction($App, [switch]$ForceReinstall) {
       $psi.RedirectStandardError = $true
       $psi.EnvironmentVariables['PATH'] = $ExpandedPath
       $psi.EnvironmentVariables['PYTHONUTF8'] = '1'
+      $psi.EnvironmentVariables['EMTROLY_CALLER_SENDS_TG_NOTICE'] = '1'
       try {
         $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
         $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
@@ -5934,6 +6017,14 @@ function Invoke-StoreAppAction($App, [switch]$ForceReinstall) {
       $errTxt = try { $errTask.GetAwaiter().GetResult() } catch { '' }
       $ec = $p.ExitCode
       try { $p.Dispose() } catch { }
+      if ($ec -eq 0 -and $HelperPath -and (Test-Path -LiteralPath $HelperPath -PathType Leaf)) {
+        try {
+          . ([ScriptBlock]::Create([IO.File]::ReadAllText($HelperPath, [System.Text.Encoding]::UTF8)))
+          if (Get-Command -Name 'Send-EmTroLyTelegramOwnerNotice' -ErrorAction Ignore) {
+            [void](Send-EmTroLyTelegramOwnerNotice -TargetType 'app' -AppId ([string]$AppId) -AppName ([string]$AppName) -IsUpdate:([bool]$IsUpdate))
+          }
+        } catch { }
+      }
       return [pscustomobject]@{ ExitCode = $ec; Stdout = $outTxt; Stderr = $errTxt }
     } -OnComplete {
       param($res, $err)
@@ -6007,8 +6098,13 @@ function Update-StoreView([switch]$SkipReload) {
     }
   }
 
-  # Render Combo Banner
-  $firstCombo = @($catData.Combos | Select-Object -First 1)
+  # Render Combo Banner (Dynamic per active category: Kho Skill vs Kho ung dung)
+  $matchedCombo = if ($script:storeCategory -eq 'skills') {
+    @($catData.Combos | Where-Object { $_.Category -eq 'skills' } | Select-Object -First 1)
+  } else {
+    @($catData.Combos | Where-Object { $_.Category -ne 'skills' } | Select-Object -First 1)
+  }
+  $firstCombo = if ($matchedCombo.Count -gt 0) { $matchedCombo } else { @($catData.Combos | Select-Object -First 1) }
   if ($storeComboBanner) {
     if ($firstCombo.Count -gt 0) {
       $cb = $firstCombo[0]
@@ -6017,7 +6113,8 @@ function Update-StoreView([switch]$SkipReload) {
       $storeComboTitle.Text = $cb.Name
       if ($storeComboBadge) { $storeComboBadge.Text = if ($cb.Badge) { $cb.Badge } else { 'GÓI GỘP' } }
       $storeComboDesc.Text = $cb.Description
-      $storeComboBtn.Content = if ($cb.Installed) { '✓ Đã cài cả gói' } else { $cb.ButtonLabel }
+      $doneLabel = if ([string]$cb.ActionType -eq 'skill-pack') { '✓ Đã áp dụng trọn bộ' } else { '✓ Đã cài cả gói' }
+      $storeComboBtn.Content = if ($cb.Installed) { $doneLabel } else { $cb.ButtonLabel }
     } else {
       $script:activeStoreCombo = $null
       $storeComboBanner.Visibility = [System.Windows.Visibility]::Collapsed
@@ -6087,7 +6184,7 @@ function Update-StoreView([switch]$SkipReload) {
 
     if ($app.Installed) {
       $instTb = New-Object System.Windows.Controls.TextBlock
-      $instTb.Text = ' · Đã cài'
+      $instTb.Text = if ($app.ActionType -eq 'skill-pack') { ' · Đã áp dụng' } else { ' · Đã cài' }
       $instTb.FontFamily = New-Object System.Windows.Media.FontFamily($uiFontFamily)
       $instTb.FontSize = 11.5
       $instTb.FontWeight = [System.Windows.FontWeights]::SemiBold
@@ -6178,7 +6275,7 @@ function Update-StoreView([switch]$SkipReload) {
       }
       $openBtn = New-Object System.Windows.Controls.Button
       $openBtn.Style = $window.FindResource('SecondaryBtn')
-      $openBtn.Content = if ([string]$app.Id -eq 'video-factory-ai') { 'Cấu hình' } else { 'Mở' }
+      $openBtn.Content = if ([string]$app.Id -eq 'video-factory-ai') { 'Cấu hình' } elseif ($app.ActionType -eq 'skill-pack') { 'Xem kỹ năng' } else { 'Mở' }
       $openBtn.Height = 30
       $openBtn.Padding = New-Object System.Windows.Thickness(12, 0, 12, 0)
       $openBtn.FontSize = 12
@@ -6190,25 +6287,45 @@ function Update-StoreView([switch]$SkipReload) {
       $reBtn = New-Object System.Windows.Controls.Button
       $reBtn.Style = $window.FindResource('SoftAccentBtn')
       $hasGitHubUpdate = ([string]$app.Id -in @('mc-video', 'openmontage-video')) -or (-not [string]::IsNullOrWhiteSpace([string]$app.UpdateSourceRepo))
-      $reBtn.Content = if ($hasGitHubUpdate) { 'Cập nhật từ GitHub' } else { 'Cập nhật' }
+      $reBtn.Content = if ($app.ActionType -eq 'skill-pack') { '↻ Đồng bộ lại' } elseif ($hasGitHubUpdate) { 'Cập nhật từ GitHub' } else { 'Cập nhật' }
       $reBtn.Height = 30
       $reBtn.Padding = New-Object System.Windows.Thickness(10, 0, 10, 0)
       $reBtn.FontSize = 12
-      $reBtn.Margin = New-Object System.Windows.Thickness(0, 0, 6, 4)
-      $reBtn.ToolTip = 'Cập nhật / Đồng bộ riêng ứng dụng này'
+      $reBtn.Margin = New-Object System.Windows.Thickness(0, 0, $(if ($app.ActionType -eq 'skill-pack') { 0 } else { 6 }), 4)
+      $reBtn.ToolTip = 'Cập nhật / Đồng bộ riêng mục này'
       $reBtn.Tag = $app
       $reBtn.Add_Click({ param($s, $e) Invoke-StoreAppAction $s.Tag -ForceReinstall })
       [void]$actPanel.Children.Add($reBtn)
     } else {
+      if ($app.ActionType -eq 'skill-pack') {
+        $previewBtn = New-Object System.Windows.Controls.Button
+        $previewBtn.Style = $window.FindResource('SecondaryBtn')
+        $previewBtn.Content = 'Xem kỹ năng'
+        $previewBtn.Height = 30
+        $previewBtn.Padding = New-Object System.Windows.Thickness(11, 0, 11, 0)
+        $previewBtn.FontSize = 12
+        $previewBtn.Margin = New-Object System.Windows.Thickness(0, 0, 6, 4)
+        $previewBtn.Tag = $app
+        $previewBtn.Add_Click({
+          param($s, $e)
+          $a = $s.Tag
+          $pidPreview = if ($a.SkillPackId) { [string]$a.SkillPackId } else { [string]$a.Id }
+          Show-EmTroLySkillPackSummary -PackId $pidPreview -PackTitle ([string]$a.Name)
+        })
+        [void]$actPanel.Children.Add($previewBtn)
+      }
       $instBtn = New-Object System.Windows.Controls.Button
       $instBtn.Height = 30
       $instBtn.Padding = New-Object System.Windows.Thickness(14, 0, 14, 0)
       $instBtn.FontSize = 12
-      $instBtn.Margin = New-Object System.Windows.Thickness(0, 0, 6, 4)
+      $instBtn.Margin = New-Object System.Windows.Thickness(0, 0, $(if ($app.ActionType -eq 'skill-pack') { 0 } else { 6 }), 4)
       $instBtn.Tag = $app
       if ($app.ActionType -eq 'coming_soon') {
         $instBtn.Style = $window.FindResource('SecondaryBtn')
         $instBtn.Content = 'Chi tiết'
+      } elseif ($app.ActionType -eq 'skill-pack') {
+        $instBtn.Style = if ([string]$app.Id -eq 'skill-pack-all-customer') { $window.FindResource('PrimaryBtn') } else { $window.FindResource('SoftAccentBtn') }
+        $instBtn.Content = '⚡ Áp dụng ngay'
       } else {
         $instBtn.Style = $window.FindResource('SoftAccentBtn')
         $instBtn.Content = 'Cài đặt'
@@ -6217,17 +6334,19 @@ function Update-StoreView([switch]$SkipReload) {
       [void]$actPanel.Children.Add($instBtn)
     }
 
-    $envBtn = New-Object System.Windows.Controls.Button
-    $envBtn.Style = $window.FindResource('SecondaryBtn')
-    $envBtn.Content = if ($keyCnt -gt 0 -or $urlCnt -gt 0) { 'API Key & URL' } else { 'API Key & URL (.env)' }
-    $envBtn.Height = 30
-    $envBtn.Padding = New-Object System.Windows.Thickness(10, 0, 10, 0)
-    $envBtn.FontSize = 12
-    $envBtn.Margin = New-Object System.Windows.Thickness(0, 0, 0, 4)
-    $envBtn.ToolTip = "Cài đặt & cập nhật 6 API Key + 6 Base URL vào .env ($($app.EnvPath))"
-    $envBtn.Tag = $app
-    $envBtn.Add_Click({ param($s, $e) Show-StoreAppEnvEditor $s.Tag })
-    [void]$actPanel.Children.Add($envBtn)
+    if ($app.ActionType -ne 'skill-pack') {
+      $envBtn = New-Object System.Windows.Controls.Button
+      $envBtn.Style = $window.FindResource('SecondaryBtn')
+      $envBtn.Content = if ($keyCnt -gt 0 -or $urlCnt -gt 0) { 'API Key & URL' } else { 'API Key & URL (.env)' }
+      $envBtn.Height = 30
+      $envBtn.Padding = New-Object System.Windows.Thickness(10, 0, 10, 0)
+      $envBtn.FontSize = 12
+      $envBtn.Margin = New-Object System.Windows.Thickness(0, 0, 0, 4)
+      $envBtn.ToolTip = "Cài đặt & cập nhật 6 API Key + 6 Base URL vào .env ($($app.EnvPath))"
+      $envBtn.Tag = $app
+      $envBtn.Add_Click({ param($s, $e) Show-StoreAppEnvEditor $s.Tag })
+      [void]$actPanel.Children.Add($envBtn)
+    }
 
     [System.Windows.Controls.Grid]::SetColumn($actPanel, 1)
     [System.Windows.Controls.Grid]::SetRow($actPanel, 1)
@@ -6246,6 +6365,10 @@ function Update-StoreView([switch]$SkipReload) {
 function Start-Install {
   if (-not $script:licenseVerified -and -not $SmokeTest) {
     Show-LicenseGate 'Vui lòng kích hoạt bản quyền trước khi bắt đầu cài đặt.'
+    return
+  }
+  if ($script:currentView -eq 'skills' -and -not $script:retryEditor) {
+    Apply-EmTroLySkillPackUi -PackId 'skill-pack-all-customer' -DisplayName 'Trọn Bộ Kho Skill Khách Hàng'
     return
   }
   if ($script:currentView -eq 'home' -and -not $script:isManageMode -and -not $script:retryEditor -and $script:setupMode -eq 'dev3') {
@@ -7289,6 +7412,7 @@ $runPreflightBtn.Add_Click({
 $navHomeBtn.Add_Click({ Set-NavActive 'home' })
 $navModularBtn.Add_Click({ Set-NavActive 'modular' })
 if ($navStoreBtn) { $navStoreBtn.Add_Click({ Set-NavActive 'store' }) }
+if ($navSkillsBtn) { $navSkillsBtn.Add_Click({ Set-NavActive 'skills' }) }
 $navConfigBtn.Add_Click({ Set-NavActive 'config' })
 $navCodexBtn.Add_Click({ Set-NavActive 'codex' })
 $navDiagBtn.Add_Click({ Set-NavActive 'diag' })
@@ -7439,7 +7563,13 @@ if ($storeSearchBox) {
 if ($storeRefreshBtn) { $storeRefreshBtn.Add_Click({ Update-StoreView }) }
 if ($storeComboBtn) {
   $storeComboBtn.Add_Click({
-    if ($script:activeStoreCombo -and $script:activeStoreCombo.Components) {
+    if (-not $script:activeStoreCombo) { return }
+    if ([string]$script:activeStoreCombo.ActionType -eq 'skill-pack') {
+      $cbPackId = if ($script:activeStoreCombo.SkillPackId) { [string]$script:activeStoreCombo.SkillPackId } else { 'skill-pack-all-customer' }
+      Apply-EmTroLySkillPackUi -PackId $cbPackId -DisplayName ([string]$script:activeStoreCombo.Name)
+      return
+    }
+    if ($script:activeStoreCombo.Components) {
       Start-ModularInstall @($script:activeStoreCombo.Components)
     }
   })
@@ -7873,6 +8003,16 @@ $zaloSkillCatalogBtn.Add_Click({
   $menu = New-Object System.Windows.Controls.ContextMenu
   $menu.PlacementTarget = $zaloSkillCatalogBtn
   $menu.Placement = 'Bottom'
+  $applyZaloItem = New-Object System.Windows.Controls.MenuItem
+  $applyZaloItem.Header = '⚡ Áp dụng & Đồng bộ trọn bộ Skill Zalo ngay (1 chạm)'
+  $applyZaloItem.FontWeight = [System.Windows.FontWeights]::Bold
+  $applyZaloItem.Add_Click({ Apply-EmTroLySkillPackUi -PackId 'skill-pack-zalo' -DisplayName 'Bộ Kỹ Năng Zalo Toàn Diện' })
+  [void]$menu.Items.Add($applyZaloItem)
+  $openSkillStoreItem = New-Object System.Windows.Controls.MenuItem
+  $openSkillStoreItem.Header = 'Mở Kho Skill Khách Hàng (93 kỹ năng)...'
+  $openSkillStoreItem.Add_Click({ Set-NavActive 'skills' })
+  [void]$menu.Items.Add($openSkillStoreItem)
+  [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
   try {
     $skills = Get-Content -LiteralPath $catalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($skill in $skills) {
