@@ -59,12 +59,10 @@ function Get-EmTroLyInstalledState {
   $hasInstallingMarker = ($installingMarker -and (Test-Path -LiteralPath $installingMarker -PathType Leaf))
   $hasNativeConfig = ($defaultCfg -and (Test-Path -LiteralPath $defaultCfg -PathType Leaf) -and (-not $hasInstallingMarker))
   $assumed = $false
-  if (-not $hasInstallingMarker) {
-    if (Get-Command -Name 'Test-EmTroLyAssumedInstalled' -ErrorAction Ignore) {
-      $assumed = [bool](Test-EmTroLyAssumedInstalled)
-    } elseif ($env:LOCALAPPDATA) {
-      $assumed = Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'AnhLapTrinh\EmTroLy\assumed-installed.json') -PathType Leaf
-    }
+  if (Get-Command -Name 'Test-EmTroLyAssumedInstalled' -ErrorAction Ignore) {
+    $assumed = [bool](Test-EmTroLyAssumedInstalled)
+  } elseif ($env:LOCALAPPDATA) {
+    $assumed = Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'AnhLapTrinh\EmTroLy\assumed-installed.json') -PathType Leaf
   }
 
   $codexInfo = if (Get-Command -Name 'Find-EmTroLyCodexCli' -ErrorAction Ignore) {
