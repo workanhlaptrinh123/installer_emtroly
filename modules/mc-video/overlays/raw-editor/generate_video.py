@@ -233,17 +233,40 @@ class Settings:
     python: Path
 
 
+def _ditto_python(runtime: Path) -> Path:
+    return runtime / "ditto-env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
 def has_ditto_runtime(runtime: Path) -> bool:
-    python = runtime / "ditto-env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    python = _ditto_python(runtime)
     ditto = runtime / "ditto"
-    return all(
-        f.is_file()
-        for f in (
-            python,
-            ditto / "inference.py",
-            ditto / "checkpoints/ditto_cfg/v0.4_hubert_cfg_pytorch.pkl",
-        )
+    cfg = ditto / "checkpoints/ditto_cfg/v0.4_hubert_cfg_pytorch.pkl"
+    hubert = ditto / "checkpoints/ditto_pytorch/aux_models/hubert_streaming_fix_kv.onnx"
+    decoder = ditto / "checkpoints/ditto_pytorch/models/decoder.pth"
+    return (
+        python.is_file()
+        and (ditto / "inference.py").is_file()
+        and cfg.is_file()
+        and cfg.stat().st_size >= 8192
+        and hubert.is_file()
+        and hubert.stat().st_size >= 1_000_000_000
+        and decoder.is_file()
+        and decoder.stat().st_size >= 100_000_000
     )
+
+
+def ensure_ditto_ready(runtime: Path) -> Path:
+    """Auto-install Ditto lip-sync runtime if absent so AI presenter videos always lip-sync."""
+    if has_ditto_runtime(runtime):
+        return _ditto_python(runtime)
+    if os.environ.get("PBAI_SKIP_AUTO_DITTO", "").strip() == "1":
+        return Path(sys.executable)
+    try:
+        import install_ditto_runtime
+        install_ditto_runtime.ensure_ditto_runtime(runtime, raw_editor=edit.HERE)
+    except Exception as exc:
+        print(f"[Ditto] Tự động cài đặt Ditto gặp lỗi: {exc}", file=sys.stderr, flush=True)
+    return _ditto_python(runtime) if has_ditto_runtime(runtime) else Path(sys.executable)
 
 
 def _render_cinematic_presenter_fallback(
@@ -957,6 +980,9 @@ def build(destination, config, clip, progress, *, storyboard=None, extra_clips=N
         cuts, seconds = timing["cuts"], timing["seconds"]
         progress("animate")
         raw = work/"animated.mp4"
+        if not has_ditto_runtime(runtime):
+            python = ensure_ditto_ready(runtime)
+            ditto = runtime/"ditto"
         if has_ditto_runtime(runtime):
             # Ditto is the slowest local stage. Reuse the exact same animation
             # when the portrait and generated voice are unchanged. The model

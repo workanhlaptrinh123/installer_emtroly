@@ -233,6 +233,46 @@ def run(command: list[str], cwd: Path | None = None, timeout: int = 900) -> None
         print(result.stdout.strip()[-1200:], flush=True)
 
 
+def run_streaming(command: list[str], cwd: Path | None = None, timeout: int = 3600) -> str:
+    print("$ " + " ".join(command), flush=True)
+    proc = subprocess.Popen(
+        command,
+        cwd=str(cwd) if cwd else None,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    tail: list[str] = []
+    deadline = __import__("time").monotonic() + timeout
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            clean = line.rstrip("\r\n")
+            if clean:
+                print(clean, flush=True)
+                tail.append(clean)
+                if len(tail) > 60:
+                    tail.pop(0)
+            if __import__("time").monotonic() > deadline:
+                proc.kill()
+                raise RuntimeError(f"Quá thời gian chờ ({timeout}s) khi cài đặt bộ khẩu hình Ditto.")
+        rc = proc.wait(timeout=max(5, int(deadline - __import__("time").monotonic())))
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        raise
+    joined = "\n".join(tail)
+    if rc != 0:
+        raise RuntimeError(f"Cài đặt bộ khẩu hình Ditto thất bại (mã {rc}): {joined[-1200:]}")
+    return joined
+
+
 def source_dir_from_local_override() -> Path | None:
     raw = os.environ.get("MC_VIDEO_SOURCE_DIR", "").strip()
     if not raw:
@@ -469,6 +509,63 @@ def install_dependencies(raw_editor: Path) -> None:
             )
         except Exception as exc:
             print(f"[Lưu ý] Sẽ tải model giọng Piper Quang Huy ở lần dựng đầu tiên ({exc}).", flush=True)
+    if os.environ.get("MC_VIDEO_SKIP_DITTO", "").strip() != "1":
+        ditto_installer = raw_editor / "install_ditto_runtime.py"
+        if not ditto_installer.is_file():
+            raise RuntimeError(f"Không tìm thấy bộ cài khẩu hình Ditto tại {ditto_installer}")
+        print("Đang cài đặt & kiểm định bắt buộc bộ máy khẩu hình Ditto (ditto-env + inference.py + checkpoints)...", flush=True)
+        run_streaming(
+            [str(python), "-X", "utf8", str(ditto_installer), "--raw-editor", str(raw_editor)],
+            cwd=raw_editor,
+            timeout=3600,
+        )
+
+
+def _is_ditto_ready_on_target(target: Path) -> bool:
+    if os.environ.get("MC_VIDEO_SKIP_DEPENDENCIES", "").strip() == "1" or os.environ.get("MC_VIDEO_SKIP_DITTO", "").strip() == "1":
+        return (target / "ditto-ready.json").is_file()
+    if not (target / "ditto-ready.json").is_file():
+        return False
+    raw_editor = target / "raw-editor"
+    py = raw_editor / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    checker = raw_editor / "install_ditto_runtime.py"
+    if not py.is_file() or not checker.is_file():
+        return False
+    try:
+        res = subprocess.run(
+            [str(py), "-X", "utf8", str(checker), "--raw-editor", str(raw_editor), "--check-only"],
+            cwd=str(raw_editor),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=60,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return res.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _write_app_ditto_ready_marker(target: Path) -> None:
+    raw_editor = target / "raw-editor"
+    payload: dict = {
+        "product": "mc-video",
+        "ditto_ready": True,
+    }
+    candidates = [raw_editor / "models" / "presenter-runtime" / "ditto-ready.json"]
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app:
+        candidates.append(Path(local_app) / "PhongBanAI" / "presenter-runtime" / "ditto-ready.json")
+    for cand in candidates:
+        if cand.is_file():
+            try:
+                payload.update(json.loads(cand.read_text(encoding="utf-8")))
+                break
+            except Exception:
+                pass
+    (target / "ditto-ready.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
 
 
 def find_openclaw_config() -> Path:
@@ -632,21 +729,24 @@ def main() -> int:
     parser.add_argument("--update", action="store_true", help="Tìm và cài release MC Video mới nhất từ GitHub")
     args = parser.parse_args()
     lock = read_lock()
+    target = app_root()
     if args.update:
         latest = fetch_latest_release(lock)
-        current_path = app_root() / "mc-video.runtime.json"
+        current_path = target / "mc-video.runtime.json"
         current = {}
         if current_path.is_file():
             try:
                 current = json.loads(current_path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 current = {}
-        if _version_key(latest["version"]) <= _version_key(str(current.get("version") or "")):
-            print(f"MC Video đang ở bản mới nhất {current.get('version') or latest['version']}.", flush=True)
+        if _version_key(latest["version"]) <= _version_key(str(current.get("version") or "")) and _is_ditto_ready_on_target(target):
+            print(f"MC Video & bộ khẩu hình Ditto đang ở bản mới nhất {current.get('version') or latest['version']}.", flush=True)
             return 0
-        lock = latest
-        print(f"Đang cập nhật MC Video lên {lock['version']} từ {lock['source_repo']}...", flush=True)
-    target = app_root()
+        if _version_key(latest["version"]) > _version_key(str(current.get("version") or "")):
+            lock = latest
+            print(f"Đang cập nhật MC Video lên {lock['version']} từ {lock['source_repo']}...", flush=True)
+        else:
+            print("Phát hiện bộ khẩu hình Ditto chưa đầy đủ -> đang cài bổ sung Ditto cho MC Video...", flush=True)
     with tempfile.TemporaryDirectory(prefix="mc-video-install-") as temp:
         source = resolve_source(lock, Path(temp), allow_local_override=not args.update)
         source_manifest = {}
@@ -659,11 +759,13 @@ def main() -> int:
     raw_editor = target / "raw-editor"
     install_dependencies(raw_editor)
     merge_plugin_config(find_openclaw_config(), target, lock)
+    _write_app_ditto_ready_marker(target)
     (target / "mc-video.runtime.json").write_text(
         json.dumps(
             {
                 "product": "mc-video",
                 "version": lock["version"],
+                "ditto_ready": True,
                 "source_ref": source_manifest.get("source_commit") or lock.get("source_ref", ""),
                 "source_tag": lock.get("source_tag", ""),
                 "source_repo": lock.get("source_repo", ""),

@@ -1,7 +1,7 @@
 {
   "id": "mc-video",
-  "version": "0.2.0",
-  "description": "Video Người Dẫn AI (MC Video): trình dựng video quay thô, người dẫn AI khẩu hình và plugin OpenClaw chạy cục bộ",
+  "version": "0.3.0",
+  "description": "Video Người Dẫn AI (MC Video): trình dựng video quay thô, người dẫn AI khẩu hình Ditto tự động cài đặt và plugin OpenClaw chạy cục bộ",
   "tier": "optional",
   "requires": [],
   "conflicts": [],

@@ -1076,6 +1076,14 @@ requires_openai_auth = true
       if (Get-Command -Name 'Install-EmTroLyAppShortcut' -ErrorAction Ignore) {
         try { [void](Install-EmTroLyAppShortcut -PayloadRoot $PayloadRoot) } catch { }
       }
+      if (Get-Command -Name 'Invoke-EmTroLySkillPack' -ErrorAction Ignore) {
+        try {
+          [void](Invoke-EmTroLySkillPack -PackId 'customer-essential' -PayloadRoot $PayloadRoot -OpenClawRoot $root)
+          if ([bool]$settings.configure_zalo) {
+            [void](Invoke-EmTroLySkillPack -PackId 'skill-pack-zalo' -PayloadRoot $PayloadRoot -OpenClawRoot $root)
+          }
+        } catch { }
+      }
       if (-not [string]::IsNullOrWhiteSpace($deferredEditorError)) {
         $stage = 'editor'
         if ($deferredEditorTechDetail) { $lastTechnicalDetail = $deferredEditorTechDetail }
@@ -1136,6 +1144,14 @@ requires_openai_auth = true
       }
       if (Get-Command -Name 'Install-EmTroLyAppShortcut' -ErrorAction Ignore) {
         try { [void](Install-EmTroLyAppShortcut -PayloadRoot $PayloadRoot) } catch { }
+      }
+      if (Get-Command -Name 'Invoke-EmTroLySkillPack' -ErrorAction Ignore) {
+        try {
+          [void](Invoke-EmTroLySkillPack -PackId 'customer-essential' -PayloadRoot $PayloadRoot -OpenClawRoot $root)
+          if ([bool]$settings.configure_zalo) {
+            [void](Invoke-EmTroLySkillPack -PackId 'skill-pack-zalo' -PayloadRoot $PayloadRoot -OpenClawRoot $root)
+          }
+        } catch { }
       }
       $botReady = $true
       if (-not [string]::IsNullOrWhiteSpace($deferredEditorError)) {

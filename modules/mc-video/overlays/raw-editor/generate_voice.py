@@ -45,19 +45,39 @@ def cloud_voice(config, gender):
     return options
 
 
+def _has_complete_ditto(runtime: Path) -> bool:
+    py = runtime / "ditto-env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    ditto = runtime / "ditto"
+    cfg = ditto / "checkpoints/ditto_cfg/v0.4_hubert_cfg_pytorch.pkl"
+    hubert = ditto / "checkpoints/ditto_pytorch/aux_models/hubert_streaming_fix_kv.onnx"
+    decoder = ditto / "checkpoints/ditto_pytorch/models/decoder.pth"
+    return (
+        py.is_file()
+        and (ditto / "inference.py").is_file()
+        and cfg.is_file()
+        and cfg.stat().st_size >= 8192
+        and hubert.is_file()
+        and hubert.stat().st_size >= 1_000_000_000
+        and decoder.is_file()
+        and decoder.stat().st_size >= 100_000_000
+    )
+
+
 def presenter_runtime():
     settings = tts.load_env(edit.HERE / ".env")
     explicit = tts.env_value(settings, "PBAI_PRESENTER_RUNTIME")
     if explicit:
         return Path(explicit).expanduser().resolve()
+    portable = (edit.HERE / "models" / "presenter-runtime").resolve()
+    if _has_complete_ditto(portable):
+        return portable
     local_app = os.environ.get("LOCALAPPDATA", "").strip()
     if local_app:
-        legacy = Path(local_app) / "PhongBanAI" / "presenter-runtime"
-        if legacy.is_dir():
-            return legacy.resolve()
-    portable = edit.HERE / "models" / "presenter-runtime"
+        legacy = (Path(local_app) / "PhongBanAI" / "presenter-runtime").resolve()
+        if _has_complete_ditto(legacy):
+            return legacy
     portable.mkdir(parents=True, exist_ok=True)
-    return portable.resolve()
+    return portable
 
 
 def _shared_piper_dirs():
