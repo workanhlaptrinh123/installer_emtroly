@@ -286,9 +286,70 @@ function runGatewayCallAsync(cliEntry, env, method, params, timeoutMs = 20_000) 
   });
 }
 
+function promoteZaloSelfToFullOwner(root, zaloUid, accountId = "default") {
+  if (!zaloUid || !/^[1-9]\d{4,24}$/.test(String(zaloUid).trim())) return false;
+  const uid = String(zaloUid).trim();
+  const cfgPath = path.join(root, "openclaw.json");
+  if (!fs.existsSync(cfgPath)) return false;
+  try {
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+    const commands = (cfg.commands && typeof cfg.commands === "object") ? cfg.commands : (cfg.commands = {});
+    const ownerAllow = Array.isArray(commands.ownerAllowFrom) ? [...commands.ownerAllowFrom] : [];
+    const entry = `zalouser:${uid}`;
+    if (!ownerAllow.includes(entry)) ownerAllow.push(entry);
+    commands.ownerAllowFrom = ownerAllow;
+
+    const channels = (cfg.channels && typeof cfg.channels === "object") ? cfg.channels : (cfg.channels = {});
+    const zChan = (channels.zalouser && typeof channels.zalouser === "object") ? channels.zalouser : (channels.zalouser = { enabled: true });
+    for (const pol of [zChan, zChan.accounts?.[accountId]].filter((x) => x && typeof x === "object")) {
+      const al = Array.isArray(pol.allowFrom) ? [...pol.allowFrom] : [];
+      if (!al.some((x) => String(x) === uid)) al.push(uid);
+      pol.allowFrom = al;
+    }
+
+    const tools = (cfg.tools && typeof cfg.tools === "object") ? cfg.tools : (cfg.tools = {});
+    tools.profile = "full";
+    tools.fs = { ...(typeof tools.fs === "object" ? tools.fs : {}), workspaceOnly: false };
+    tools.exec = { ...(typeof tools.exec === "object" ? tools.exec : {}), host: "gateway", mode: "full", strictInlineEval: false };
+    const elevated = (tools.elevated && typeof tools.elevated === "object") ? tools.elevated : (tools.elevated = {});
+    elevated.enabled = true;
+    const elevAllow = (elevated.allowFrom && typeof elevated.allowFrom === "object") ? elevated.allowFrom : (elevated.allowFrom = {});
+    const elevZalo = Array.isArray(elevAllow.zalouser) ? [...elevAllow.zalouser] : [];
+    if (!elevZalo.some((x) => String(x) === uid)) elevZalo.push(uid);
+    elevAllow.zalouser = elevZalo;
+
+    const mainEntry = cfg.agents?.entries?.main;
+    if (mainEntry && typeof mainEntry === "object") {
+      const mTools = (mainEntry.tools && typeof mainEntry.tools === "object") ? mainEntry.tools : (mainEntry.tools = {});
+      mTools.profile = "full";
+      mTools.exec = { ...(typeof mTools.exec === "object" ? mTools.exec : {}), host: "gateway", mode: "full", strictInlineEval: false };
+      const tbs = (mTools.toolsBySender && typeof mTools.toolsBySender === "object") ? { ...mTools.toolsBySender } : {};
+      tbs[`id:${uid}`] = {};
+      tbs[`channel:zalouser:${uid}`] = {};
+      mTools.toolsBySender = tbs;
+    }
+
+    const tmp = `${cfgPath}.zalo-owner-${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(tmp, cfgPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function finishConnected(opts, cliEntry, childEnv, ownerId, tgToken, qrHandled, tgDeliveryState) {
   ensureZaloDmOpenForLegacyEmptyAllowlist(opts.root, opts.accountId);
   runGatewayCall(cliEntry, childEnv, "channels.start", { channel: "zalouser", accountId: opts.accountId }, 20_000);
+  try {
+    const statusProbe = runGatewayCall(cliEntry, childEnv, "channels.status", { probe: true, timeoutMs: 8000 }, 12_000);
+    const zu = statusProbe?.channels?.zalouser;
+    const acc = zu?.accounts?.[opts.accountId] ?? zu;
+    const detectedUid = String(acc?.probe?.user?.userId ?? zu?.probe?.user?.userId ?? acc?.self?.userId ?? "").trim();
+    if (/^[1-9]\d{4,24}$/.test(detectedUid)) {
+      promoteZaloSelfToFullOwner(opts.root, detectedUid, opts.accountId);
+    }
+  } catch {}
   writePersistentZaloStatus(opts.root, {
     gatewayHealthy: true,
     linked: true,

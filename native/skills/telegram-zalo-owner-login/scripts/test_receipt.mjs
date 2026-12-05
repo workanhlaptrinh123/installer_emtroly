@@ -9,14 +9,29 @@ import vm from "node:vm";
 const asset = process.env.OWNER_QR_ASSET ?? new URL("../assets/index.mjs", import.meta.url);
 const source = readFileSync(asset, "utf8");
 const ownerId = "123456789";
+const coOwnerId = "987654321";
+const zaloOwnerId = "84901234567";
 const receipt = { payload: { ok: true, chatId: ownerId, messageId: "synthetic-receipt" } };
 const suffix = "[state/agent-db] agent database clean-close receipt: synthetic";
 
-function fixture(output = JSON.stringify(receipt), outcomeCode = 0) {
+function fixture(output = JSON.stringify(receipt), outcomeCode = 0, customConfig = null) {
   const settings = { runtimeRoot: "/mock-state", runtimeHome: "/mock-home", pluginId: "telegram-zalo-owner-login",
     telegramAccount: "fixture", zaloAccount: "default", agentId: "main" };
   const files = new Map();
-  files.set("/mock-state/openclaw.json", JSON.stringify({ commands: { ownerAllowFrom: [ownerId] } }));
+  const cfgPath = path.join("/mock-state", "openclaw.json");
+  files.set(
+    cfgPath,
+    JSON.stringify(
+      customConfig ?? {
+        commands: { ownerAllowFrom: [`telegram:${ownerId}`, `telegram:${coOwnerId}`, `zalouser:${zaloOwnerId}`] },
+        channels: {
+          telegram: { defaultAccount: "fixture", accounts: { fixture: { enabled: true, allowFrom: [ownerId] } } },
+          zalouser: { enabled: true, accounts: { default: { enabled: true } } },
+        },
+        agents: { entries: { main: { tools: { toolsBySender: { "*": { deny: ["group:plugins", "group:runtime"] } } } } } },
+      },
+    ),
+  );
   const events = [];
   let clock = 100000;
   let deliveries = 0;
@@ -38,40 +53,47 @@ function fixture(output = JSON.stringify(receipt), outcomeCode = 0) {
   const parserStart = source.indexOf("function parseReceipt(");
   assert.ok(cliStart >= 0 && parserStart > cliStart);
   const body = (source.slice(0, cliStart) + "const cliProcess = fakeCliProcess;\n" + source.slice(parserStart))
-    .replace(/^import .*;\n/gm, "")
+    .replace(/^import .*;\r?\n/gm, "")
     .replace(/^const settings = .*;$/m, "const settings = fixtureSettings;")
     .replace(/export (?=(?:async )?function)/g, "")
     .replace("export default", "const plugin =");
-  const plugin = vm.runInNewContext(body + "\n({ parseReceipt, loginAndSendQr, plugin });", {
-    fixtureSettings: settings, path, os, Buffer, process: { pid: 101 }, randomUUID: () => "mock-lock",
-    Date: { now: () => clock },
-    mkdirSync() {}, chmodSync() {}, copyFileSync() {}, rmSync() {},
-    mkdtempSync: (prefix) => prefix + "mock",
-    lstatSync: () => ({ isSymbolicLink: () => false }),
-    statSync: () => ({ size: 40, mtimeMs: 100000 }),
-    writeFileSync: (destination, value) => files.set(destination, value),
-    readFileSync: (destination) => files.get(destination) ?? Buffer.concat([
-      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(32),
-    ]),
-    fakeCliProcess(argumentsList, options) {
-      if (argumentsList[0] === "channels") return login;
-      deliveries += 1;
-      deliveryTimeout = options.timeoutMs;
-      events.push("delivery");
-      return { done: Promise.resolve({ code: 0, output }) };
+  const plugin = vm.runInNewContext(
+    body +
+      "\n({ parseReceipt, loginAndSendQr, resolveAuthorizedTelegramOwner, resolveAuthorizedCrossChannelOwner, authorizedCommandContext, authorizedAnyOwnerCommandContext, applyFiveLayerOwnersToConfig, syncOwnerPermissionsFiveLayers, extractDirectPeerFromSessionKey, plugin });",
+    {
+      fixtureSettings: settings, path, os, Buffer, process: { pid: 101, platform: "linux", env: {} }, randomUUID: () => "mock-lock",
+      Date: Object.assign(function (...a) { return new globalThis.Date(...a); }, { now: () => clock }),
+      existsSync: () => false,
+      mkdirSync() {}, chmodSync() {}, copyFileSync() {}, rmSync() {},
+      renameSync: (src, dst) => { if (files.has(src)) { files.set(dst, files.get(src)); files.delete(src); } },
+      mkdtempSync: (prefix) => prefix + "mock",
+      lstatSync: () => ({ isSymbolicLink: () => false }),
+      statSync: () => ({ size: 40, mtimeMs: 100000 }),
+      writeFileSync: (destination, value) => files.set(destination, value),
+      readFileSync: (destination) => files.get(destination) ?? Buffer.concat([
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(32),
+      ]),
+      fakeCliProcess(argumentsList, options) {
+        if (argumentsList[0] === "channels") return login;
+        deliveries += 1;
+        deliveryTimeout = options.timeoutMs;
+        events.push("delivery");
+        return { done: Promise.resolve({ code: 0, output }) };
+      },
+      setTimeout(callback, delay) {
+        clock += delay;
+        events.push("wait");
+        if (clock >= 101000 && !login.closed) {
+          events.push("login-close");
+          login.closed = true;
+          finishLogin({ code: outcomeCode, output: "" });
+        }
+        queueMicrotask(callback);
+      },
     },
-    setTimeout(callback, delay) {
-      clock += delay;
-      events.push("wait");
-      if (clock >= 101000 && !login.closed) {
-        events.push("login-close");
-        login.closed = true;
-        finishLogin({ code: outcomeCode, output: "" });
-      }
-      queueMicrotask(callback);
-    },
-  }, { filename: String(asset), timeout: 1000 });
-  return { ...plugin, events, get deliveries() { return deliveries; }, get deliveryTimeout() { return deliveryTimeout; } };
+    { filename: String(asset), timeout: 1000 },
+  );
+  return { ...plugin, files, cfgPath, events, get deliveries() { return deliveries; }, get deliveryTimeout() { return deliveryTimeout; } };
 }
 
 for (const [name, output] of [
@@ -129,16 +151,113 @@ for (const outcomeCode of [0, 1]) {
   });
 }
 
-test("registration still exposes owner-gated tool and zaloqr command without invoking them", () => {
+test("registration exposes owner-gated QR + owner-grant tools and zaloqr/addowner commands", () => {
   const mock = fixture();
-  let tool;
-  let command;
-  mock.plugin.register({ registerTool(value) { tool = value; }, registerCommand(value) { command = value; } });
-  assert.equal(command.name, "zaloqr");
-  assert.equal(command.requireAuth, true);
-  assert.equal(tool.contextVersion, 2);
-  assert.equal(tool.create({ senderIsOwner: false, requesterSenderId: ownerId }), null);
+  const tools = [];
+  const commands = [];
+  mock.plugin.register({
+    registerTool(value) { tools.push(value); },
+    registerCommand(value) { commands.push(value); },
+  });
+  const qrTool = tools[0];
+  const grantTool = tools[1];
+  const zaloQrCmd = commands.find((c) => c.name === "zaloqr");
+  const addOwnerCmd = commands.find((c) => c.name === "addowner");
+  assert.ok(zaloQrCmd && zaloQrCmd.requireAuth === true);
+  assert.ok(addOwnerCmd && addOwnerCmd.requireAuth === true);
+  assert.equal(qrTool.contextVersion, 2);
+  assert.equal(grantTool.contextVersion, 2);
+  assert.equal(qrTool.create({ senderIsOwner: false, requesterSenderId: ownerId }), null);
+  assert.equal(grantTool.create({ senderIsOwner: false, requesterSenderId: ownerId }), null);
   assert.equal(mock.deliveries, 0);
+});
+
+test("all configured Telegram co-owners are recognized across every direct sessionKey format while groups are blocked", () => {
+  const mock = fixture();
+  for (const sk of [
+    "agent:main:main",
+    `agent:main:telegram:direct:${coOwnerId}`,
+    `agent:main:telegram:fixture:direct:${coOwnerId}`,
+    `agent:main:telegram:fixture:dm:${coOwnerId}`,
+    `agent:main:telegram:fixture:direct:${coOwnerId}:sim-123`,
+  ]) {
+    const resolved = mock.resolveAuthorizedTelegramOwner({
+      senderIsOwner: true,
+      agentId: "main",
+      agentChannel: "telegram",
+      agentAccountId: "fixture",
+      requesterSenderId: coOwnerId,
+      sessionKey: sk,
+      assertInvocationCurrent() {},
+    });
+    assert.equal(resolved, coOwnerId, `Expected co-owner authorized for sessionKey=${sk}`);
+
+    const cmdOk = mock.authorizedCommandContext({
+      isAuthorizedSender: true,
+      senderIsOwner: true,
+      senderId: coOwnerId,
+      channel: "telegram",
+      accountId: "fixture",
+      agentId: "main",
+      sessionKey: sk,
+    });
+    assert.equal(cmdOk, true, `Expected /zaloqr authorized for sessionKey=${sk}`);
+  }
+
+  // Group and wrong-account sessions must be strictly rejected
+  for (const bad of [
+    { sessionKey: "agent:main:telegram:fixture:group:-100999888", to: "-100999888" },
+    { sessionKey: "agent:main:main", chatType: "group", to: "-100999888" },
+    { sessionKey: `agent:main:telegram:otheracc:direct:${coOwnerId}`, agentAccountId: "otheracc" },
+  ]) {
+    const res = mock.resolveAuthorizedTelegramOwner({
+      senderIsOwner: true,
+      agentId: "main",
+      agentChannel: "telegram",
+      agentAccountId: bad.agentAccountId ?? "fixture",
+      requesterSenderId: coOwnerId,
+      sessionKey: bad.sessionKey,
+      to: bad.to,
+      chatType: bad.chatType,
+      assertInvocationCurrent() {},
+    });
+    assert.equal(res, "");
+  }
+});
+
+test("Zalo Personal owner is authorized for cross-channel owner grant and 5-layer sync updates both Telegram and Zalo owners", async () => {
+  const mock = fixture();
+  const zaloCaller = mock.resolveAuthorizedCrossChannelOwner({
+    senderIsOwner: true,
+    agentId: "main",
+    agentChannel: "zalouser",
+    agentAccountId: "default",
+    requesterSenderId: zaloOwnerId,
+    sessionKey: `agent:main:zalouser:default:direct:${zaloOwnerId}`,
+    assertInvocationCurrent() {},
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(zaloCaller)), { channel: "zalouser", sender: zaloOwnerId });
+
+  const syncRes = await mock.syncOwnerPermissionsFiveLayers({
+    addTelegramIds: ["555666777"],
+    addZaloIds: ["84999888777"],
+    syncAllowFrom: true,
+  });
+  assert.equal(syncRes.ok, true);
+  const updated = JSON.parse(mock.files.get(mock.cfgPath));
+  assert.ok(updated.commands.ownerAllowFrom.includes("telegram:555666777"));
+  assert.ok(updated.commands.ownerAllowFrom.includes("zalouser:84999888777"));
+  assert.ok(updated.channels.telegram.allowFrom.includes("555666777"));
+  assert.ok(updated.channels.telegram.accounts.fixture.allowFrom.includes("555666777"));
+  assert.ok(updated.channels.zalouser.allowFrom.includes("84999888777"));
+  assert.ok(updated.tools.elevated.allowFrom.telegram.includes("555666777"));
+  assert.ok(updated.tools.elevated.allowFrom.zalouser.includes("84999888777"));
+  assert.deepEqual(updated.agents.entries.main.tools.toolsBySender["id:555666777"], {});
+  assert.deepEqual(updated.agents.entries.main.tools.toolsBySender["channel:telegram:555666777"], {});
+  assert.deepEqual(updated.agents.entries.main.tools.toolsBySender["id:84999888777"], {});
+  assert.deepEqual(updated.agents.entries.main.tools.toolsBySender["channel:zalouser:84999888777"], {});
+  assert.ok(updated.approvals.exec.targets.some((t) => t.to === "555666777" && t.accountId === "fixture"));
+  assert.ok(updated.approvals.plugin.targets.some((t) => t.to === "555666777" && t.accountId === "fixture"));
 });
 
 const helper = process.env.OWNER_QR_HELPER ?? new URL("../../openclaw-zalo-qr-login/scripts/send_zalo_qr_to_telegram_owner.mjs", import.meta.url);

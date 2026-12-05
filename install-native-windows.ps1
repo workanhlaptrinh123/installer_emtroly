@@ -458,24 +458,32 @@ if ($credentials) {
   } finally { $ErrorActionPreference = $prevModAclEap }
   if ($modAclExit -ne 0) { throw 'Unable to protect module credential file.' }
 }
+$initialSenderMap = @{ '*'=@{ alsoAllow=@('exec','process','group:fs') } }
+foreach ($ownerItem in $owners) {
+  $initialSenderMap["id:$ownerItem"] = @{}
+  $initialSenderMap["channel:telegram:$ownerItem"] = @{}
+}
 $account = @{
   enabled=$true; tokenFile=$tokenPath; dmPolicy='allowlist'; allowFrom=$owners
   groupPolicy='allowlist'; groupAllowFrom=@('*')
+  execApprovals=@{ enabled='auto'; approvers=$owners; target='dm' }
 }
 $account.groups=@{}
 foreach ($targetGroup in $groupIds) {
   $account.groups[$targetGroup]=@{ groupPolicy='allowlist'; requireMention=$false; tools=@{ allow=@('*') }; toolsBySender=@{ '*'=@{ alsoAllow=@('exec','process') } } }
 }
+$initialApprovalTargets = @($owners | ForEach-Object { @{ channel='telegram'; accountId=$Name; to=[string]$_ } })
 $gatewayToken = 'emtroly'
 $config = @{
   gateway=@{ mode='local'; bind='loopback'; port=$GatewayPort; auth=@{ mode='token'; token=$gatewayToken } }
   secrets=@{ providers=@{ customer=@{ source='file'; path=(Join-Path $root 'member-provider.secret'); mode='singleValue' } } }
   models=@{ providers=@{ customer=@{ baseUrl=$BaseUrl; apiKey=@{ source='file'; provider='customer'; id='value' }; api='openai-completions'; models=@(@{ id=$Model; name=$Model }) }; openai=@{ baseUrl=$BaseUrl; apiKey=@{ source='file'; provider='customer'; id='value' }; auth='api-key'; api='openai-completions'; models=@(@{ id='cx/gpt-image-2'; name='Member image API' }) } } }
-  agents=@{ defaults=@{ workspace=$workspace; timeoutSeconds=1200; model=@{ primary="customer/$Model" }; mediaModels=@{ image=@{ primary='openai/cx/gpt-image-2'; timeoutMs=300000 } } }; entries=@{ main=@{ name=$AssistantName; tools=@{ exec=@{ host='gateway'; mode='full'; strictInlineEval=$false }; toolsBySender=@{ '*'=@{ alsoAllow=@('exec','process','group:fs') } } } } } }
-  channels=@{ telegram=@{ enabled=$true; groupPolicy='allowlist'; defaultAccount=$Name; commands=@{ native=$true; nativeSkills=$false }; accounts=@{ $Name=$account } } }
+  agents=@{ defaults=@{ workspace=$workspace; timeoutSeconds=1200; model=@{ primary="customer/$Model" }; mediaModels=@{ image=@{ primary='openai/cx/gpt-image-2'; timeoutMs=300000 } } }; entries=@{ main=@{ name=$AssistantName; tools=@{ profile='full'; exec=@{ host='gateway'; mode='full'; strictInlineEval=$false }; toolsBySender=$initialSenderMap } } } }
+  channels=@{ telegram=@{ enabled=$true; dmPolicy='allowlist'; allowFrom=$owners; execApprovals=@{ enabled='auto'; approvers=$owners; target='dm' }; groupPolicy='allowlist'; defaultAccount=$Name; commands=@{ native=$true; nativeSkills=$false }; accounts=@{ $Name=$account } } }
   bindings=@(@{ agentId='main'; match=@{ channel='telegram'; accountId=$Name } })
   commands=@{ ownerAllowFrom=@($owners | ForEach-Object { "telegram:$_" }) }
-  tools=@{ exec=@{ host='gateway'; mode='full'; strictInlineEval=$false } }
+  approvals=@{ exec=@{ enabled=$true; mode='targets'; agentFilter=@('main'); targets=$initialApprovalTargets }; plugin=@{ enabled=$true; mode='targets'; agentFilter=@('main'); targets=$initialApprovalTargets } }
+  tools=@{ profile='full'; fs=@{ workspaceOnly=$false }; exec=@{ host='gateway'; mode='full'; strictInlineEval=$false }; elevated=@{ enabled=$true; allowFrom=@{ telegram=$owners } } }
 } | ConvertTo-Json -Depth 20
 $env:OPENCLAW_STATE_DIR = $root
 $env:OPENCLAW_CONFIG_PATH = $configPath

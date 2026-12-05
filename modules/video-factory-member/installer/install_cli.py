@@ -6,9 +6,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import time
 from pathlib import Path
 
-from install_engine import InstallOptions, run_install
+from codex_healer import redact_secrets
+from install_engine import STEPS, InstallOptions, run_install
 from openclaw_detect import detect_openclaw
 
 
@@ -26,11 +28,25 @@ def _list_value(data: dict, key: str) -> list[str]:
     return [str(item).strip() for item in value if str(item).strip()]
 
 
+def _append_log_line(log_file: Path | None, line: str) -> None:
+    if not log_file:
+        return
+    try:
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        with log_file.open("a", encoding="utf-8") as fh:
+            fh.write(line.rstrip("\r\n") + "\n")
+    except OSError:
+        pass
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Install Video Factory from the EmTroLy app store")
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--state-dir", default="")
+    parser.add_argument("--log-file", default="")
     args = parser.parse_args()
+
+    ext_log_file = Path(args.log_file) if str(args.log_file or "").strip() else None
 
     if args.state_dir:
         sd_arg = Path(args.state_dir)
@@ -50,15 +66,35 @@ def main() -> int:
     if not any(selected.values()):
         raise ValueError("Vui lòng chọn ít nhất một module để cài đặt.")
 
-    def on_step(index: int, state: str, message: str) -> None:
-        print(json.dumps({"type": "step", "index": index, "state": state, "message": message}, ensure_ascii=False), flush=True)
-
-    def on_log(message: str) -> None:
-        print(json.dumps({"type": "log", "message": message[-1200:]}, ensure_ascii=False), flush=True)
-
     # The app-store field is optional. Reuse the key already detected from the
     # existing OpenClaw installation when the user leaves it blank.
     api_key = str(config.get("api_key") or "").strip() or str(env.existing_api_key or "").strip()
+    secrets = [
+        str(config.get("bot_token") or ""),
+        api_key,
+        str(config.get("pixabay_key") or ""),
+        str(config.get("fb_page_token") or ""),
+        str(config.get("yt_client_secret") or ""),
+    ]
+    if isinstance(config.get("api_keys"), list):
+        for item in config["api_keys"]:
+            if isinstance(item, dict) and item.get("value"):
+                secrets.append(str(item["value"]))
+
+    last_step_error = {"value": ""}
+
+    def on_step(index: int, state: str, message: str) -> None:
+        clean_msg = redact_secrets(str(message or ""), secrets)
+        step_title = STEPS[index] if 0 <= index < len(STEPS) else f"Bước {index + 1}"
+        if state == "error" and clean_msg:
+            last_step_error["value"] = f"Bước {index + 1}/{len(STEPS)} ({step_title}): {clean_msg}"
+        _append_log_line(ext_log_file, f"[{time.strftime('%H:%M:%S')}] [Bước {index + 1}/{len(STEPS)} · {state}] {step_title} — {clean_msg}")
+        print(json.dumps({"type": "step", "index": index, "state": state, "message": clean_msg}, ensure_ascii=False), flush=True)
+
+    def on_log(message: str) -> None:
+        clean_msg = redact_secrets(str(message or ""), secrets)
+        _append_log_line(ext_log_file, f"[{time.strftime('%H:%M:%S')}] {clean_msg}")
+        print(json.dumps({"type": "log", "message": clean_msg[-1200:]}, ensure_ascii=False), flush=True)
 
     options = InstallOptions(
         env=env,
@@ -90,18 +126,20 @@ def main() -> int:
         api_keys=config.get("api_keys") if isinstance(config.get("api_keys"), list) else None,
     )
     ok = run_install(options, on_step, on_log)
-    print(
-        json.dumps(
-            {
-                "type": "result",
-                "ok": bool(ok),
-                "standalone": not bool(options.env.found),
-                "state_dir": str(options.env.state_dir or ""),
-            },
-            ensure_ascii=False,
-        ),
-        flush=True,
-    )
+    err_out = "" if ok else (options.last_error or last_step_error["value"])
+    vf_log = Path(options.env.state_dir) / "video-factory" / "logs" / "install-latest.log" if options.env.state_dir else None
+    resolved_log = str(ext_log_file) if (ext_log_file and ext_log_file.is_file()) else (str(vf_log) if (vf_log and vf_log.is_file()) else "")
+    res_payload = {
+        "type": "result",
+        "ok": bool(ok),
+        "standalone": not bool(options.env.found),
+        "state_dir": str(options.env.state_dir or ""),
+    }
+    if err_out:
+        res_payload["error"] = err_out
+    if resolved_log:
+        res_payload["log_path"] = resolved_log
+    print(json.dumps(res_payload, ensure_ascii=False), flush=True)
     return 0 if ok else 1
 
 
@@ -109,5 +147,6 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except Exception as exc:
-        print(json.dumps({"type": "result", "ok": False, "error": str(exc)}, ensure_ascii=False), flush=True)
+        clean_exc = redact_secrets(str(exc))
+        print(json.dumps({"type": "result", "ok": False, "error": clean_exc}, ensure_ascii=False), flush=True)
         raise SystemExit(1)

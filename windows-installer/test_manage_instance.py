@@ -635,6 +635,73 @@ exit $LASTEXITCODE
             inst_after = json.loads((oc / "installer-instance.json").read_text(encoding="utf-8"))
             self.assertIn("2026.12.1", inst_after["cli_entry"])
 
+    def test_multi_owner_five_layers_and_zalo_co_owners_preserved_across_updates(self):
+        with tempfile.TemporaryDirectory(prefix="emtroly-multi-owner-") as temporary:
+            temp = Path(temporary)
+            home = temp / "home"
+            local_app = temp / "local"
+            oc, _ = self._create_fixture_instance(home, local_app)
+
+            # Seed an existing Zalo Personal owner before running GUI update-config with 2 Telegram owners
+            cfg0 = json.loads((oc / "openclaw.json").read_text(encoding="utf-8"))
+            cfg0["commands"]["ownerAllowFrom"] = ["telegram:111111111", "zalouser:84901234567"]
+            (oc / "openclaw.json").write_text(json.dumps(cfg0, indent=2), encoding="utf-8")
+
+            staged_manage = temp / "manage-instance.ps1"
+            staged_manage.write_text(MANAGE.read_text(encoding="utf-8-sig"), encoding="utf-8-sig")
+            req_file = temp / "req.json"
+            status_file = temp / "status.txt"
+            req_file.write_text(
+                json.dumps(
+                    {
+                        "action": "update-config",
+                        "assistant_name": "Em Trợ Lý Đa Chủ Sở Hữu",
+                        "base_url": "https://codex.anhlaptrinh.vn/v1",
+                        "model": "gpt-6.2-sol",
+                        "owner_ids": "222222222,333333333",
+                        "group_id": "",
+                        "gateway_port": "19789",
+                        "audience": "",
+                        "addressing": "",
+                        "style": "",
+                        "telegram_token": "",
+                        "ai_api_key": "",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            env = {**os.environ, "USERPROFILE": str(home), "LOCALAPPDATA": str(local_app)}
+            res = subprocess.run(
+                [
+                    SHELL, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                    "-File", str(staged_manage),
+                    "-RunManageWorker",
+                    "-WorkerRequestFile", str(req_file),
+                    "-WorkerPayloadRoot", str(ROOT),
+                    "-WorkerLogFile", str(status_file),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            cfg = json.loads((oc / "openclaw.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                cfg["commands"]["ownerAllowFrom"],
+                ["telegram:222222222", "telegram:333333333", "zalouser:84901234567"],
+            )
+            self.assertEqual(cfg["tools"]["elevated"]["allowFrom"]["telegram"], ["222222222", "333333333"])
+            self.assertEqual(cfg["tools"]["elevated"]["allowFrom"]["zalouser"], ["84901234567"])
+            tbs = cfg["agents"]["entries"]["main"]["tools"]["toolsBySender"]
+            for tg_id in ("222222222", "333333333"):
+                self.assertEqual(tbs[f"id:{tg_id}"], {})
+                self.assertEqual(tbs[f"channel:telegram:{tg_id}"], {})
+            self.assertEqual(tbs["id:84901234567"], {})
+            self.assertEqual(tbs["channel:zalouser:84901234567"], {})
+            self.assertNotIn("id:111111111", tbs)
+            self.assertNotIn("channel:telegram:111111111", tbs)
+
 
 if __name__ == "__main__":
     unittest.main()

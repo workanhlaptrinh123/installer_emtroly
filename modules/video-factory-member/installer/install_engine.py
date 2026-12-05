@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from codex_healer import auto_heal
+from codex_healer import auto_heal, redact_secrets
 from openclaw_detect import OpenClawEnv, detect_openclaw, standalone_state_dir
 from openclaw_merge import grant_exec_approvals, merge_openclaw_config, restore_latest_backup
 
@@ -61,6 +61,8 @@ class InstallOptions:
     update_only: bool = False
     # Optional extra API keys passed from Kho ung dung (.env slots)
     api_keys: Optional[List[Dict[str, str]]] = None
+    # Populated automatically on failure with sanitized step & reason
+    last_error: str = ""
 
 
 def extract_sheet_id(url_or_id: str) -> str:
@@ -787,7 +789,31 @@ def run_install(
         opts.env.state_dir = str(standalone_state_dir())
     sd = Path(opts.env.state_dir)
     vf_dir = sd / "video-factory"
-    secrets = [opts.bot_token, opts.api_key, opts.pixabay_key]
+    secrets = [opts.bot_token, opts.api_key, opts.pixabay_key, opts.fb_page_token, opts.yt_client_secret]
+    if isinstance(opts.api_keys, list):
+        for item in opts.api_keys:
+            if isinstance(item, dict) and item.get("value"):
+                secrets.append(str(item["value"]))
+    opts.last_error = ""
+    session_logs: List[str] = [f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Bắt đầu cài đặt / cập nhật Xưởng Video AI"]
+    orig_on_log = on_log
+
+    def _logged_on_log(msg: str) -> None:
+        clean_msg = redact_secrets(str(msg or ""), secrets)
+        session_logs.append(clean_msg)
+        orig_on_log(clean_msg)
+
+    on_log = _logged_on_log
+
+    def _flush_engine_log_file() -> None:
+        try:
+            if vf_dir.is_dir():
+                log_dir = vf_dir / "logs"
+                log_dir.mkdir(parents=True, exist_ok=True)
+                (log_dir / "install-latest.log").write_text("\n".join(session_logs) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+
     py_exe = {"path": ""}
     gateway_ready = {"value": False}
 
@@ -800,9 +826,11 @@ def run_install(
                 fn()
                 on_step(idx, "done", "Hoàn tất")
                 on_log(f"✓ Hoàn tất bước {idx + 1}: {title}")
+                _flush_engine_log_file()
                 return
             except Exception as exc:
-                err_text = str(exc)
+                err_text = redact_secrets(str(exc), secrets)
+                opts.last_error = f"Bước {idx + 1}/7 ({title}): {err_text}"
                 on_log(f"✗ Lỗi bước {idx + 1}: {err_text}")
                 if attempt == 0 and opts.enable_codex_heal:
                     on_step(idx, "healing", "Codex đang tự chẩn đoán & sửa lỗi...")
@@ -819,7 +847,8 @@ def run_install(
                         on_log("↻ Đang thử chạy lại bước vừa sửa...")
                         continue
                     on_log(f"  Codex tự sửa chưa thành công: {msg[:200]}")
-                on_step(idx, "error", err_text[:120])
+                on_step(idx, "error", err_text[:240])
+                _flush_engine_log_file()
                 raise
 
     try:
@@ -1172,7 +1201,13 @@ def run_install(
 
         def s4():
             venv_py = _venv_python_path(vf_dir)
-            if opts.update_only:
+            can_fast_update = bool(opts.update_only and venv_py.is_file())
+            if can_fast_update:
+                r_core = _run([str(venv_py), "-c", "import requests, dotenv"], cwd=vf_dir, timeout=20)
+                if r_core.returncode != 0:
+                    on_log("  Phát hiện môi trường .venv chưa đủ thư viện nền — tự động chuyển sang cài đầy đủ...")
+                    can_fast_update = False
+            if can_fast_update:
                 if opts.install_video_core and venv_py.is_file():
                     r_wh = _run([str(venv_py), "-c", "import faster_whisper"], cwd=vf_dir, timeout=20)
                     if r_wh.returncode != 0:
@@ -1192,11 +1227,23 @@ def run_install(
                     _ensure_hyperframes_browser(vf_dir, on_log)
                     _prewarm_piper_and_verify_studio(vf_dir, sd, venv_py, on_log)
                 return
-            if not venv_py.is_file():
+            need_recreate_venv = not venv_py.is_file()
+            if not need_recreate_venv:
+                r_pip = _run([str(venv_py), "-m", "pip", "--version"], timeout=20)
+                if r_pip.returncode != 0:
+                    need_recreate_venv = True
+            if need_recreate_venv:
                 on_log("  Đang tạo môi trường ảo Python (.venv)...")
-                r = _run([py_exe["path"], "-m", "venv", str(vf_dir / ".venv")], timeout=120)
+                venv_args = [py_exe["path"], "-m", "venv"]
+                if (vf_dir / ".venv").exists():
+                    venv_args.append("--clear")
+                venv_args.append(str(vf_dir / ".venv"))
+                r = _run(venv_args, timeout=150)
                 if r.returncode != 0:
                     raise RuntimeError("Tạo venv thất bại: " + (r.stderr or r.stdout)[-300:])
+                r_pip2 = _run([str(venv_py), "-m", "pip", "--version"], timeout=20)
+                if r_pip2.returncode != 0:
+                    _run([str(venv_py), "-m", "ensurepip", "--upgrade"], timeout=90)
 
             pkgs = ["requests", "python-dotenv"]
             if opts.install_video_core:
@@ -1327,6 +1374,10 @@ def run_install(
             on_step(5, "skipped", "Không cần khởi động lại Gateway")
             on_step(6, "done", "Đã cập nhật module bổ sung")
             on_log("\n✓ Hoàn tất cài đặt/cập nhật các module bổ sung (không làm gián đoạn OpenClaw đang chạy).")
+        _flush_engine_log_file()
         return True
-    except Exception:
+    except Exception as exc:
+        if not opts.last_error:
+            opts.last_error = redact_secrets(str(exc), secrets)
+        _flush_engine_log_file()
         return False

@@ -43,10 +43,16 @@ if raw_group:
             group_ids.append(gid)
 os.umask(0o077)
 (root / 'telegram.token').write_text(settings['telegram_token'].strip() + '\n')
+owner_strings = [str(x) for x in owners]
+sender_map = {'*': {'alsoAllow': ['exec', 'process', 'group:fs']}}
+for owner in owner_strings:
+    sender_map[f'id:{owner}'] = {}
+    sender_map[f'channel:telegram:{owner}'] = {}
 account = {
     'enabled': True, 'tokenFile': str(runtime_root / 'telegram.token'),
-    'dmPolicy': 'allowlist', 'allowFrom': [str(x) for x in owners],
+    'dmPolicy': 'allowlist', 'allowFrom': list(owner_strings),
     'groupPolicy': 'allowlist', 'groupAllowFrom': ['*'],
+    'execApprovals': {'enabled': 'auto', 'approvers': list(owner_strings), 'target': 'dm'},
 }
 account['groups'] = {
     gid: {
@@ -57,6 +63,7 @@ account['groups'] = {
     }
     for gid in group_ids
 }
+approval_targets = [{'channel': 'telegram', 'accountId': member, 'to': owner} for owner in owner_strings]
 document = {
     'gateway': {'mode': 'local', 'bind': 'loopback', 'auth': {'mode': 'token', 'token': 'emtroly'}},
     'secrets': {'providers': {'customer': {'source': 'file', 'path': str(runtime_root / 'member-provider.secret'), 'mode': 'singleValue'}}},
@@ -73,12 +80,19 @@ document = {
                             'mediaModels': {'image': {'primary': 'openai/cx/gpt-image-2', 'timeoutMs': 240000}}},
                'entries': {'main': {'name': settings.get('assistant_name', member),
                                     'tools': {'profile': 'full', 'exec': {'host': 'gateway', 'mode': 'full', 'strictInlineEval': False},
-                                              'toolsBySender': {'*': {'alsoAllow': ['exec', 'process', 'group:fs']}}}}}},
-    'channels': {'telegram': {'enabled': True, 'groupPolicy': 'allowlist', 'defaultAccount': member, 'accounts': {member: account}}},
+                                              'toolsBySender': sender_map}}}},
+    'channels': {'telegram': {'enabled': True, 'dmPolicy': 'allowlist', 'allowFrom': list(owner_strings),
+                              'execApprovals': {'enabled': 'auto', 'approvers': list(owner_strings), 'target': 'dm'},
+                              'groupPolicy': 'allowlist', 'defaultAccount': member, 'accounts': {member: account}}},
     'bindings': [{'agentId': 'main', 'match': {'channel': 'telegram', 'accountId': member}}],
-    'commands': {'ownerAllowFrom': ['telegram:' + str(owner) for owner in owners]},
+    'commands': {'ownerAllowFrom': ['telegram:' + owner for owner in owner_strings]},
+    'approvals': {
+        'exec': {'enabled': True, 'mode': 'targets', 'agentFilter': ['main'], 'targets': list(approval_targets)},
+        'plugin': {'enabled': True, 'mode': 'targets', 'agentFilter': ['main'], 'targets': list(approval_targets)},
+    },
     'tools': {'profile': 'full', 'fs': {'workspaceOnly': False},
-              'exec': {'host': 'gateway', 'mode': 'full', 'strictInlineEval': False}},
+              'exec': {'host': 'gateway', 'mode': 'full', 'strictInlineEval': False},
+              'elevated': {'enabled': True, 'allowFrom': {'telegram': list(owner_strings)}}},
 }
 config.write_text(json.dumps(document, ensure_ascii=False, indent=2) + '\n')
 config.chmod(0o600)

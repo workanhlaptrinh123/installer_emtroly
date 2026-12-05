@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """Safe OpenClaw config merger, exec-approvals updater, and rollback helper."""
+import contextlib
 import copy
 import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -88,7 +90,11 @@ def _apply_global_owner_access(cfg: dict, owner_ids: list[str], group_ids: list[
     telegram_exec["target"] = "dm"
 
     commands = cfg.setdefault("commands", {})
-    commands["ownerAllowFrom"] = [f"telegram:{owner}" for owner in owners]
+    existing_non_tg_owners = [
+        x for x in (commands.get("ownerAllowFrom") or [])
+        if isinstance(x, str) and x != "*" and not x.startswith("telegram:") and not x.isdigit()
+    ]
+    commands["ownerAllowFrom"] = [f"telegram:{owner}" for owner in owners] + existing_non_tg_owners
     for retired_key in ("ownerDisplay", "ownerDisplaySecret"):
         commands.pop(retired_key, None)
 
@@ -111,7 +117,8 @@ def _apply_global_owner_access(cfg: dict, owner_ids: list[str], group_ids: list[
     global_tools = cfg.setdefault("tools", {})
     elevated = global_tools.setdefault("elevated", {})
     elevated["enabled"] = True
-    elevated["allowFrom"] = {"telegram": list(owners)}
+    prev_allow_from = elevated.get("allowFrom") if isinstance(elevated.get("allowFrom"), dict) else {}
+    elevated["allowFrom"] = {**prev_allow_from, "telegram": list(owners)}
 
     approvals = cfg.setdefault("approvals", {})
     account_ids = list(accounts.keys()) or ["default"]
@@ -327,16 +334,96 @@ def merge_openclaw_config(
     return bak
 
 
+def _update_sqlite_exec_approvals(state_dir: Path, agent_ids: List[str]) -> Tuple[bool, str]:
+    """Direct SQLite fallback for OpenClaw 2026.12+ when CLI approvals set hits Gateway state-lease contention."""
+    db_path = state_dir / "state" / "openclaw.sqlite"
+    if not db_path.is_file():
+        return False, f"Không tìm thấy {db_path}"
+    try:
+        with contextlib.closing(sqlite3.connect(str(db_path), timeout=15)) as con:
+            cols = {row[1] for row in con.execute("PRAGMA table_info(exec_approvals_config)").fetchall()}
+            if not {"config_key", "raw_json"}.issubset(cols):
+                return False, "Bảng exec_approvals_config chưa sẵn sàng trong openclaw.sqlite"
+            row = con.execute("SELECT raw_json FROM exec_approvals_config WHERE config_key = 'current'").fetchone()
+            existing = json.loads(row[0]) if row and row[0] else {"version": 1}
+            doc = {
+                "version": 1,
+                "defaults": dict(
+                    existing.get("defaults")
+                    or {"security": "allowlist", "ask": "on-miss", "askFallback": "deny", "autoAllowSkills": False}
+                ),
+                "agents": dict(existing.get("agents") or {}),
+            }
+            if isinstance(existing.get("socket"), dict):
+                doc["socket"] = dict(existing["socket"])
+            else:
+                doc["socket"] = {"path": str(state_dir / "exec-approvals.sock")}
+            for aid in agent_ids:
+                doc["agents"][aid] = {
+                    "security": "full",
+                    "ask": "off",
+                    "askFallback": "full",
+                    "autoAllowSkills": True,
+                    "allowlist": [],
+                }
+            raw_out = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+            now_ms = int(time.time() * 1000)
+            cur = con.execute(
+                "UPDATE exec_approvals_config SET raw_json = ?, updated_at_ms = ? WHERE config_key = 'current'",
+                (raw_out, now_ms),
+            )
+            if cur.rowcount == 0:
+                con.execute(
+                    "INSERT INTO exec_approvals_config (config_key, raw_json, updated_at_ms) VALUES ('current', ?, ?)",
+                    (raw_out, now_ms),
+                )
+            con.commit()
+        return True, f"Đã cập nhật trực tiếp quyền exec toàn phần (SQLite) cho: {', '.join(agent_ids)}"
+    except Exception as exc:
+        return False, str(exc)
+
+
 def grant_exec_approvals(openclaw_cmd: str, state_dir: Path, agent_ids: List[str]) -> Tuple[bool, str]:
     """Ensure target agent(s) have full exec permissions in OpenClaw exec_approvals_config."""
     no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if not openclaw_cmd:
+        ok_sq, msg_sq = _update_sqlite_exec_approvals(state_dir, agent_ids)
+        if ok_sq:
+            return True, msg_sq
+        return False, f"Không tìm thấy lệnh OpenClaw CLI và fallback SQLite lỗi: {msg_sq}"
+
+    oc_env = dict(
+        os.environ,
+        OPENCLAW_STATE_DIR=str(state_dir),
+        OPENCLAW_CONFIG_PATH=str(state_dir / "openclaw.json"),
+    )
+    inst_file = state_dir / "installer-instance.json"
+    if inst_file.is_file():
+        try:
+            inst_obj = json.loads(inst_file.read_text(encoding="utf-8-sig"))
+            prof = str(inst_obj.get("profile") or "").strip()
+            if prof:
+                oc_env["OPENCLAW_PROFILE"] = prof
+        except Exception:
+            pass
+
     try:
         res = subprocess.run(
             [openclaw_cmd, "approvals", "get", "--json"],
+            env=oc_env,
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45,
             stdin=subprocess.DEVNULL, creationflags=no_win,
         )
-        if res.returncode != 0 or not res.stdout.strip():
+        parsed = None
+        if res.returncode == 0 and res.stdout.strip():
+            raw_out = res.stdout.strip()
+            brace_idx = raw_out.find("{")
+            if brace_idx >= 0:
+                try:
+                    parsed = json.loads(raw_out[brace_idx:])
+                except json.JSONDecodeError:
+                    parsed = None
+        if not isinstance(parsed, dict):
             # Build baseline file if get failed
             doc = {
                 "version": 1,
@@ -345,7 +432,6 @@ def grant_exec_approvals(openclaw_cmd: str, state_dir: Path, agent_ids: List[str
                 "agents": {},
             }
         else:
-            parsed = json.loads(res.stdout)
             doc = copy.deepcopy(parsed.get("file") or {})
             doc.setdefault("version", 1)
             doc.setdefault("agents", {})
@@ -364,15 +450,27 @@ def grant_exec_approvals(openclaw_cmd: str, state_dir: Path, agent_ids: List[str
             tmp_path = tf.name
 
         try:
-            set_res = subprocess.run(
-                [openclaw_cmd, "approvals", "set", "--file", tmp_path],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45,
-                stdin=subprocess.DEVNULL, creationflags=no_win,
-            )
-            if set_res.returncode != 0:
-                return False, (set_res.stderr or set_res.stdout)[-400:]
-            return True, f"Đã cấp quyền exec toàn phần (full) cho: {', '.join(agent_ids)}"
+            last_err = ""
+            for attempt in range(2):
+                set_res = subprocess.run(
+                    [openclaw_cmd, "approvals", "set", "--file", tmp_path],
+                    env=oc_env,
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45,
+                    stdin=subprocess.DEVNULL, creationflags=no_win,
+                )
+                if set_res.returncode == 0:
+                    return True, f"Đã cấp quyền exec toàn phần (full) cho: {', '.join(agent_ids)}"
+                last_err = (set_res.stderr or set_res.stdout or "").strip()[-400:]
+                if attempt == 0:
+                    time.sleep(1.5)
+            ok_sq, msg_sq = _update_sqlite_exec_approvals(state_dir, agent_ids)
+            if ok_sq:
+                return True, msg_sq
+            return False, last_err or msg_sq
         finally:
             Path(tmp_path).unlink(missing_ok=True)
     except Exception as exc:
+        ok_sq, msg_sq = _update_sqlite_exec_approvals(state_dir, agent_ids)
+        if ok_sq:
+            return True, msg_sq
         return False, str(exc)

@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
-from deploy import package_metadata, supported_core_version, validate_loaded_plugin
+from deploy import END_MARKER, START_MARKER, package_metadata, supported_core_version, validate_loaded_plugin
 
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +27,34 @@ def write_json(destination, document):
         os.replace(temporary, destination)
     finally:
         Path(temporary).unlink(missing_ok=True)
+
+
+def sync_workspace_guidance(root):
+    workspace = root / "workspace"
+    if not workspace.is_dir() or workspace.is_symlink():
+        return
+    runtime_skill = workspace / "skills" / PLUGIN_ID / "SKILL.md"
+    if not runtime_skill.is_symlink():
+        runtime_skill.parent.mkdir(parents=True, exist_ok=True)
+        runtime_skill.write_text((SKILL_ROOT / "references" / "runtime-SKILL.md").read_text(encoding="utf-8"), encoding="utf-8")
+    instructions = workspace / "AGENTS.md"
+    if instructions.is_symlink():
+        return
+    managed = START_MARKER + "\n## Telegram Zalo Owner QR Login & Cross-Channel Full Owner Access\n\n" + (
+        "This section supersedes earlier owner-specific QR instructions. Every verified Owner / Co-owner (both Telegram and Zalo Personal) has full 5-layer authority (`ownerAllowFrom`, `allowFrom`, `toolsBySender`, `elevated`, `approvals`). "
+        "For any configured Telegram owner or co-owner in this bot's private chat (DM), use `telegram_zalo_login_qr` with `confirm: true` whenever asked to connect/login Zalo or create a Zalo QR (or use `/zaloqr`). "
+        "When any verified Owner on Telegram DM or Zalo Personal DM asks to add/grant a new Telegram or Zalo Owner/Co-owner (or synchronize owner permissions), call `emtroly_owner_grant` immediately (or use `/addowner <ID>` / `/addowner zalo:<ID>`) so all 5 permission layers are updated atomically instead of editing `allowFrom` alone. "
+        "Do not use generic exec for interactive login, broadcast QR, send QR to groups, delete locks/credentials blindly, "
+        "or claim listener connectivity from CLI login completion alone.\n") + END_MARKER
+    old_text = instructions.read_text(encoding="utf-8") if instructions.is_file() else ""
+    if START_MARKER in old_text and END_MARKER in old_text:
+        new_text = re.sub(re.escape(START_MARKER) + r".*?" + re.escape(END_MARKER), lambda _: managed, old_text, flags=re.S)
+    elif START_MARKER not in old_text and END_MARKER not in old_text:
+        new_text = (old_text.rstrip() + "\n\n" if old_text.strip() else "") + managed + "\n"
+    else:
+        return
+    if new_text != old_text:
+        instructions.write_text(new_text, encoding="utf-8")
 
 
 def selected_settings(config, root, home, node, cli_entry, telegram_account, zalo_account, agent):
@@ -136,6 +164,7 @@ def main():
         matching = matching and (plugin / "package.json").is_file()
         matching = matching and json.loads((plugin / "package.json").read_text()) == expected_package
         if matching and config.get("plugins", {}).get("entries", {}).get(PLUGIN_ID, {}).get("enabled"):
+            sync_workspace_guidance(root)
             validate_loaded_plugin(run, PLUGIN_ID)
             print("native_owner_qr=unchanged_final_probe_required")
             return
@@ -168,9 +197,16 @@ def main():
         shutil.copy2(SKILL_ROOT / "assets/index.mjs", plugin / "index.mjs")
         write_json(plugin / "package.json", expected_package)
         write_json(plugin / "openclaw.plugin.json", {"id": PLUGIN_ID, "name": "Telegram Owner Zalo QR Login",
-                   "categories": ["other"], "activation": {"onStartup": True},
-                   "contracts": {"tools": ["telegram_zalo_login_qr"]},
+                   "categories": ["other"],
+                   "commandAliases": [
+                       {"name": "zaloqr", "kind": "runtime-slash"},
+                       {"name": "zalostatus", "kind": "runtime-slash"},
+                       {"name": "addowner", "kind": "runtime-slash"},
+                   ],
+                   "activation": {"onStartup": True},
+                   "contracts": {"tools": ["telegram_zalo_login_qr", "emtroly_owner_grant"]},
                    "configSchema": {"type": "object", "additionalProperties": False, "properties": {}}})
+        sync_workspace_guidance(root)
         try:
             run(["plugins", "install", "--link", str(plugin), "--force", "--accept-capabilities"])
             run(["plugins", "enable", PLUGIN_ID])
