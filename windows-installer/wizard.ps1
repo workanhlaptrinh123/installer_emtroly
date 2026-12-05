@@ -1954,7 +1954,10 @@ $xamlText = @'
                     <TextBlock x:Name="StoreAppConfigSubtitle" Text="Nhập thông số cần thiết rồi bấm cài đặt." FontSize="12" Foreground="#64748B" Margin="0,2,0,0" TextWrapping="Wrap"/>
                   </StackPanel>
                 </DockPanel>
-                <TextBlock x:Name="StoreAppConfigStatusText" Text="" FontSize="12" Foreground="#2563EB" Margin="0,8,0,4" TextWrapping="Wrap"/>
+                <DockPanel Margin="0,8,0,4">
+                  <Button x:Name="StoreVideoViewLogTopBtn" DockPanel.Dock="Right" Style="{StaticResource SecondaryBtn}" Content="Xem log" Height="26" Padding="10,0" FontSize="11.5" Margin="8,0,0,0" VerticalAlignment="Top" ToolTip="Xem nhật ký cài đặt chi tiết (đã ẩn thông tin nhạy cảm)"/>
+                  <TextBlock x:Name="StoreAppConfigStatusText" Text="" FontSize="12" Foreground="#2563EB" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                </DockPanel>
                 <ProgressBar x:Name="StoreAppConfigProgressBar" Style="{StaticResource ModernProgressBar}" Height="7" Minimum="0" Maximum="100" Value="0" Visibility="Collapsed" Margin="0,0,0,12"/>
 
                 <Grid>
@@ -2029,9 +2032,23 @@ $xamlText = @'
                 <DockPanel Margin="0,14,0,0">
                   <Button x:Name="StoreAppConfigInstallBtn" DockPanel.Dock="Right" Style="{StaticResource PrimaryBtn}" Content="Cài Xưởng Video AI" Height="38" Padding="18,0" FontSize="12.5"/>
                   <Button x:Name="StoreVideoEnvKeysBtn" DockPanel.Dock="Right" Style="{StaticResource SecondaryBtn}" Content="API Key &amp; URL (.env)" Height="38" Padding="14,0" FontSize="12" Margin="0,0,8,0"/>
+                  <Button x:Name="StoreVideoViewLogBtn" DockPanel.Dock="Right" Style="{StaticResource SecondaryBtn}" Content="Xem log" Height="38" Padding="14,0" FontSize="12" Margin="0,0,8,0" ToolTip="Mở nhanh nhật ký cài đặt &amp; chẩn đoán lỗi Xưởng Video AI"/>
                   <Button x:Name="StoreVideoOpenStudioBtn" DockPanel.Dock="Right" Style="{StaticResource SoftAccentBtn}" Content="Mở Xưởng Video" Height="38" Padding="14,0" FontSize="12" Margin="0,0,8,0" Visibility="Collapsed"/>
                   <TextBlock Text="Thông tin nhạy cảm chỉ được truyền cho bộ cài cục bộ và không ghi vào catalog." FontSize="11" Foreground="#64748B" VerticalAlignment="Center" TextWrapping="Wrap"/>
                 </DockPanel>
+                <Border x:Name="StoreVideoLogPanel" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,12,0,0" Visibility="Collapsed">
+                  <StackPanel>
+                    <DockPanel Margin="0,0,0,8">
+                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button x:Name="StoreVideoCopyLogBtn" Style="{StaticResource SecondaryBtn}" Content="Sao chép log" Height="26" Padding="10,0" FontSize="11" Margin="0,0,6,0"/>
+                        <Button x:Name="StoreVideoOpenLogFileBtn" Style="{StaticResource SecondaryBtn}" Content="Mở file .log" Height="26" Padding="10,0" FontSize="11" Margin="0,0,6,0"/>
+                        <Button x:Name="StoreVideoHideLogBtn" Style="{StaticResource SecondaryBtn}" Content="Ẩn" Height="26" Padding="8,0" FontSize="11"/>
+                      </StackPanel>
+                      <TextBlock Text="Nhật ký cài đặt Xưởng Video AI (đã tự động ẩn Token &amp; API Key)" FontSize="11.5" FontWeight="SemiBold" Foreground="#E2E8F0" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                    </DockPanel>
+                    <TextBox x:Name="StoreVideoLogBox" Height="185" TextWrapping="Wrap" FontFamily="Consolas" FontSize="11.5" Background="#020617" Foreground="#E2E8F0" BorderBrush="#1E293B" BorderThickness="1" Padding="10,8"/>
+                  </StackPanel>
+                </Border>
               </StackPanel>
             </Border>
 
@@ -2330,6 +2347,18 @@ $storeAppConfigProgressBar = Get-Ui 'StoreAppConfigProgressBar'
 $storeAppConfigCloseBtn = Get-Ui 'StoreAppConfigCloseBtn'
 $storeAppConfigInstallBtn = Get-Ui 'StoreAppConfigInstallBtn'
 $storeVideoEnvKeysBtn = Get-Ui 'StoreVideoEnvKeysBtn'
+$storeVideoViewLogBtn = Get-Ui 'StoreVideoViewLogBtn'
+$storeVideoViewLogTopBtn = Get-Ui 'StoreVideoViewLogTopBtn'
+$storeVideoLogPanel = Get-Ui 'StoreVideoLogPanel'
+$storeVideoLogBox = Get-Ui 'StoreVideoLogBox'
+if ($storeVideoLogBox) {
+  $storeVideoLogBox.IsReadOnly = $true
+  $storeVideoLogBox.AcceptsReturn = $true
+  $storeVideoLogBox.VerticalScrollBarVisibility = [System.Windows.Controls.ScrollBarVisibility]::Auto
+}
+$storeVideoCopyLogBtn = Get-Ui 'StoreVideoCopyLogBtn'
+$storeVideoOpenLogFileBtn = Get-Ui 'StoreVideoOpenLogFileBtn'
+$storeVideoHideLogBtn = Get-Ui 'StoreVideoHideLogBtn'
 $storeVideoOpenStudioBtn = Get-Ui 'StoreVideoOpenStudioBtn'
 $storeAppEnvPanel = Get-Ui 'StoreAppEnvPanel'
 $storeAppEnvTitle = Get-Ui 'StoreAppEnvTitle'
@@ -3289,10 +3318,16 @@ function Resolve-StoreVideoPython {
   }
   $pyLauncher = Get-Command py.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
   if ($pyLauncher) { $candidates += $pyLauncher }
-  foreach ($candidate in $candidates) {
-    if ($candidate -and $candidate -notlike '*\WindowsApps\*' -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
-      return [pscustomobject]@{ File = [string]$candidate; Prefix = if ([IO.Path]::GetFileName($candidate).ToLowerInvariant() -eq 'py.exe') { '-3 ' } else { '' } }
-    }
+  foreach ($candidate in @($candidates | Where-Object { $_ } | Select-Object -Unique)) {
+    if ($candidate -like '*\WindowsApps\*' -or -not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+    $isPyLauncher = ([IO.Path]::GetFileName($candidate).ToLowerInvariant() -eq 'py.exe')
+    $probeArgs = if ($isPyLauncher) { @('-3', '-c', 'import json,sqlite3,venv,sys; sys.exit(0 if sys.version_info >= (3,11) else 1)') } else { @('-c', 'import json,sqlite3,venv,sys; sys.exit(0 if sys.version_info >= (3,11) else 1)') }
+    try {
+      & $candidate @probeArgs *> $null
+      if ($LASTEXITCODE -eq 0) {
+        return [pscustomobject]@{ File = [string]$candidate; Prefix = if ($isPyLauncher) { '-3 ' } else { '' } }
+      }
+    } catch { }
   }
   return $null
 }
@@ -3543,6 +3578,7 @@ function Show-StoreVideoConfig($App, [switch]$ForceReinstall) {
   }
   $storeAppConfigStatusText.Foreground = New-Brush '#2563EB'
   $storeAppConfigProgressBar.Visibility = [System.Windows.Visibility]::Collapsed
+  if (-not $script:storeInstallProcess) { Hide-StoreVideoLogPanel }
   $storeAppConfigPanel.Visibility = [System.Windows.Visibility]::Visible
   Update-StoreVideoModeState
   try { $storeAppConfigPanel.BringIntoView() } catch { }
@@ -3568,7 +3604,9 @@ function Get-StoreVideoInstallConfig {
   $groupValues = @($groupValues | Select-Object -Unique)
   $targetStateDir = [string]$vfLoc.TargetStateDir
   $hasExistingSepTok = ($targetStateDir -and (Test-Path -LiteralPath (Join-Path $targetStateDir 'telegram-video.token') -PathType Leaf))
-  $updateOnly = [bool]($targetStateDir -and (Test-Path -LiteralPath (Join-Path $targetStateDir 'video-factory\.venv\Scripts\python.exe') -PathType Leaf))
+  $hasMakeReel = ($targetStateDir -and (Test-Path -LiteralPath (Join-Path $targetStateDir 'video-factory\make_reel.py') -PathType Leaf))
+  $hasVenvPy = ($targetStateDir -and (Test-Path -LiteralPath (Join-Path $targetStateDir 'video-factory\.venv\Scripts\python.exe') -PathType Leaf))
+  $updateOnly = [bool]($hasMakeReel -and $hasVenvPy)
   if (-not $ocReady -and -not [string]::IsNullOrWhiteSpace($token)) {
     # Bootstrapping OpenClaw into %USERPROFILE%\openclaw requires a full sync into the new root.
     $updateOnly = $false
@@ -3612,6 +3650,156 @@ function Get-StoreVideoInstallConfig {
   }
 }
 
+function Get-StoreVideoLogFilePath {
+  if (-not [string]::IsNullOrWhiteSpace($script:storeInstallLogPath) -and (Test-Path -LiteralPath $script:storeInstallLogPath -PathType Leaf)) {
+    return $script:storeInstallLogPath
+  }
+  $candidates = @()
+  try {
+    $st = Get-EmTroLyInstalledState
+    $vfLoc = Get-EmTroLyVideoFactoryLocations -InstalledState $st
+    foreach ($base in @($vfLoc.InstalledStateDir, $vfLoc.TargetStateDir)) {
+      if (-not [string]::IsNullOrWhiteSpace([string]$base)) {
+        $candidates += (Join-Path ([string]$base) 'video-factory\logs\install-latest.log')
+      }
+    }
+  } catch { }
+  $fallbackDir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'EmTroLy\logs' } else { Join-Path ([IO.Path]::GetTempPath()) 'EmTroLy\logs' }
+  $fallbackFile = Join-Path $fallbackDir 'video-factory-install-latest.log'
+  $candidates += $fallbackFile
+  $existing = @(
+    $candidates | Select-Object -Unique | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } |
+      ForEach-Object { Get-Item -LiteralPath $_ -ErrorAction SilentlyContinue } |
+      Where-Object { $_ } |
+      Sort-Object LastWriteTimeUtc -Descending
+  )
+  if ($existing.Count -gt 0) {
+    return [string]$existing[0].FullName
+  }
+  return $fallbackFile
+}
+
+function Redact-StoreVideoLogText([string]$Text) {
+  if ([string]::IsNullOrEmpty($Text)) { return '' }
+  $out = $Text
+  foreach ($sec in @($script:storeInstallSecrets)) {
+    if ($sec -and ([string]$sec).Length -ge 8) {
+      $out = $out.Replace([string]$sec, '***REDACTED***')
+    }
+  }
+  $out = [regex]::Replace($out, '\b\d{8,12}:[A-Za-z0-9_-]{25,}\b', '***TG_TOKEN***')
+  $out = [regex]::Replace($out, '\bsk-[A-Za-z0-9_-]{12,}\b', '***API_KEY***')
+  return $out
+}
+
+function Append-StoreVideoInstallLog([string]$Line, [switch]$WriteDisk) {
+  if ([string]::IsNullOrWhiteSpace($Line)) { return }
+  $clean = (Redact-StoreVideoLogText $Line).TrimEnd("`r", "`n")
+  if ([string]::IsNullOrEmpty($script:storeInstallLogText)) {
+    $script:storeInstallLogText = $clean
+  } else {
+    $script:storeInstallLogText += "`r`n" + $clean
+  }
+  if ($storeVideoLogBox) {
+    $storeVideoLogBox.Text = $script:storeInstallLogText
+    if ($storeVideoLogPanel -and $storeVideoLogPanel.Visibility -eq [System.Windows.Visibility]::Visible) {
+      try { $storeVideoLogBox.ScrollToEnd() } catch { }
+    }
+  }
+  if ($WriteDisk -and -not [string]::IsNullOrWhiteSpace($script:storeInstallLogPath)) {
+    try {
+      $parent = Split-Path -Parent $script:storeInstallLogPath
+      if ($parent -and -not (Test-Path -LiteralPath $parent -PathType Container)) {
+        [void][IO.Directory]::CreateDirectory($parent)
+      }
+      [IO.File]::AppendAllText($script:storeInstallLogPath, ($clean + "`r`n"), (New-Object Text.UTF8Encoding($false)))
+    } catch { }
+  }
+}
+
+function Get-StoreVideoBestLogText {
+  if (-not [string]::IsNullOrWhiteSpace($script:storeInstallLogText)) {
+    return (Redact-StoreVideoLogText $script:storeInstallLogText)
+  }
+  $logPath = Get-StoreVideoLogFilePath
+  if ($logPath -and (Test-Path -LiteralPath $logPath -PathType Leaf)) {
+    try {
+      $raw = [IO.File]::ReadAllText($logPath, [Text.Encoding]::UTF8)
+      if (-not [string]::IsNullOrWhiteSpace($raw)) {
+        return (Redact-StoreVideoLogText $raw)
+      }
+    } catch { }
+  }
+  try {
+    $st = Get-EmTroLyInstalledState
+    $vfLoc = Get-EmTroLyVideoFactoryLocations -InstalledState $st
+    if ($vfLoc.InstalledVfDir) {
+      $workerLog = Join-Path $vfLoc.InstalledVfDir 'logs\worker.log'
+      if (Test-Path -LiteralPath $workerLog -PathType Leaf) {
+        $tail = @(Get-Content -LiteralPath $workerLog -Encoding UTF8 -Tail 120 -ErrorAction SilentlyContinue) -join "`r`n"
+        if (-not [string]::IsNullOrWhiteSpace($tail)) {
+          return ("=== Log tiến trình nền Xưởng Video AI ($workerLog) ===`r`n" + (Redact-StoreVideoLogText $tail))
+        }
+      }
+    }
+  } catch { }
+  return "Chưa có nhật ký cài đặt nào được ghi nhận trên máy này.`r`nKhi anh/chị bấm 'Cài Xưởng Video AI' hoặc 'Lưu cấu hình & cập nhật', toàn bộ tiến trình và chi tiết lỗi sẽ tự động hiển thị trực tiếp tại đây."
+}
+
+function Show-StoreVideoLogPanel([switch]$ForceShow) {
+  if (-not $storeVideoLogPanel -or -not $storeVideoLogBox) { return }
+  $storeVideoLogBox.Text = Get-StoreVideoBestLogText
+  $storeVideoLogPanel.Visibility = [System.Windows.Visibility]::Visible
+  if ($storeVideoViewLogBtn) { $storeVideoViewLogBtn.Content = 'Ẩn log' }
+  if ($storeVideoViewLogTopBtn) { $storeVideoViewLogTopBtn.Content = 'Ẩn log' }
+  try {
+    $storeVideoLogBox.ScrollToEnd()
+    if ($ForceShow) { $storeVideoLogPanel.BringIntoView() }
+  } catch { }
+}
+
+function Hide-StoreVideoLogPanel {
+  if (-not $storeVideoLogPanel) { return }
+  $storeVideoLogPanel.Visibility = [System.Windows.Visibility]::Collapsed
+  if ($storeVideoViewLogBtn) { $storeVideoViewLogBtn.Content = 'Xem log' }
+  if ($storeVideoViewLogTopBtn) { $storeVideoViewLogTopBtn.Content = 'Xem log' }
+}
+
+function Toggle-StoreVideoLogPanel {
+  if (-not $storeVideoLogPanel) { return }
+  if ($storeVideoLogPanel.Visibility -eq [System.Windows.Visibility]::Visible) {
+    Hide-StoreVideoLogPanel
+  } else {
+    Show-StoreVideoLogPanel -ForceShow
+  }
+}
+
+function Invoke-CopyStoreVideoLog {
+  $txt = Get-StoreVideoBestLogText
+  try {
+    [System.Windows.Clipboard]::SetText($txt)
+    if ($storeVideoCopyLogBtn) { $storeVideoCopyLogBtn.Content = '✓ Đã chép' }
+  } catch {
+    Show-Error "Không thể sao chép vào Clipboard: $($_.Exception.Message)"
+  }
+}
+
+function Invoke-OpenStoreVideoLogFile {
+  $path = Get-StoreVideoLogFilePath
+  try {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+      $parent = Split-Path -Parent $path
+      if ($parent -and -not (Test-Path -LiteralPath $parent -PathType Container)) {
+        [void][IO.Directory]::CreateDirectory($parent)
+      }
+      [IO.File]::WriteAllText($path, (Get-StoreVideoBestLogText) + "`r`n", (New-Object Text.UTF8Encoding($false)))
+    }
+    Start-Process -FilePath 'notepad.exe' -ArgumentList @($path) | Out-Null
+  } catch {
+    Show-Error "Không thể mở tệp log ($path): $($_.Exception.Message)"
+  }
+}
+
 function Stop-StoreVideoInstall {
   if ($script:storeInstallTimer) { $script:storeInstallTimer.Stop() }
   if ($script:storeInstallProcess) {
@@ -3652,6 +3840,7 @@ function Complete-StoreVideoInstall([bool]$Ok, [string]$ErrorMessage = '', [bool
   if ($storeAppConfigCloseBtn) { $storeAppConfigCloseBtn.IsEnabled = $true }
   $storeAppConfigProgressBar.Visibility = [System.Windows.Visibility]::Collapsed
   if ($Ok) {
+    Append-StoreVideoInstallLog "[$(Get-Date -Format 'HH:mm:ss')] ✓ Hoàn tất cài đặt / cập nhật Xưởng Video AI."
     $storeAppConfigStatusText.Foreground = New-Brush '#047857'
     if ($Standalone) {
       $storeAppConfigStatusText.Text = '✓ Đã cài đặt hoàn tất Xưởng Video AI độc lập! Bấm "Mở Xưởng Video" để sản xuất video ngay trên máy, hoặc cài thêm Em Trợ Lý / nhập Bot Token để điều khiển qua Telegram.'
@@ -3663,8 +3852,19 @@ function Complete-StoreVideoInstall([bool]$Ok, [string]$ErrorMessage = '', [bool
     Update-StoreView
     Update-DashboardCards
   } else {
+    $cleanErr = (Redact-StoreVideoLogText $ErrorMessage).Trim()
+    if ($cleanErr) {
+      Append-StoreVideoInstallLog "[$(Get-Date -Format 'HH:mm:ss')] ✗ Dừng cài đặt: $cleanErr" -WriteDisk
+    } else {
+      Append-StoreVideoInstallLog "[$(Get-Date -Format 'HH:mm:ss')] ✗ Quá trình cài đặt kết thúc chưa thành công." -WriteDisk
+    }
     $storeAppConfigStatusText.Foreground = New-Brush '#B91C1C'
-    $storeAppConfigStatusText.Text = if ($ErrorMessage) { "Không thể hoàn tất cài đặt: $ErrorMessage" } else { 'Không thể hoàn tất cài đặt. Hãy xem lại log và thông số Telegram.' }
+    $storeAppConfigStatusText.Text = if ($cleanErr) {
+      "Không thể hoàn tất cài đặt: $cleanErr"
+    } else {
+      'Không thể hoàn tất cài đặt. Đã mở nhật ký chi tiết bên dưới — hãy kiểm tra bước báo lỗi và thông số Telegram.'
+    }
+    Show-StoreVideoLogPanel -ForceShow
   }
 }
 
@@ -3695,7 +3895,9 @@ function Read-StoreVideoInstallOutput {
       if ($null -eq $errLine) {
         $script:storeInstallStderrClosed = $true
       } elseif ($errLine.Trim()) {
-        $script:storeInstallLastError += $errLine.Trim() + "`n"
+        $trimmedErr = $errLine.Trim()
+        $script:storeInstallLastError += $trimmedErr + "`n"
+        Append-StoreVideoInstallLog "[STDERR] $trimmedErr" -WriteDisk
       }
     }
     while ($script:storeInstallOutputBuffer.Contains("`n")) {
@@ -3708,20 +3910,45 @@ function Read-StoreVideoInstallOutput {
           $pct = [Math]::Min(98, [int][Math]::Round((([int]$evt.index + 1) / 7) * 100))
           if ($evt.state -eq 'done') { $pct = [Math]::Min(99, $pct + 5) }
           $storeAppConfigProgressBar.Value = $pct
-          $storeAppConfigStatusText.Text = "Bước $([int]$evt.index + 1)/7 · $([string]$evt.message)"
+          $stepText = "Bước $([int]$evt.index + 1)/7 · $([string]$evt.message)"
+          $storeAppConfigStatusText.Text = $stepText
+          if ($evt.state -eq 'error' -and $evt.message) {
+            $script:storeInstallStepError = $stepText
+            Append-StoreVideoInstallLog "[LỖI] $stepText"
+          }
         } elseif ($evt.type -eq 'log' -and $evt.message) {
-          $storeAppConfigStatusText.Text = ([string]$evt.message).Trim()
+          $msgTxt = ([string]$evt.message).Trim()
+          $storeAppConfigStatusText.Text = $msgTxt
+          if ($msgTxt.StartsWith('✗')) {
+            $script:storeInstallStepError = $msgTxt
+          }
+          Append-StoreVideoInstallLog $msgTxt
         } elseif ($evt.type -eq 'result') {
           $script:storeInstallResult = $evt
+          if ($evt.PSObject.Properties['log_path'] -and -not [string]::IsNullOrWhiteSpace([string]$evt.log_path)) {
+            $script:storeInstallLogPath = [string]$evt.log_path
+          }
         }
-      } catch { }
+      } catch {
+        Append-StoreVideoInstallLog $line -WriteDisk
+      }
     }
     if ($proc.HasExited -and $script:storeInstallStdoutClosed -and $script:storeInstallStderrClosed) {
       $result = $script:storeInstallResult
       $script:storeInstallResult = $null
       $ok = ($result -and [bool]$result.ok -and $proc.ExitCode -eq 0)
       $isStandalone = [bool]($result -and $result.PSObject.Properties['standalone'] -and $result.standalone)
-      $errText = if ($result -and $result.error) { [string]$result.error } elseif ($script:storeInstallLastError) { [string]$script:storeInstallLastError } else { '' }
+      $errText = if ($result -and $result.PSObject.Properties['error'] -and $result.error) {
+        [string]$result.error
+      } elseif ($script:storeInstallStepError) {
+        [string]$script:storeInstallStepError
+      } elseif ($script:storeInstallLastError) {
+        [string]$script:storeInstallLastError
+      } elseif (-not $ok) {
+        "Bộ cài kết thúc với mã thoát $($proc.ExitCode)."
+      } else {
+        ''
+      }
       Complete-StoreVideoInstall $ok $errText $isStandalone
     }
   } catch {
@@ -3741,6 +3968,18 @@ function Start-StoreVideoInstall {
     $cliPath = Join-Path $installerDir 'install_cli.py'
     $wrapperPs1 = Join-Path $installerDir 'run-store-install.ps1'
     if (-not (Test-Path -LiteralPath $cliPath -PathType Leaf)) { throw 'Không tìm thấy bộ cài Xưởng Video AI trong gói ứng dụng.' }
+    $logDir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'EmTroLy\logs' } else { Join-Path ([IO.Path]::GetTempPath()) 'EmTroLy\logs' }
+    [void][IO.Directory]::CreateDirectory($logDir)
+    $logFilePath = Join-Path $logDir 'video-factory-install-latest.log'
+    $script:storeInstallSecrets = @($cfg.bot_token, $cfg.api_key, $cfg.fb_page_token, $cfg.yt_client_secret) | Where-Object { $_ }
+    $script:storeInstallLogPath = $logFilePath
+    $script:storeInstallLogText = ''
+    $script:storeInstallStepError = ''
+    if ($storeVideoCopyLogBtn) { $storeVideoCopyLogBtn.Content = 'Sao chép log' }
+    $headerLine = "=== Phiên cài đặt Xưởng Video AI lúc $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ===`r`nChế độ Telegram: $($cfg.mode) · Thư mục đích: $targetStateDir`r`n"
+    try { [IO.File]::WriteAllText($logFilePath, $headerLine, (New-Object Text.UTF8Encoding($false))) } catch { }
+    Append-StoreVideoInstallLog $headerLine.TrimEnd()
+
     $python = Resolve-StoreVideoPython
     $cfgPath = Join-Path ([IO.Path]::GetTempPath()) ('emtroly-video-config-' + [guid]::NewGuid().ToString('N') + '.json')
     [IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
@@ -3748,10 +3987,12 @@ function Start-StoreVideoInstall {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     if ($python) {
       $psi.FileName = [string]$python.File
-      $psi.Arguments = [string]$python.Prefix + '-X utf8 ' + (& $quote $cliPath) + ' --config ' + (& $quote $cfgPath) + ' --state-dir ' + (& $quote $targetStateDir)
+      $psi.Arguments = [string]$python.Prefix + '-X utf8 ' + (& $quote $cliPath) + ' --config ' + (& $quote $cfgPath) + ' --state-dir ' + (& $quote $targetStateDir) + ' --log-file ' + (& $quote $logFilePath)
+      Append-StoreVideoInstallLog "Python sử dụng: $($python.File)" -WriteDisk
     } elseif (Test-Path -LiteralPath $wrapperPs1 -PathType Leaf) {
       $psi.FileName = (Join-Path $PSHOME 'powershell.exe')
-      $psi.Arguments = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (& $quote $wrapperPs1) + ' -ConfigPath ' + (& $quote $cfgPath) + ' -StateDir ' + (& $quote $targetStateDir) + ' -PayloadRoot ' + (& $quote $PayloadRoot)
+      $psi.Arguments = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (& $quote $wrapperPs1) + ' -ConfigPath ' + (& $quote $cfgPath) + ' -StateDir ' + (& $quote $targetStateDir) + ' -PayloadRoot ' + (& $quote $PayloadRoot) + ' -LogFile ' + (& $quote $logFilePath)
+      Append-StoreVideoInstallLog 'Đang khởi chạy trình nạp Python tự động (run-store-install.ps1)...' -WriteDisk
     } else {
       throw 'Không tìm thấy Python trên máy. Hãy cài Python 3.12 rồi thử lại.'
     }
@@ -3790,7 +4031,12 @@ function Start-StoreVideoInstall {
   } catch {
     if ($cfgPath -and (Test-Path -LiteralPath $cfgPath)) { Remove-Item -LiteralPath $cfgPath -Force -ErrorAction SilentlyContinue }
     $script:storeInstallProcess = $null
-    Show-Error "Không thể khởi động bộ cài Xưởng Video AI: $($_.Exception.Message)"
+    $startErr = $_.Exception.Message
+    Append-StoreVideoInstallLog "[LỖI KHỞI ĐỘNG] $startErr" -WriteDisk
+    $storeAppConfigStatusText.Foreground = New-Brush '#B91C1C'
+    $storeAppConfigStatusText.Text = "Không thể khởi động bộ cài Xưởng Video AI: $startErr"
+    Show-StoreVideoLogPanel -ForceShow
+    Show-Error "Không thể khởi động bộ cài Xưởng Video AI: $startErr"
   }
 }
 
@@ -4377,7 +4623,7 @@ function Test-FormInputs([bool]$ForManageConfig = $false) {
     if ([string]::IsNullOrWhiteSpace($apiKeyBox.Text)) { if ($setupExtraExpander) { $setupExtraExpander.IsExpanded = $true }; Show-Error 'Hãy nhập Provider API Key.'; return $false }
     if (-not $fullAccessCheck.Checked) { Show-Error 'Hãy tích xác nhận bạn hiểu và đồng ý cấp quyền Full Exec.'; return $false }
     if ($zaloCheck.Checked) {
-      if ([string]::IsNullOrWhiteSpace($qrOwnerBox.Text)) {
+      if ([string]::IsNullOrWhiteSpace($qrOwnerBox.Text) -or ((',' + $ownersBox.Text.Trim() + ',') -notmatch (',' + [regex]::Escape($qrOwnerBox.Text.Trim()) + ','))) {
         $qrOwnerBox.Text = (($ownersBox.Text -split ',')[0]).Trim()
       }
       if ($qrOwnerBox.Text.Trim() -notmatch '^[1-9][0-9]*$' -or ((',' + $ownersBox.Text.Trim() + ',') -notmatch (',' + [regex]::Escape($qrOwnerBox.Text.Trim()) + ','))) {
@@ -7137,6 +7383,11 @@ for ($uIdx = 0; $uIdx -lt $storeAppEnvUrlClearBtns.Count; $uIdx++) {
 if ($storeVideoModeBox) { $storeVideoModeBox.Add_SelectionChanged({ Update-StoreVideoModeState }) }
 if ($storeAppConfigInstallBtn) { $storeAppConfigInstallBtn.Add_Click({ Start-StoreVideoInstall }) }
 if ($storeVideoOpenStudioBtn) { $storeVideoOpenStudioBtn.Add_Click({ Open-StoreVideoStudio }) }
+if ($storeVideoViewLogBtn) { $storeVideoViewLogBtn.Add_Click({ Toggle-StoreVideoLogPanel }) }
+if ($storeVideoViewLogTopBtn) { $storeVideoViewLogTopBtn.Add_Click({ Toggle-StoreVideoLogPanel }) }
+if ($storeVideoHideLogBtn) { $storeVideoHideLogBtn.Add_Click({ Hide-StoreVideoLogPanel }) }
+if ($storeVideoCopyLogBtn) { $storeVideoCopyLogBtn.Add_Click({ Invoke-CopyStoreVideoLog }) }
+if ($storeVideoOpenLogFileBtn) { $storeVideoOpenLogFileBtn.Add_Click({ Invoke-OpenStoreVideoLogFile }) }
 
 $script:lastComboClickTick = 0L
 function Invoke-SetupComboCardSelection([string]$CardMode) {

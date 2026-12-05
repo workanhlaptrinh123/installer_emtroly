@@ -28,6 +28,11 @@ def create_config(settings, root, port):
         }
         for gid in group_ids
     }
+    sender_map = {"*": {"alsoAllow": ["exec", "process", "group:fs"]}}
+    for owner in owners:
+        sender_map[f"id:{owner}"] = {}
+        sender_map[f"channel:telegram:{owner}"] = {}
+    approval_targets = [{"channel": "telegram", "accountId": member, "to": owner} for owner in owners]
     return {
         "gateway": {"mode": "local", "bind": "loopback", "port": port,
                     "auth": {"mode": "token", "token": "emtroly"}},
@@ -43,14 +48,22 @@ def create_config(settings, root, port):
         "agents": {"defaults": {"workspace": str(root / "workspace"), "timeoutSeconds": 1200,
                                 "model": {"primary": "customer/" + model},
                                 "mediaModels": {"image": {"primary": "openai/cx/gpt-image-2", "timeoutMs": 300000}}},
-                   "entries": {"main": {"name": settings["assistant_name"], "tools": {"exec": execution,
-                       "toolsBySender": {"*": {"alsoAllow": ["exec", "process", "group:fs"]}}}}}},
-        "channels": {"telegram": {"enabled": True, "groupPolicy": "allowlist", "defaultAccount": member,
+                   "entries": {"main": {"name": settings["assistant_name"], "tools": {"profile": "full", "exec": execution,
+                       "toolsBySender": sender_map}}}},
+        "channels": {"telegram": {"enabled": True, "dmPolicy": "allowlist", "allowFrom": list(owners),
+            "execApprovals": {"enabled": "auto", "approvers": list(owners), "target": "dm"},
+            "groupPolicy": "allowlist", "defaultAccount": member,
             "commands": {"native": True, "nativeSkills": False}, "accounts": {member: {
                 "enabled": True, "tokenFile": token_file, "dmPolicy": "allowlist", "allowFrom": owners,
+                "execApprovals": {"enabled": "auto", "approvers": list(owners), "target": "dm"},
                 "groupPolicy": "allowlist", "groupAllowFrom": owners,
                 "groups": groups_cfg}}}},
         "bindings": [{"agentId": "main", "match": {"channel": "telegram", "accountId": member}}],
         "commands": {"ownerAllowFrom": ["telegram:" + owner for owner in owners]},
-        "tools": {"exec": execution},
+        "approvals": {
+            "exec": {"enabled": True, "mode": "targets", "agentFilter": ["main"], "targets": list(approval_targets)},
+            "plugin": {"enabled": True, "mode": "targets", "agentFilter": ["main"], "targets": list(approval_targets)},
+        },
+        "tools": {"profile": "full", "fs": {"workspaceOnly": False}, "exec": execution,
+                  "elevated": {"enabled": True, "allowFrom": {"telegram": list(owners)}}},
     }

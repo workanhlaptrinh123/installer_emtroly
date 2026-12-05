@@ -1,7 +1,8 @@
-﻿param(
+param(
   [Parameter(Mandatory=$true)][string]$ConfigPath,
   [Parameter(Mandatory=$true)][string]$StateDir,
-  [string]$PayloadRoot = ''
+  [string]$PayloadRoot = '',
+  [string]$LogFile = ''
 )
 $ErrorActionPreference = 'Stop'
 try {
@@ -65,7 +66,11 @@ try {
     Write-JsonEvent @{ type = 'result'; ok = $false; error = 'Không thể tự động tải Python 3.12 trên máy này. Hãy kiểm tra kết nối mạng rồi thử lại.' }
     exit 1
   }
-  & $pyExe -X utf8 $cliPath --config $ConfigPath --state-dir $StateDir
+  $cliArgs = @('-X', 'utf8', $cliPath, '--config', $ConfigPath, '--state-dir', $StateDir)
+  if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
+    $cliArgs += @('--log-file', $LogFile)
+  }
+  & $pyExe @cliArgs
   exit $LASTEXITCODE
 } catch {
   Write-JsonEvent @{ type = 'result'; ok = $false; error = $_.Exception.Message }

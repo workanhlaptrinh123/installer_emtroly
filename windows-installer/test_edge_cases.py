@@ -2981,6 +2981,68 @@ class Step3CleanPcAndFailureUiTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertIn("VIDEO_FACTORY_STANDALONE_STORE_OK", res.stdout)
 
+    @unittest.skipUnless(SHELL and os.name == "nt", "Requires Windows PowerShell")
+    def test_video_factory_store_view_log_shortcut_and_redacted_auto_open_on_error(self):
+        wiz_src = (ROOT / "windows-installer/wizard.ps1").read_text(encoding="utf-8-sig")
+        with tempfile.TemporaryDirectory(prefix="emtroly-vf-log-ui-") as td:
+            temp = Path(td)
+            home = temp / "home"
+            local = temp / "local"
+            home.mkdir()
+            local.mkdir()
+            secret_tok = "1234567890:AAHSecretBotTokenInVideoLog998877"
+            secret_key = "sk-secretVideoKeyInLog1234567890"
+            probe = f"""
+$vfApp = [pscustomobject]@{{ Id = 'video-factory-ai'; Name = 'Xưởng Video AI'; Installed = $false }}
+Show-StoreVideoConfig $vfApp
+if (-not $storeVideoViewLogBtn -or -not $storeVideoViewLogTopBtn -or -not $storeVideoLogPanel -or -not $storeVideoLogBox) {{
+  throw 'missing-video-log-controls'
+}}
+if ($storeVideoLogPanel.Visibility -ne [System.Windows.Visibility]::Collapsed) {{
+  throw 'log-panel-should-start-collapsed'
+}}
+Toggle-StoreVideoLogPanel
+if ($storeVideoLogPanel.Visibility -ne [System.Windows.Visibility]::Visible) {{
+  throw 'log-panel-did-not-open-on-shortcut'
+}}
+Toggle-StoreVideoLogPanel
+if ($storeVideoLogPanel.Visibility -ne [System.Windows.Visibility]::Collapsed) {{
+  throw 'log-panel-did-not-close-on-toggle'
+}}
+$script:storeInstallSecrets = @('{secret_tok}', '{secret_key}')
+$script:storeInstallLogText = ''
+$script:storeInstallLogPath = Join-Path $env:LOCALAPPDATA 'EmTroLy\\logs\\video-factory-install-latest.log'
+Append-StoreVideoInstallLog 'Bước 5 lỗi kết nối {secret_tok} với key {secret_key}' -WriteDisk
+Complete-StoreVideoInstall $false 'Bước 5/7: Không cập nhật được exec approvals ({secret_key})' $false
+if ($storeVideoLogPanel.Visibility -ne [System.Windows.Visibility]::Visible) {{
+  throw 'log-panel-did-not-auto-open-on-failure'
+}}
+if ($storeAppConfigStatusText.Text -notmatch 'Bước 5/7') {{
+  throw ('status-missing-step-detail:' + $storeAppConfigStatusText.Text)
+}}
+if ($storeAppConfigStatusText.Text -match [regex]::Escape('{secret_key}') -or $storeVideoLogBox.Text -match [regex]::Escape('{secret_tok}') -or $storeVideoLogBox.Text -match [regex]::Escape('{secret_key}')) {{
+  throw 'secret-leaked-in-video-log-ui'
+}}
+$window.Close()
+Write-Output 'VIDEO_LOG_UI_OK'
+"""
+            staged = temp / "wiz-vf-log.ps1"
+            staged.write_text(wiz_src.replace("[void]$window.ShowDialog()", probe), encoding="utf-8-sig")
+            env = {
+                **os.environ,
+                "USERPROFILE": str(home),
+                "LOCALAPPDATA": str(local),
+                "EMTROLY_TEST_MUTEX_NAME": f"Local\\EmTroLy-VfLogTest-{os.getpid()}",
+                "EMTROLY_SUPPRESS_SINGLE_INSTANCE_MSGBOX": "1",
+            }
+            res = run_ps(
+                f'& "{staged}" -PayloadRoot "{ROOT}"\n',
+                env=env,
+                sta=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("VIDEO_LOG_UI_OK", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -134,6 +134,75 @@ class StandaloneVideoFactoryInstallTests(unittest.TestCase):
                 self.assertIn("-100987654321", acc_groups)
                 self.assertIs(acc_groups["-100987654321"]["requireMention"], False)
 
+    def test_install_cli_surfaces_sanitized_step_error_and_writes_log_file(self):
+        import subprocess
+        cli_py = INSTALLER_DIR / "install_cli.py"
+        with tempfile.TemporaryDirectory(prefix="vf-cli-err-") as td:
+            base = Path(td)
+            cfg_file = base / "cfg.json"
+            log_file = base / "logs" / "vf-install.log"
+            secret_tok = "1234567890:AAHSecretTokenForTestingRedaction12345"
+            secret_key = "sk-secretkeyfortestingredaction123456"
+            cfg_file.write_text(
+                json.dumps(
+                    {
+                        "mode": "separate_bot",
+                        "bot_token": "",
+                        "owner_ids": "6980864856",
+                        "api_key": secret_key,
+                        "enable_codex_heal": False,
+                        "install_video_core": True,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            oc_dir = base / "oc"
+            oc_dir.mkdir()
+            (oc_dir / "openclaw.json").write_text(f'{{"note": "{secret_tok}"}}', encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, "-X", "utf8", str(cli_py), "--config", str(cfg_file), "--state-dir", str(oc_dir), "--log-file", str(log_file)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=30,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            events = [json.loads(ln) for ln in proc.stdout.splitlines() if ln.strip()]
+            res_evts = [e for e in events if e.get("type") == "result"]
+            self.assertEqual(len(res_evts), 1)
+            self.assertFalse(res_evts[0]["ok"])
+            self.assertIn("Bước 1/7", res_evts[0].get("error", ""))
+            self.assertIn("Telegram Bot Token", res_evts[0].get("error", ""))
+            self.assertTrue(log_file.is_file())
+            log_txt = log_file.read_text(encoding="utf-8")
+            self.assertIn("Bước 1/7", log_txt)
+            self.assertNotIn(secret_key, log_txt)
+
+    def test_grant_exec_approvals_falls_back_to_sqlite_on_lease_error(self):
+        import contextlib
+        import sqlite3
+        from openclaw_merge import grant_exec_approvals
+        with tempfile.TemporaryDirectory(prefix="vf-sqlite-appr-") as td:
+            sd = Path(td)
+            (sd / "state").mkdir()
+            db_path = sd / "state" / "openclaw.sqlite"
+            with contextlib.closing(sqlite3.connect(str(db_path))) as con:
+                con.execute("CREATE TABLE exec_approvals_config (config_key TEXT PRIMARY KEY, raw_json TEXT, updated_at_ms INTEGER)")
+                con.execute(
+                    "INSERT INTO exec_approvals_config (config_key, raw_json, updated_at_ms) VALUES ('current', ?, 1)",
+                    (json.dumps({"version": 1, "agents": {}}),),
+                )
+                con.commit()
+            with mock.patch("openclaw_merge.subprocess.run") as mock_sub:
+                mock_sub.return_value = mock.Mock(returncode=1, stdout="", stderr="failed to acquire gateway state ownership")
+                ok, msg = grant_exec_approvals("fake-openclaw.cmd", sd, ["main"])
+            self.assertTrue(ok, msg)
+            with contextlib.closing(sqlite3.connect(str(db_path))) as con:
+                raw = con.execute("SELECT raw_json FROM exec_approvals_config WHERE config_key = 'current'").fetchone()[0]
+            saved = json.loads(raw)
+            self.assertEqual(saved["agents"]["main"]["security"], "full")
+            self.assertEqual(saved["agents"]["main"]["ask"], "off")
+
 
 if __name__ == "__main__":
     unittest.main()

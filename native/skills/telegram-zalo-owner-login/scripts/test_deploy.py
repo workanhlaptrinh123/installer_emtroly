@@ -29,7 +29,7 @@ class CompatibilityTests(unittest.TestCase):
             with self.subTest(plugin_id=plugin_id):
                 package = deploy.package_metadata(plugin_id)
                 self.assertEqual(package["name"], plugin_id)
-                self.assertEqual(package["version"], "1.2.0")
+                self.assertEqual(package["version"], "1.3.0")
                 self.assertEqual(package["openclaw"]["extensions"], ["./index.mjs"])
                 self.assertEqual(package["openclaw"]["compat"], {
                     "pluginApi": ">=2026.9.9 <=2026.12.1", "minGatewayVersion": "2026.9.9"})
@@ -39,7 +39,7 @@ class DeploymentChecks(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name) / ".openclaw"
+        self.root = Path(self.temporary.name).resolve() / ".openclaw"
         self.workspace = self.root / "workspace"
         self.workspace.mkdir(parents=True)
         self.config = {

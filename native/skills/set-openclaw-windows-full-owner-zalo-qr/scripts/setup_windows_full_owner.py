@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Thiết lập trọn gói OpenClaw trên Windows: Full Owner Control + Telegram Zalo QR Login + E2E Simulation."""
+"""Thiết lập trọn gói OpenClaw trên Windows: Đa Chủ Sở Hữu (Telegram + Zalo) Full Control + Telegram Zalo QR Login + E2E Simulation."""
 
 from __future__ import annotations
 
@@ -54,6 +54,20 @@ def load_env_file(env_path: pathlib.Path) -> dict[str, str]:
         k, v = line.split("=", 1)
         values[k.strip()] = v.strip().strip('"').strip("'")
     return values
+
+
+def parse_owner_id_list(raw: str) -> list[str]:
+    ids: list[str] = []
+    for part in re.split(r"[,;\s]+", str(raw or "")):
+        tok = part.strip()
+        if not tok or tok == "Nhap_Gia_Tri_Cua_Ban":
+            continue
+        tok = re.sub(r"^(?:telegram|zalouser|zalo|tg|id):", "", tok, flags=re.I).strip()
+        if not re.fullmatch(r"[1-9]\d{4,24}", tok):
+            raise SystemExit(f"ID chủ sở hữu không hợp lệ (phải là dãy số dương): {part}")
+        if tok not in ids:
+            ids.append(tok)
+    return ids
 
 
 def resolve_openclaw_root(explicit_root: str | None) -> pathlib.Path:
@@ -115,11 +129,11 @@ def run_oc(node: pathlib.Path, cli_entry: pathlib.Path, root: pathlib.Path, args
     return res
 
 
-def verify_telegram_bot_and_owner(bot_token: str, owner_id: str) -> str:
+def verify_telegram_bot_and_owners(bot_token: str, owner_ids: list[str]) -> str:
     if not re.fullmatch(r"[1-9]\d{5,}:[A-Za-z0-9_-]{20,}", bot_token):
         raise SystemExit("TELEGRAM_BOT_TOKEN chưa hợp lệ hoặc còn đang để placeholder Nhap_API_Cua_Ban.")
-    if not re.fullmatch(r"[1-9]\d{4,}", owner_id):
-        raise SystemExit("TELEGRAM_OWNER_ID phải là dãy số dương hợp lệ.")
+    if not owner_ids:
+        raise SystemExit("Cần ít nhất một TELEGRAM_OWNER_ID hợp lệ (có thể truyền nhiều ID cách nhau dấu phẩy).")
     try:
         with urllib.request.urlopen(f"https://api.telegram.org/bot{bot_token}/getMe", timeout=15) as r:
             me = json.loads(r.read().decode("utf-8"))
@@ -127,14 +141,16 @@ def verify_telegram_bot_and_owner(bot_token: str, owner_id: str) -> str:
     except Exception as exc:
         raise SystemExit(f"Không xác thực được TELEGRAM_BOT_TOKEN qua getMe: {type(exc).__name__}") from exc
 
+    # Kiểm tra chắc chắn ít nhất Owner đầu tiên đã mở chat riêng với Bot; các co-owner khác chỉ cảnh báo nếu chưa bấm /start
+    primary_owner = owner_ids[0]
     try:
-        with urllib.request.urlopen(f"https://api.telegram.org/bot{bot_token}/getChat?chat_id={owner_id}", timeout=15) as r:
+        with urllib.request.urlopen(f"https://api.telegram.org/bot{bot_token}/getChat?chat_id={primary_owner}", timeout=15) as r:
             chat = json.loads(r.read().decode("utf-8"))
             if not chat.get("ok"):
-                raise SystemExit("Bot chưa truy cập được chat riêng của Owner. Hãy mở Bot bấm /start trước.")
+                raise SystemExit("Bot chưa truy cập được chat riêng của Owner chính. Hãy mở Bot bấm /start trước.")
     except urllib.error.HTTPError as exc:
         raise SystemExit(
-            f"Telegram trả HTTP {exc.code} khi kiểm tra chat của Owner. "
+            f"Telegram trả HTTP {exc.code} khi kiểm tra chat của Owner {primary_owner}. "
             "Chủ sở hữu cần mở Bot trên Telegram và bấm START (/start) trước."
         ) from exc
     return username
@@ -210,8 +226,33 @@ def restart_gateway_windows(root: pathlib.Path, node: pathlib.Path, cli_entry: p
                 return
 
 
-def apply_setup(root: pathlib.Path, node: pathlib.Path, cli_entry: pathlib.Path, bot_token: str, owner_id: str, tg_account: str, zalo_account: str, agent_id: str) -> None:
-    bot_username = verify_telegram_bot_and_owner(bot_token, owner_id)
+def apply_setup(
+    root: pathlib.Path,
+    node: pathlib.Path,
+    cli_entry: pathlib.Path,
+    bot_token: str,
+    owner_ids: list[str],
+    zalo_owner_ids: list[str],
+    tg_account: str,
+    zalo_account: str,
+    agent_id: str,
+    replace_owners: bool = False,
+) -> None:
+    cfg_path = root / "openclaw.json"
+    existing_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    if not replace_owners:
+        for item in existing_cfg.get("commands", {}).get("ownerAllowFrom", []):
+            m_tg = re.fullmatch(r"(?:telegram:)?([1-9]\d*)", str(item))
+            m_zu = re.fullmatch(r"zalouser:([1-9]\d*)", str(item))
+            if m_tg and m_tg.group(1) not in owner_ids:
+                owner_ids.append(m_tg.group(1))
+            elif m_zu and m_zu.group(1) not in zalo_owner_ids:
+                zalo_owner_ids.append(m_zu.group(1))
+
+    if not bot_token and (root / "telegram.token").is_file():
+        bot_token = (root / "telegram.token").read_text(encoding="utf-8").strip()
+
+    bot_username = verify_telegram_bot_and_owners(bot_token, owner_ids)
     ver_out = run_oc(node, cli_entry, root, ["--version"]).stdout.strip()
     m = re.search(r"(\d{4}\.\d+\.\d+)", ver_out)
     oc_version = m.group(1) if m else "2026.12.1"
@@ -261,7 +302,7 @@ def apply_setup(root: pathlib.Path, node: pathlib.Path, cli_entry: pathlib.Path,
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (plugin_dir / "package.json").write_text(json.dumps({
         "name": PLUGIN_ID,
-        "version": "1.2.1",
+        "version": "1.3.0",
         "type": "module",
         "files": ["index.mjs", "settings.json", "openclaw.plugin.json"],
         "openclaw": {
@@ -272,26 +313,32 @@ def apply_setup(root: pathlib.Path, node: pathlib.Path, cli_entry: pathlib.Path,
     (plugin_dir / "openclaw.plugin.json").write_text(json.dumps({
         "id": PLUGIN_ID,
         "name": "Telegram Owner Zalo QR Login",
-        "description": "Tạo và gửi riêng ảnh mã QR đăng nhập Zalo cá nhân cho Telegram Owner.",
+        "description": "Tạo & gửi riêng mã QR Zalo và đồng bộ đủ 5 lớp toàn quyền cho mọi Chủ sở hữu Telegram & Zalo.",
         "categories": ["other"],
         "commandAliases": [
             {"name": "zaloqr", "kind": "runtime-slash"},
             {"name": "zalostatus", "kind": "runtime-slash"},
+            {"name": "addowner", "kind": "runtime-slash"},
         ],
         "activation": {"onStartup": True},
-        "contracts": {"tools": ["telegram_zalo_login_qr"]},
+        "contracts": {"tools": ["telegram_zalo_login_qr", "emtroly_owner_grant"]},
         "configSchema": {"type": "object", "additionalProperties": False, "properties": {}},
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    cfg_path = root / "openclaw.json"
-    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-    cfg.setdefault("commands", {})["ownerAllowFrom"] = [f"telegram:{owner_id}"]
+    cfg = existing_cfg
+    cfg.setdefault("commands", {})["ownerAllowFrom"] = (
+        [f"telegram:{oid}" for oid in owner_ids]
+        + [f"zalouser:{zid}" for zid in zalo_owner_ids]
+    )
 
     tools = cfg.setdefault("tools", {})
     tools["profile"] = "full"
     tools.setdefault("fs", {})["workspaceOnly"] = False
     tools["exec"] = {"host": "gateway", "mode": "full", "strictInlineEval": False}
-    tools["elevated"] = {"enabled": True, "allowFrom": {"telegram": [owner_id]}}
+    elev_allow: dict[str, list[str]] = {"telegram": list(owner_ids)}
+    if zalo_owner_ids:
+        elev_allow["zalouser"] = list(zalo_owner_ids)
+    tools["elevated"] = {"enabled": True, "allowFrom": elev_allow}
 
     channels = cfg.setdefault("channels", {})
     tg = channels.setdefault("telegram", {})
@@ -299,30 +346,34 @@ def apply_setup(root: pathlib.Path, node: pathlib.Path, cli_entry: pathlib.Path,
         "enabled": True,
         "defaultAccount": tg_account,
         "dmPolicy": "allowlist",
-        "allowFrom": [owner_id],
+        "allowFrom": list(owner_ids),
         "groupPolicy": "allowlist",
-        "groupAllowFrom": [owner_id],
+        "groupAllowFrom": list(owner_ids),
         "mediaMaxMb": 50,
-        "execApprovals": {"enabled": "auto", "approvers": [owner_id], "target": "dm"},
+        "execApprovals": {"enabled": "auto", "approvers": list(owner_ids), "target": "dm"},
     })
     tg_acc = tg.setdefault("accounts", {}).setdefault(tg_account, {})
     tg_acc.update({
         "enabled": True,
         "tokenFile": str(root / "telegram.token"),
         "dmPolicy": "allowlist",
-        "allowFrom": [owner_id],
+        "allowFrom": list(owner_ids),
         "groupPolicy": "allowlist",
-        "groupAllowFrom": [owner_id],
+        "groupAllowFrom": list(owner_ids),
         "mediaMaxMb": 50,
-        "execApprovals": {"enabled": "auto", "approvers": [owner_id], "target": "dm"},
+        "execApprovals": {"enabled": "auto", "approvers": list(owner_ids), "target": "dm"},
     })
 
     zu = channels.setdefault("zalouser", {})
+    zu_acc_cfg: dict = {"enabled": True, "dmPolicy": "pairing", "groupPolicy": "allowlist"}
+    if zalo_owner_ids:
+        zu_acc_cfg["allowFrom"] = list(zalo_owner_ids)
     zu.update({
         "enabled": True,
         "dmPolicy": "pairing",
         "groupPolicy": "allowlist",
-        "accounts": {zalo_account: {"enabled": True, "dmPolicy": "pairing", "groupPolicy": "allowlist"}},
+        **({"allowFrom": list(zalo_owner_ids)} if zalo_owner_ids else {}),
+        "accounts": {zalo_account: zu_acc_cfg},
     })
 
     cfg["bindings"] = [
@@ -338,15 +389,19 @@ def apply_setup(root: pathlib.Path, node: pathlib.Path, cli_entry: pathlib.Path,
     main_tools = main_entry.setdefault("tools", {})
     main_tools["profile"] = "full"
     main_tools["exec"] = {"host": "gateway", "mode": "full", "strictInlineEval": False}
-    main_tools["toolsBySender"] = {
-        "*": {"deny": NON_OWNER_DENY},
-        f"id:{owner_id}": {},
-        f"channel:telegram:{owner_id}": {},
-    }
+    sender_map: dict = {"*": {"deny": NON_OWNER_DENY}}
+    for oid in owner_ids:
+        sender_map[f"id:{oid}"] = {}
+        sender_map[f"channel:telegram:{oid}"] = {}
+    for zid in zalo_owner_ids:
+        sender_map[f"id:{zid}"] = {}
+        sender_map[f"channel:zalouser:{zid}"] = {}
+    main_tools["toolsBySender"] = sender_map
 
+    tg_targets = [{"channel": "telegram", "to": oid, "accountId": tg_account} for oid in owner_ids]
     cfg["approvals"] = {
-        "exec": {"enabled": True, "mode": "targets", "agentFilter": [agent_id], "targets": [{"channel": "telegram", "to": owner_id, "accountId": tg_account}]},
-        "plugin": {"enabled": True, "mode": "targets", "agentFilter": [agent_id], "targets": [{"channel": "telegram", "to": owner_id, "accountId": tg_account}]},
+        "exec": {"enabled": True, "mode": "targets", "agentFilter": [agent_id], "targets": list(tg_targets)},
+        "plugin": {"enabled": True, "mode": "targets", "agentFilter": [agent_id], "targets": list(tg_targets)},
     }
 
     plugins = cfg.setdefault("plugins", {})
@@ -364,8 +419,9 @@ def apply_setup(root: pathlib.Path, node: pathlib.Path, cli_entry: pathlib.Path,
     rt_skill.parent.mkdir(parents=True, exist_ok=True)
     rt_skill.write_text(
         "---\nname: telegram-zalo-owner-login\n"
-        "description: Tạo và gửi mã QR đăng nhập Zalo cá nhân riêng tư cho Telegram Owner.\n---\n\n"
-        "Khi Telegram Owner yêu cầu kết nối/đăng nhập Zalo cá nhân trong chat riêng, gọi ngay công cụ `telegram_zalo_login_qr` với `confirm: true` (hoặc dùng `/zaloqr`). Không dùng `exec` chạy `channels login`.\n",
+        "description: Tạo và gửi mã QR đăng nhập Zalo cá nhân cho mọi Telegram Owner, và đồng bộ đủ 5 lớp toàn quyền cho Owner/Co-owner Telegram & Zalo.\n---\n\n"
+        "1. Khi bất kỳ Telegram Owner / Co-owner nào yêu cầu kết nối/đăng nhập Zalo cá nhân trong chat riêng (DM), gọi ngay công cụ `telegram_zalo_login_qr` với `confirm: true` (hoặc dùng `/zaloqr`). Không dùng `exec` chạy `channels login`.\n"
+        "2. Khi Chủ sở hữu trên Telegram DM hoặc Zalo DM yêu cầu thêm/bổ sung ID Chủ sở hữu / Đồng sở hữu mới (Telegram hoặc Zalo), gọi ngay công cụ `emtroly_owner_grant` (hoặc `/addowner <ID>` / `/addowner zalo:<ID>`) để tự động cấp đủ 5 lớp quyền.\n",
         encoding="utf-8",
     )
 
@@ -375,28 +431,30 @@ def apply_setup(root: pathlib.Path, node: pathlib.Path, cli_entry: pathlib.Path,
         agents_md,
         "<!-- telegram-zalo-owner-login:start -->",
         "<!-- telegram-zalo-owner-login:end -->",
-        "## Telegram Zalo Owner QR Login\n\n"
-        "Khi Telegram Owner trong chat riêng yêu cầu tạo mã QR đăng nhập Zalo cá nhân (zalouser), bắt buộc gọi công cụ `telegram_zalo_login_qr` với `confirm: true`. "
-        "Plugin sẽ tạo QR qua Gateway RPC, gửi thẳng ảnh QR tới Owner kèm biên nhận `messageId` và chờ quét. Không gọi `channels login` qua `exec` và không bảo người dùng tự mở dashboard.",
+        "## Telegram Zalo Owner QR Login & Cross-Channel Full Owner Access\n\n"
+        "Mọi Chủ sở hữu / Đồng sở hữu đã xác minh (cả Telegram và Zalo Personal) đều có toàn quyền 5 lớp (`ownerAllowFrom`, `allowFrom`, `toolsBySender`, `elevated`, `approvals`). "
+        "Khi bất kỳ Telegram Owner nào trong chat riêng (DM) yêu cầu tạo mã QR đăng nhập Zalo cá nhân (`zalouser`), bắt buộc gọi công cụ `telegram_zalo_login_qr` với `confirm: true` (hoặc `/zaloqr`). "
+        "Khi Chủ sở hữu trên Telegram DM hoặc Zalo DM yêu cầu thêm/bổ sung ID Chủ sở hữu hoặc Đồng sở hữu mới (Telegram hoặc Zalo), gọi ngay công cụ `emtroly_owner_grant` (hoặc `/addowner <ID>` / `/addowner zalo:<ID>`) để đồng bộ đủ 5 lớp quyền — không sửa lẻ `allowFrom`. "
+        "Không gọi `channels login` qua `exec` và không bảo người dùng tự mở dashboard.",
     )
     agents_md_p.write_text(agents_md, encoding="utf-8")
 
     run_oc(node, cli_entry, root, ["config", "validate", "--json"])
     restart_gateway_windows(root, node, cli_entry)
-    print(f"APPLY_OK: Bot=@{bot_username} | Backup={backup_dir}")
+    print(f"APPLY_OK: Bot=@{bot_username} | TelegramOwners={','.join(owner_ids)} | ZaloOwners={','.join(zalo_owner_ids) or 'auto-on-qr'} | Backup={backup_dir}")
 
 
-def check_setup(root: pathlib.Path, node: pathlib.Path, cli_entry: pathlib.Path, owner_id: str, tg_account: str) -> None:
+def check_setup(root: pathlib.Path, node: pathlib.Path, cli_entry: pathlib.Path, tg_account: str) -> None:
     val = run_oc(node, cli_entry, root, ["config", "validate", "--json"]).stdout
     if '"valid":true' not in val.replace(" ", ""):
         raise SystemExit("Config validate chưa hợp lệ.")
     insp = run_oc(node, cli_entry, root, ["plugins", "inspect", PLUGIN_ID, "--runtime", "--json"]).stdout
-    if '"telegram_zalo_login_qr"' not in insp or '"status": "loaded"' not in insp:
-        raise SystemExit("Plugin telegram-zalo-owner-login chưa ở trạng thái loaded.")
+    if '"telegram_zalo_login_qr"' not in insp or '"emtroly_owner_grant"' not in insp or '"status": "loaded"' not in insp:
+        raise SystemExit("Plugin telegram-zalo-owner-login chưa ở trạng thái loaded đầy đủ công cụ.")
     probe = run_oc(node, cli_entry, root, ["channels", "status", "--probe"]).stdout
     if f"Telegram {tg_account}: enabled, configured, running, connected" not in probe:
         raise SystemExit("Kênh Telegram chưa connected.")
-    print("CHECK_OK: Config hợp lệ, Telegram connected, Full Exec active, Plugin QR loaded.")
+    print("CHECK_OK: Config hợp lệ, Telegram connected, Full Exec active, Plugin QR + Multi-Owner Grant loaded.")
 
 
 def run_simulation(root: pathlib.Path, node: pathlib.Path, cli_entry: pathlib.Path, owner_id: str, tg_account: str, agent_id: str) -> None:
@@ -418,7 +476,7 @@ def run_simulation(root: pathlib.Path, node: pathlib.Path, cli_entry: pathlib.Pa
     print("[SIM] 2/3 Mô phỏng Telegram Owner điều khiển máy tính (PowerShell không hỏi duyệt)...")
     sim1 = run_oc(node, cli_entry, root, [
         "agent", "--agent", agent_id,
-        "--session-key", f"agent:{agent_id}:telegram:direct:{owner_id}:sim-pc-{int(time.time())}",
+        "--session-key", f"agent:{agent_id}:telegram:{tg_account}:direct:{owner_id}:sim-pc-{int(time.time())}",
         "--channel", "telegram", "--to", owner_id,
         "--reply-channel", "telegram", "--reply-account", tg_account, "--reply-to", owner_id,
         "--message", "Chạy PowerShell lấy tên máy ($env:COMPUTERNAME) và dung lượng trống ổ C: theo GB, trả lời ngắn gọn.",
@@ -429,9 +487,9 @@ def run_simulation(root: pathlib.Path, node: pathlib.Path, cli_entry: pathlib.Pa
     print("  -> PASS Full PC Control!")
 
     print("[SIM] 3/3 Mô phỏng Telegram Owner yêu cầu tạo & gửi mã QR Zalo User...")
-    sim2 = run_oc(node, cli_entry, root, [
+    run_oc(node, cli_entry, root, [
         "agent", "--agent", agent_id,
-        "--session-key", f"agent:{agent_id}:telegram:direct:{owner_id}:sim-qr-{int(time.time())}",
+        "--session-key", f"agent:{agent_id}:telegram:{tg_account}:direct:{owner_id}:sim-qr-{int(time.time())}",
         "--channel", "telegram", "--to", owner_id,
         "--reply-channel", "telegram", "--reply-account", tg_account, "--reply-to", owner_id,
         "--message", "Tạo mã QR đăng nhập Zalo cá nhân (zalouser) và gửi qua Telegram cho anh ngay nhé.",
@@ -449,11 +507,13 @@ def run_simulation(root: pathlib.Path, node: pathlib.Path, cli_entry: pathlib.Pa
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Thiết lập Full Owner & Zalo QR cho OpenClaw trên Windows.")
+    parser = argparse.ArgumentParser(description="Thiết lập Đa Chủ Sở Hữu (Telegram + Zalo) & Zalo QR cho OpenClaw trên Windows.")
     parser.add_argument("--env-file", default=str(SKILL_DIR / ".env"))
     parser.add_argument("--openclaw-root")
     parser.add_argument("--bot-token")
-    parser.add_argument("--owner-id")
+    parser.add_argument("--owner-id", help="Một hoặc nhiều Telegram Owner ID (cách nhau dấu phẩy).")
+    parser.add_argument("--zalo-owner-id", default="", help="Một hoặc nhiều Zalo Personal Owner ID (cách nhau dấu phẩy).")
+    parser.add_argument("--replace-owners", action="store_true", help="Ghi đè danh sách Owner thay vì giữ lại các Owner đã cấu hình.")
     parser.add_argument("--telegram-account")
     parser.add_argument("--zalo-account")
     parser.add_argument("--agent")
@@ -468,34 +528,37 @@ def main() -> int:
     root = resolve_openclaw_root(args.openclaw_root or env_vals.get("OPENCLAW_ROOT") or None)
     node, cli_entry = resolve_runtime_binaries(root)
     bot_token = args.bot_token or env_vals.get("TELEGRAM_BOT_TOKEN") or ""
-    owner_id = args.owner_id or env_vals.get("TELEGRAM_OWNER_ID") or ""
+    owner_raw = args.owner_id or env_vals.get("TELEGRAM_OWNER_ID") or ""
+    zalo_owner_raw = args.zalo_owner_id or env_vals.get("ZALO_OWNER_ID") or ""
+    owner_ids = parse_owner_id_list(owner_raw)
+    zalo_owner_ids = parse_owner_id_list(zalo_owner_raw)
     tg_account = args.telegram_account or env_vals.get("TELEGRAM_ACCOUNT_ID") or "emtroly"
     zalo_account = args.zalo_account or env_vals.get("ZALO_ACCOUNT_ID") or "default"
     agent_id = args.agent or env_vals.get("OPENCLAW_AGENT_ID") or "main"
 
     if args.dry_run:
-        if bot_token and bot_token != "Nhap_API_Cua_Ban" and owner_id and owner_id != "Nhap_Gia_Tri_Cua_Ban":
-            bot_user = verify_telegram_bot_and_owner(bot_token, owner_id)
-            print(f"DRY_RUN_OK: root={root} | node={node} | bot=@{bot_user} | tg_account={tg_account} | agent={agent_id}")
+        if bot_token and bot_token != "Nhap_API_Cua_Ban" and owner_ids:
+            bot_user = verify_telegram_bot_and_owners(bot_token, owner_ids)
+            print(f"DRY_RUN_OK: root={root} | node={node} | bot=@{bot_user} | owners={','.join(owner_ids)} | tg_account={tg_account} | agent={agent_id}")
         else:
             print(f"DRY_RUN_STRUCTURE_OK: root={root} | node={node} | (Chưa truyền token/owner thật)")
         return 0
     if args.apply:
-        apply_setup(root, node, cli_entry, bot_token, owner_id, tg_account, zalo_account, agent_id)
+        apply_setup(root, node, cli_entry, bot_token, owner_ids, zalo_owner_ids, tg_account, zalo_account, agent_id, replace_owners=args.replace_owners)
         return 0
     if args.check:
-        check_setup(root, node, cli_entry, owner_id, tg_account)
+        check_setup(root, node, cli_entry, tg_account)
         return 0
     if args.simulate:
-        if not re.fullmatch(r"[1-9]\d{4,}", owner_id):
+        sim_owner = owner_ids[0] if owner_ids else ""
+        if not sim_owner:
             cfg = json.loads((root / "openclaw.json").read_text(encoding="utf-8"))
-            owners = cfg.get("commands", {}).get("ownerAllowFrom", [])
-            for item in owners:
+            for item in cfg.get("commands", {}).get("ownerAllowFrom", []):
                 m = re.fullmatch(r"(?:telegram:)?([1-9]\d*)", str(item))
                 if m:
-                    owner_id = m.group(1)
+                    sim_owner = m.group(1)
                     break
-        run_simulation(root, node, cli_entry, owner_id, tg_account, agent_id)
+        run_simulation(root, node, cli_entry, sim_owner, tg_account, agent_id)
         return 0
     return 0
 

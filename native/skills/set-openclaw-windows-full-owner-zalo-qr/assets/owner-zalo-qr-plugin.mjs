@@ -11,11 +11,47 @@ let loginActive = false;
 function normalizedTarget(value) {
   const raw = String(value ?? "").trim();
   if (!raw) return "";
-  if (raw.includes(":group:") || raw.startsWith("-")) return raw;
+  if (raw.includes(":group:") || raw.includes(":supergroup:") || raw.includes(":channel:") || raw.startsWith("-")) return raw;
   const parts = raw.split(":").filter(Boolean);
   const tail = parts.at(-1) ?? "";
   if (/^[1-9]\d*$/.test(tail)) return tail;
-  return raw.replace(/^telegram:/, "").replace(/^user:/, "");
+  return raw.replace(/^(?:telegram|zalouser|zalo|tg):/i, "").replace(/^user:/i, "");
+}
+
+function isGroupOrChannelRaw(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return false;
+  return (
+    raw.startsWith("-") ||
+    raw.includes(":group:") ||
+    raw.includes(":supergroup:") ||
+    raw.includes(":channel:") ||
+    raw.includes(":room:") ||
+    raw.startsWith("telegram:group:") ||
+    raw.startsWith("telegram:channel:") ||
+    raw.startsWith("zalouser:group:")
+  );
+}
+
+export function extractDirectPeerFromSessionKey(sessionKey, channelName = "telegram", expectedAccount = "") {
+  const sk = String(sessionKey ?? "").trim();
+  if (!sk || isGroupOrChannelRaw(sk)) return "";
+  const escapedCh = String(channelName).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const reScoped = new RegExp(`(?:^|:)${escapedCh}:(?:([A-Za-z0-9_.-]+):)?(?:direct|dm|private|user):([1-9]\\d*)(?:$|:)`);
+  const m1 = sk.match(reScoped);
+  if (m1) {
+    const acc = m1[1] ?? "";
+    if (acc && expectedAccount && acc !== expectedAccount) return "";
+    return m1[2];
+  }
+  const reShort = new RegExp(`^${escapedCh}:(?:([A-Za-z0-9_.-]+):)?([1-9]\\d*)$`);
+  const m2 = sk.match(reShort);
+  if (m2) {
+    const acc = m2[1] ?? "";
+    if (acc && expectedAccount && acc !== expectedAccount && !/^(?:direct|dm|private|user)$/.test(acc)) return "";
+    return m2[2];
+  }
+  return "";
 }
 
 export function telegramOwners(config) {
@@ -25,46 +61,82 @@ export function telegramOwners(config) {
   }));
 }
 
+export function zaloOwners(config) {
+  return new Set((config.commands?.ownerAllowFrom ?? []).flatMap((entry) => {
+    const match = String(entry).match(/^zalouser:([1-9]\d*)$/);
+    return match ? [match[1]] : [];
+  }));
+}
+
 function currentConfig() {
   return JSON.parse(readFileSync(path.join(stateRoot, "openclaw.json"), "utf8"));
 }
 
-function isDirectTelegramContext(context, sender) {
+function isDirectChannelContext(context, sender, channelName = "telegram", expectedAccount = settings.telegramAccount) {
+  const chatType = String(context.chatType ?? context.deliveryContext?.chatType ?? "").trim().toLowerCase();
+  if (chatType === "group" || chatType === "supergroup" || chatType === "channel" || chatType === "room") {
+    return false;
+  }
   const fromRaw = String(context.from ?? "").trim();
   const toRaw = String(context.to ?? context.agentTo ?? context.deliveryContext?.to ?? "").trim();
+  const chatIdRaw = String(context.chatId ?? context.conversationId ?? context.nativeChannelId ?? "").trim();
   const sessionKey = String(context.sessionKey ?? "").trim();
   if (
-    fromRaw.startsWith("telegram:group:") ||
-    fromRaw.startsWith("telegram:channel:") ||
-    toRaw.startsWith("telegram:group:") ||
-    toRaw.startsWith("telegram:channel:") ||
-    toRaw.startsWith("-") ||
-    sessionKey.includes(":telegram:group:") ||
-    sessionKey.includes(":telegram:channel:")
+    isGroupOrChannelRaw(fromRaw) ||
+    isGroupOrChannelRaw(toRaw) ||
+    isGroupOrChannelRaw(chatIdRaw) ||
+    isGroupOrChannelRaw(sessionKey)
   ) {
     return false;
   }
   if (toRaw && normalizedTarget(toRaw) === sender) return true;
   if (fromRaw && normalizedTarget(fromRaw) === sender) return true;
-  if (sessionKey.includes(`:telegram:direct:${sender}`)) return true;
-  if (sessionKey === `agent:${settings.agentId}:main` && normalizedTarget(context.requesterSenderId ?? "") === sender) return true;
+  if (chatIdRaw && normalizedTarget(chatIdRaw) === sender) return true;
+  if (extractDirectPeerFromSessionKey(sessionKey, channelName, expectedAccount) === sender) return true;
+  const contextSender = normalizedTarget(context.requesterSenderId ?? context.senderId ?? "");
+  if (
+    (sessionKey === `agent:${settings.agentId}:main` || sessionKey.startsWith(`agent:${settings.agentId}:main:`)) &&
+    contextSender === sender
+  ) {
+    return true;
+  }
+  if ((chatType === "direct" || chatType === "private") && contextSender === sender) {
+    return true;
+  }
   return false;
+}
+
+export function isDirectTelegramContext(context, sender) {
+  return isDirectChannelContext(context, sender, "telegram", settings.telegramAccount);
+}
+
+function detectContextChannel(context) {
+  const route = context.deliveryContext ?? {};
+  const explicit = route.channel ?? context.messageChannel ?? context.agentChannel ?? context.channelId ?? context.channel;
+  if (explicit) return String(explicit).trim().toLowerCase();
+  const fromRaw = String(context.from ?? "").trim().toLowerCase();
+  if (fromRaw.startsWith("telegram:")) return "telegram";
+  if (fromRaw.startsWith("zalouser:")) return "zalouser";
+  const sk = String(context.sessionKey ?? "");
+  if (sk.includes(":telegram:")) return "telegram";
+  if (sk.includes(":zalouser:")) return "zalouser";
+  return "";
 }
 
 export function resolveAuthorizedTelegramOwner(context, config = currentConfig()) {
   const route = context.deliveryContext ?? {};
-  const channel = route.channel ?? context.messageChannel ?? context.agentChannel;
-  const accountId = route.accountId ?? context.agentAccountId;
+  const channel = detectContextChannel(context);
+  const accountId = route.accountId ?? context.agentAccountId ?? context.accountId;
   if (context.senderIsOwner !== true) return "";
   if (channel !== "telegram") return "";
   if (accountId && accountId !== settings.telegramAccount) return "";
   if (context.agentId && context.agentId !== settings.agentId) return "";
   if (typeof context.assertInvocationCurrent !== "function") return "";
   const owners = telegramOwners(config);
-  let sender = normalizedTarget(context.requesterSenderId ?? "");
+  let sender = normalizedTarget(context.requesterSenderId ?? context.senderId ?? "");
   if ((!sender || sender === "gateway-owner") && (!context.requesterSenderId || context.requesterSenderId === "gateway-owner")) {
-    const directMatch = String(context.sessionKey ?? "").match(/:telegram:direct:([1-9]\d*)(?:$|:)/);
-    const candidate = directMatch?.[1] || normalizedTarget(route.to ?? context.to ?? context.agentTo ?? "");
+    const directPeer = extractDirectPeerFromSessionKey(context.sessionKey, "telegram", settings.telegramAccount);
+    const candidate = directPeer || normalizedTarget(route.to ?? context.to ?? context.agentTo ?? context.nativeChannelId ?? "");
     if (candidate && owners.has(candidate)) sender = candidate;
   }
   if (!sender || !owners.has(sender)) return "";
@@ -72,18 +144,63 @@ export function resolveAuthorizedTelegramOwner(context, config = currentConfig()
   return sender;
 }
 
+export function resolveAuthorizedCrossChannelOwner(context, config = currentConfig()) {
+  const tgOwner = resolveAuthorizedTelegramOwner(context, config);
+  if (tgOwner) return { channel: "telegram", sender: tgOwner };
+  const route = context.deliveryContext ?? {};
+  const channel = detectContextChannel(context);
+  const accountId = route.accountId ?? context.agentAccountId ?? context.accountId;
+  if (context.senderIsOwner !== true) return null;
+  if (channel !== "zalouser") return null;
+  if (accountId && accountId !== settings.zaloAccount) return null;
+  if (context.agentId && context.agentId !== settings.agentId) return null;
+  if (typeof context.assertInvocationCurrent !== "function") return null;
+  const zOwners = zaloOwners(config);
+  let sender = normalizedTarget(context.requesterSenderId ?? context.senderId ?? "");
+  if ((!sender || sender === "gateway-owner") && (!context.requesterSenderId || context.requesterSenderId === "gateway-owner")) {
+    const directPeer = extractDirectPeerFromSessionKey(context.sessionKey, "zalouser", settings.zaloAccount);
+    const candidate = directPeer || normalizedTarget(route.to ?? context.to ?? context.agentTo ?? context.nativeChannelId ?? "");
+    if (candidate && zOwners.has(candidate)) sender = candidate;
+  }
+  if (!sender || !zOwners.has(sender)) return null;
+  if (!isDirectChannelContext(context, sender, "zalouser", settings.zaloAccount)) return null;
+  return { channel: "zalouser", sender };
+}
+
 export function authorizedToolContext(context, config = currentConfig()) {
   return Boolean(resolveAuthorizedTelegramOwner(context, config));
 }
 
+export function authorizedAnyOwnerToolContext(context, config = currentConfig()) {
+  return Boolean(resolveAuthorizedCrossChannelOwner(context, config));
+}
+
 export function authorizedCommandContext(context, config = currentConfig()) {
-  const sender = normalizedTarget(context.senderId ?? "") || normalizedTarget(context.from ?? "");
-  const channel = context.channelId ?? context.channel ?? (String(context.from ?? "").startsWith("telegram:") ? "telegram" : "");
+  const channel = detectContextChannel(context);
+  if (channel !== "telegram") return false;
+  const sender =
+    normalizedTarget(context.senderId ?? context.requesterSenderId ?? "") ||
+    normalizedTarget(context.from ?? "") ||
+    extractDirectPeerFromSessionKey(context.sessionKey, "telegram", settings.telegramAccount);
   return context.isAuthorizedSender !== false && context.senderIsOwner !== false && Boolean(sender) && telegramOwners(config).has(sender)
-    && channel === "telegram"
     && (!context.accountId || context.accountId === settings.telegramAccount)
     && isDirectTelegramContext(context, sender)
     && (!context.agentId || context.agentId === settings.agentId);
+}
+
+export function authorizedAnyOwnerCommandContext(context, config = currentConfig()) {
+  if (authorizedCommandContext(context, config)) return { channel: "telegram" };
+  const channel = detectContextChannel(context);
+  if (channel !== "zalouser") return null;
+  const sender =
+    normalizedTarget(context.senderId ?? context.requesterSenderId ?? "") ||
+    normalizedTarget(context.from ?? "") ||
+    extractDirectPeerFromSessionKey(context.sessionKey, "zalouser", settings.zaloAccount);
+  const ok = context.isAuthorizedSender !== false && context.senderIsOwner !== false && Boolean(sender) && zaloOwners(config).has(sender)
+    && (!context.accountId || context.accountId === settings.zaloAccount)
+    && isDirectChannelContext(context, sender, "zalouser", settings.zaloAccount)
+    && (!context.agentId || context.agentId === settings.agentId);
+  return ok ? { channel: "zalouser" } : null;
 }
 
 export function summarizeZaloHealth(health, accountId) {
@@ -108,6 +225,7 @@ function writeGuiZaloStatusCache(payload) {
 }
 
 function readLocalTelegramToken() {
+  if (typeof existsSync !== "function") return "";
   const tokPath = path.join(stateRoot, "telegram.token");
   if (existsSync(tokPath)) {
     try {
@@ -135,15 +253,15 @@ export function formatTelegramSendFailureHint(rawDetail, ownerId = "") {
 
 async function sendDirectTelegramPhoto(ownerId, pngInput, caption, signal) {
   const token = readLocalTelegramToken();
-  if (!token) return { messageId: null, fatalHint: "" };
+  if (!token || typeof fetch !== "function") return { messageId: null, fatalHint: "" };
   let bytes = null;
   if (Buffer.isBuffer(pngInput)) {
     bytes = pngInput;
-  } else if (typeof pngInput === "string" && existsSync(pngInput)) {
+  } else if (typeof pngInput === "string" && typeof existsSync === "function" && existsSync(pngInput)) {
     bytes = readFileSync(pngInput);
   }
   if (!bytes || bytes.length === 0) return { messageId: null, fatalHint: "" };
-  const apiBase = (process.env.EMTROLY_TELEGRAM_API_BASE || "https://api.telegram.org").replace(/\/+$/, "");
+  const apiBase = ((typeof process !== "undefined" && process.env?.EMTROLY_TELEGRAM_API_BASE) || "https://api.telegram.org").replace(/\/+$/, "");
   const form = new FormData();
   form.append("chat_id", ownerId);
   form.append("caption", caption);
@@ -166,7 +284,7 @@ async function sendDirectTelegramPhoto(ownerId, pngInput, caption, signal) {
       return { messageId: null, fatalHint: formatTelegramSendFailureHint(data.description, ownerId) };
     }
   } catch { } finally {
-    clearTimeout(timer);
+    if (typeof clearTimeout === "function") clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
   }
   return { messageId: null, fatalHint: "" };
@@ -195,8 +313,194 @@ async function readZaloHealth() {
   });
 }
 
-function cliProcess(args, { signal, timeoutMs, logPath }) {
-  const environment = { ...process.env, HOME: settings.runtimeHome, OPENCLAW_STATE_DIR: stateRoot, OPENCLAW_CONFIG_PATH: path.join(stateRoot, "openclaw.json") };
+function parseOwnerTokens(rawItems, defaultChannel = "telegram") {
+  const tg = [];
+  const zalo = [];
+  const list = Array.isArray(rawItems) ? rawItems : [rawItems];
+  for (const raw of list) {
+    for (const part of String(raw ?? "").split(/[,;\s]+/)) {
+      const tok = part.trim();
+      if (!tok) continue;
+      const low = tok.toLowerCase();
+      if (low.startsWith("zalouser:") || low.startsWith("zalo:")) {
+        const id = tok.slice(tok.indexOf(":") + 1).trim();
+        if (/^[1-9]\d{4,24}$/.test(id)) zalo.push(id);
+        else throw new Error(`ID chủ sở hữu Zalo không hợp lệ: ${tok}`);
+      } else if (low.startsWith("telegram:") || low.startsWith("tg:") || low.startsWith("id:")) {
+        const id = tok.slice(tok.indexOf(":") + 1).trim();
+        if (/^[1-9]\d{4,24}$/.test(id)) tg.push(id);
+        else throw new Error(`ID chủ sở hữu Telegram không hợp lệ: ${tok}`);
+      } else if (/^[1-9]\d{4,24}$/.test(tok)) {
+        if (defaultChannel === "zalouser") zalo.push(tok);
+        else tg.push(tok);
+      } else {
+        throw new Error(`ID chủ sở hữu phải là dãy số dương hợp lệ: ${tok}`);
+      }
+    }
+  }
+  return { telegramIds: [...new Set(tg)], zaloIds: [...new Set(zalo)] };
+}
+
+export function applyFiveLayerOwnersToConfig(rawCfg, { addTelegramIds = [], addZaloIds = [], syncAllowFrom = true } = {}) {
+  const cfg = JSON.parse(JSON.stringify(rawCfg ?? {}));
+  const tgSet = new Set(telegramOwners(cfg));
+  const zaloSet = new Set(zaloOwners(cfg));
+
+  if (syncAllowFrom) {
+    const topAllow = cfg?.channels?.telegram?.allowFrom;
+    if (Array.isArray(topAllow)) {
+      for (const item of topAllow) {
+        const s = String(item ?? "").trim();
+        if (/^[1-9]\d{4,24}$/.test(s)) tgSet.add(s);
+      }
+    }
+    const accAllow = cfg?.channels?.telegram?.accounts?.[settings.telegramAccount]?.allowFrom;
+    if (Array.isArray(accAllow)) {
+      for (const item of accAllow) {
+        const s = String(item ?? "").trim();
+        if (/^[1-9]\d{4,24}$/.test(s)) tgSet.add(s);
+      }
+    }
+  }
+
+  for (const id of addTelegramIds) {
+    if (/^[1-9]\d{4,24}$/.test(String(id))) tgSet.add(String(id));
+  }
+  for (const id of addZaloIds) {
+    if (/^[1-9]\d{4,24}$/.test(String(id))) zaloSet.add(String(id));
+  }
+
+  const tgList = [...tgSet];
+  const zaloList = [...zaloSet];
+
+  const commands = (cfg.commands && typeof cfg.commands === "object") ? cfg.commands : (cfg.commands = {});
+  const otherOwners = (Array.isArray(commands.ownerAllowFrom) ? commands.ownerAllowFrom : []).filter((entry) => {
+    const s = String(entry ?? "").trim();
+    if (!s || s === "*") return false;
+    return !/^(?:telegram:)?[1-9]\d*$/.test(s) && !/^zalouser:[1-9]\d*$/.test(s);
+  });
+
+  // Layer 1: commands.ownerAllowFrom
+  commands.ownerAllowFrom = [
+    ...tgList.map((id) => `telegram:${id}`),
+    ...zaloList.map((id) => `zalouser:${id}`),
+    ...otherOwners,
+  ];
+
+  // Layer 2 & 5a: channels.telegram + channels.zalouser allowFrom & execApprovals
+  const channels = (cfg.channels && typeof cfg.channels === "object") ? cfg.channels : (cfg.channels = {});
+  if (tgList.length > 0) {
+    const tgChan = (channels.telegram && typeof channels.telegram === "object") ? channels.telegram : (channels.telegram = { enabled: true });
+    const ensureUniqueIds = (arr, ids) => {
+      const out = Array.isArray(arr) ? [...arr] : [];
+      for (const id of ids) {
+        if (!out.some((x) => String(x) === id)) out.push(id);
+      }
+      return out;
+    };
+    tgChan.allowFrom = ensureUniqueIds(tgChan.allowFrom, tgList);
+    const topExec = (tgChan.execApprovals && typeof tgChan.execApprovals === "object") ? tgChan.execApprovals : (tgChan.execApprovals = {});
+    topExec.enabled ??= "auto";
+    topExec.target ??= "dm";
+    topExec.approvers = ensureUniqueIds(topExec.approvers, tgList);
+
+    if (tgChan.accounts && typeof tgChan.accounts[settings.telegramAccount] === "object") {
+      const acc = tgChan.accounts[settings.telegramAccount];
+      acc.allowFrom = ensureUniqueIds(acc.allowFrom, tgList);
+      const accExec = (acc.execApprovals && typeof acc.execApprovals === "object") ? acc.execApprovals : (acc.execApprovals = {});
+      accExec.enabled ??= "auto";
+      accExec.target ??= "dm";
+      accExec.approvers = ensureUniqueIds(accExec.approvers, tgList);
+      if (Array.isArray(acc.groupAllowFrom) && !acc.groupAllowFrom.includes("*")) {
+        acc.groupAllowFrom = ensureUniqueIds(acc.groupAllowFrom, tgList);
+      }
+    }
+  }
+
+  if (zaloList.length > 0) {
+    const zuChan = (channels.zalouser && typeof channels.zalouser === "object") ? channels.zalouser : (channels.zalouser = { enabled: true });
+    const ensureZaloAllow = (arr) => {
+      const out = Array.isArray(arr) ? [...arr] : [];
+      for (const id of zaloList) {
+        if (!out.some((x) => String(x) === id)) out.push(id);
+      }
+      return out;
+    };
+    zuChan.allowFrom = ensureZaloAllow(zuChan.allowFrom);
+    if (zuChan.accounts && typeof zuChan.accounts[settings.zaloAccount] === "object") {
+      const zAcc = zuChan.accounts[settings.zaloAccount];
+      zAcc.allowFrom = ensureZaloAllow(zAcc.allowFrom);
+    }
+  }
+
+  // Layer 4: tools (profile=full, fs.workspaceOnly=false, exec=gateway/full, elevated=telegram+zalouser)
+  const tools = (cfg.tools && typeof cfg.tools === "object") ? cfg.tools : (cfg.tools = {});
+  tools.profile = "full";
+  tools.fs = { ...(typeof tools.fs === "object" ? tools.fs : {}), workspaceOnly: false };
+  tools.exec = { ...(typeof tools.exec === "object" ? tools.exec : {}), host: "gateway", mode: "full", strictInlineEval: false };
+  const elevated = (tools.elevated && typeof tools.elevated === "object") ? tools.elevated : (tools.elevated = {});
+  elevated.enabled = true;
+  const elevAllow = (elevated.allowFrom && typeof elevated.allowFrom === "object") ? elevated.allowFrom : (elevated.allowFrom = {});
+  if (tgList.length > 0) elevAllow.telegram = [...tgList];
+  if (zaloList.length > 0) elevAllow.zalouser = [...zaloList];
+
+  // Layer 3: agents.entries.<agentId>.tools & toolsBySender
+  const agents = (cfg.agents && typeof cfg.agents === "object") ? cfg.agents : (cfg.agents = {});
+  const entries = (agents.entries && typeof agents.entries === "object") ? agents.entries : (agents.entries = {});
+  const agentEntry = (entries[settings.agentId] && typeof entries[settings.agentId] === "object")
+    ? entries[settings.agentId]
+    : (entries[settings.agentId] = {});
+  const agentTools = (agentEntry.tools && typeof agentEntry.tools === "object") ? agentEntry.tools : (agentEntry.tools = {});
+  agentTools.profile = "full";
+  agentTools.exec = { ...(typeof agentTools.exec === "object" ? agentTools.exec : {}), host: "gateway", mode: "full", strictInlineEval: false };
+  const senderMap = (agentTools.toolsBySender && typeof agentTools.toolsBySender === "object")
+    ? { ...agentTools.toolsBySender }
+    : {};
+  senderMap["*"] ??= { alsoAllow: ["exec", "process", "group:fs"] };
+  for (const id of tgList) {
+    senderMap[`id:${id}`] = {};
+    senderMap[`channel:telegram:${id}`] = {};
+  }
+  for (const id of zaloList) {
+    senderMap[`id:${id}`] = {};
+    senderMap[`channel:zalouser:${id}`] = {};
+  }
+  agentTools.toolsBySender = senderMap;
+
+  // Layer 5b: approvals (exec + plugin)
+  if (tgList.length > 0 && settings.telegramAccount) {
+    const appRoot = (cfg.approvals && typeof cfg.approvals === "object") ? cfg.approvals : (cfg.approvals = {});
+    for (const kind of ["exec", "plugin"]) {
+      const pol = (appRoot[kind] && typeof appRoot[kind] === "object") ? appRoot[kind] : (appRoot[kind] = {});
+      pol.enabled = true;
+      pol.mode = "targets";
+      const af = Array.isArray(pol.agentFilter) ? [...pol.agentFilter] : [];
+      if (!af.includes(settings.agentId)) af.push(settings.agentId);
+      pol.agentFilter = af;
+      const targets = Array.isArray(pol.targets) ? [...pol.targets] : [];
+      for (const id of tgList) {
+        const exists = targets.some(
+          (t) => t && typeof t === "object" && t.channel === "telegram" && String(t.to) === id && t.accountId === settings.telegramAccount,
+        );
+        if (!exists) {
+          targets.push({ channel: "telegram", accountId: settings.telegramAccount, to: id });
+        }
+      }
+      pol.targets = targets;
+    }
+  }
+
+  return { config: cfg, telegramOwners: tgList, zaloOwners: zaloList };
+}
+
+function cliProcess(args, { signal, timeoutMs, logPath, envOverrides } = {}) {
+  const environment = {
+    ...process.env,
+    HOME: settings.runtimeHome,
+    OPENCLAW_STATE_DIR: stateRoot,
+    OPENCLAW_CONFIG_PATH: path.join(stateRoot, "openclaw.json"),
+    ...(envOverrides ?? {}),
+  };
   delete environment.OPENCLAW_PROFILE;
   delete environment.OPENCLAW_HOME;
   const child = spawn(settings.cliCommand ?? "/usr/bin/openclaw", [...(settings.cliPrefix ?? []), ...args], {
@@ -246,16 +550,6 @@ function cliProcess(args, { signal, timeoutMs, logPath }) {
   return { done, stop, get output() { return output; }, get closed() { return closed; } };
 }
 
-async function callGatewayRpc(method, params, timeoutMs, signal, logPath) {
-  const proc = cliProcess(
-    ["gateway", "call", method, "--params", JSON.stringify(params), "--timeout", String(timeoutMs), "--json"],
-    { signal, timeoutMs: timeoutMs + 10000, logPath },
-  );
-  const res = await proc.done;
-  if (res.code !== 0 || !res.output) return null;
-  return extractLastJson(res.output);
-}
-
 function parseReceipt(output, ownerId) {
   for (const candidate of output.matchAll(/^\{[^\r\n]*\}[ \t]*$|^\{\r?\n[\s\S]*?^\}[ \t]*$/gm)) {
     try {
@@ -267,6 +561,91 @@ function parseReceipt(output, ownerId) {
     } catch { }
   }
   throw new Error("Telegram chưa trả biên nhận ảnh rõ ràng; không gửi lại tự động để tránh trùng QR.");
+}
+
+async function callGatewayRpc(method, params, timeoutMs, signal, logPath) {
+  const proc = cliProcess(
+    ["gateway", "call", method, "--params", JSON.stringify(params), "--timeout", String(timeoutMs), "--json"],
+    { signal, timeoutMs: timeoutMs + 10000, logPath },
+  );
+  const res = await proc.done;
+  if (res.code !== 0 || !res.output) return null;
+  return extractLastJson(res.output);
+}
+
+export async function syncOwnerPermissionsFiveLayers({ addTelegramIds = [], addZaloIds = [], syncAllowFrom = true, signal } = {}) {
+  const cfgPath = path.join(stateRoot, "openclaw.json");
+  const originalRaw = readFileSync(cfgPath, "utf8");
+  const originalCfg = JSON.parse(originalRaw);
+  const { config: updatedCfg, telegramOwners: tgList, zaloOwners: zaloList } = applyFiveLayerOwnersToConfig(originalCfg, {
+    addTelegramIds,
+    addZaloIds,
+    syncAllowFrom,
+  });
+  const serialized = JSON.stringify(updatedCfg, null, 2) + "\n";
+  const changed = serialized !== (JSON.stringify(originalCfg, null, 2) + "\n");
+
+  if (changed) {
+    const canValidate = typeof existsSync === "function" && existsSync(stateRoot);
+    const candidatePath = path.join(stateRoot, `.openclaw-owner-sync-${process.pid}-${randomUUID()}.json`);
+    try {
+      writeFileSync(candidatePath, serialized, { encoding: "utf8", mode: 0o600 });
+      if (canValidate) {
+        const valProc = cliProcess(["config", "validate", "--json"], {
+          signal,
+          timeoutMs: 30000,
+          envOverrides: { OPENCLAW_CONFIG_PATH: candidatePath },
+        });
+        const valRes = await valProc.done;
+        const valJson = extractLastJson(valRes.output);
+        if (valRes.code !== 0 || (valJson && valJson.valid === false)) {
+          throw new Error("Cấu hình quyền Owner mới không vượt qua bước kiểm tra schema OpenClaw.");
+        }
+      }
+      const backupDir = path.join(stateRoot, "backups");
+      mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+      const ts = new Date().toISOString().replace(/[:.]/g, "-");
+      writeFileSync(path.join(backupDir, `openclaw-before-owner-sync-${ts}.json`), originalRaw, { encoding: "utf8", mode: 0o600 });
+      if (typeof renameSync === "function") {
+        renameSync(candidatePath, cfgPath);
+      } else {
+        writeFileSync(cfgPath, serialized, { encoding: "utf8", mode: 0o600 });
+      }
+    } finally {
+      try { rmSync(candidatePath, { force: true }); } catch { }
+    }
+  }
+
+  return {
+    ok: true,
+    changed,
+    telegramOwners: tgList,
+    zaloOwners: zaloList,
+    message:
+      `✅ Đã đồng bộ đủ 5 lớp toàn quyền Chủ sở hữu (ownerAllowFrom + allowFrom + toolsBySender + elevated + approvals):\n` +
+      `- Chủ sở hữu Telegram (${tgList.length}): ${tgList.join(", ") || "(chưa có)"}\n` +
+      `- Chủ sở hữu Zalo (${zaloList.length}): ${zaloList.join(", ") || "(sẽ tự động nhận khi quét QR Zalo hoặc thêm bằng zalo:<ID>)"}\n` +
+      `Mọi Chủ sở hữu trong danh sách đều có toàn quyền điều khiển và có thể nhắn riêng (DM) với Bot gõ /zaloqr (sau khi đã bấm /start với Bot).`,
+  };
+}
+
+async function autoPromoteConnectedZaloSelfToOwner(signal) {
+  if (typeof existsSync !== "function" || !existsSync(stateRoot)) return;
+  try {
+    const statusRes = await callGatewayRpc("channels.status", { probe: true, timeoutMs: 10000 }, 15000, signal);
+    const zu = statusRes?.channels?.zalouser;
+    const acc = zu?.accounts?.[settings.zaloAccount] ?? zu;
+    const detectedUid = String(
+      acc?.probe?.user?.userId ??
+      zu?.probe?.user?.userId ??
+      acc?.self?.userId ??
+      acc?.userId ??
+      "",
+    ).trim();
+    if (/^[1-9]\d{4,24}$/.test(detectedUid)) {
+      await syncOwnerPermissionsFiveLayers({ addZaloIds: [detectedUid], syncAllowFrom: true, signal });
+    }
+  } catch { }
 }
 
 function sameResolvedDirectory(dirA, dirB) {
@@ -303,7 +682,6 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {
       mkdirSync(requestedLock, { mode: 0o700 });
     } catch (error) {
       if (error.code === "EEXIST") {
-        // Recover stale lock older than 4 minutes
         try {
           const prev = JSON.parse(readFileSync(path.join(requestedLock, "owner.json"), "utf8"));
           if (prev?.startedAt && Date.now() - Number(prev.startedAt) > 240000) {
@@ -331,7 +709,7 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {
     const mediaRoot = path.join(stateRoot, "media", "outbound");
     const stageOutboundMedia = (buf) => {
       mkdirSync(mediaRoot, { recursive: true, mode: 0o700 });
-      if (!mediaDirectory || !existsSync(mediaDirectory)) {
+      if (!mediaDirectory || (typeof existsSync === "function" && !existsSync(mediaDirectory))) {
         mediaDirectory = mkdtempSync(path.join(mediaRoot, "zalo-login-"));
         chmodSync(mediaDirectory, 0o700);
       }
@@ -341,114 +719,117 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {
     };
 
     const qrCaption = "Anh/chị mở Zalo trên điện thoại → Quét mã QR này và bấm Đăng nhập ngay nhé (mã có hiệu lực trong ít phút).";
+    const useGatewayRpcFastPath = typeof existsSync === "function" && existsSync(stateRoot);
 
     // =======================================================================
     // 1. PRIMARY IN-GATEWAY RPC PATH (`web.login.start` + `web.login.wait`)
-    //    Generates QR in ~3-5s without SQLite plugin-lifecycle lease deadlock!
     // =======================================================================
-    assertCurrent();
-    const rpcStart = await callGatewayRpc(
-      "web.login.start",
-      { channel: "zalouser", accountId: settings.zaloAccount, force: true, timeoutMs: 30000 },
-      35000,
-      signal,
-      path.join(privateDirectory, "rpc-start.log"),
-    );
-    if (signal?.aborted) throw new Error("Lượt đăng nhập đã bị hủy.");
-
-    if (rpcStart && typeof rpcStart.qrDataUrl === "string" && rpcStart.qrDataUrl.trim()) {
-      const rawB64 = rpcStart.qrDataUrl.trim().replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, "");
-      const pngBytes = Buffer.from(rawB64, "base64");
-      if (!isPngHeader(pngBytes)) {
-        throw new Error("Ảnh QR từ Gateway không hợp lệ.");
-      }
+    if (useGatewayRpcFastPath) {
       assertCurrent();
+      const rpcStart = await callGatewayRpc(
+        "web.login.start",
+        { channel: "zalouser", accountId: settings.zaloAccount, force: true, timeoutMs: 30000 },
+        35000,
+        signal,
+        path.join(privateDirectory, "rpc-start.log"),
+      );
+      if (signal?.aborted) throw new Error("Lượt đăng nhập đã bị hủy.");
 
-      const pngWidth = pngBytes.length >= 24 ? pngBytes.readUInt32BE(16) : 0;
-      const pngHeight = pngBytes.length >= 24 ? pngBytes.readUInt32BE(20) : 0;
-      const directRes = await sendDirectTelegramPhoto(ownerId, pngBytes, qrCaption, signal);
-      receipt = directRes.messageId;
-      if (!receipt) {
-        const mediaPath = stageOutboundMedia(pngBytes);
-        const delivery = cliProcess(
-          ["message", "send", "--channel", "telegram", "--account", settings.telegramAccount, "--target", ownerId, "--media", mediaPath, "--message", qrCaption, "--json"],
-          { signal, timeoutMs: 60000, logPath: path.join(privateDirectory, "delivery.log") },
-        );
-        const deliveryResult = await delivery.done;
-        assertCurrent();
-        if (deliveryResult.code !== 0) {
-          const cliHint = directRes.fatalHint || formatTelegramSendFailureHint(deliveryResult.output, ownerId);
-          throw new Error(cliHint || "Gửi ảnh QR qua Telegram chưa thành công.");
+      if (rpcStart && typeof rpcStart.qrDataUrl === "string" && rpcStart.qrDataUrl.trim()) {
+        const rawB64 = rpcStart.qrDataUrl.trim().replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, "");
+        const pngBytes = Buffer.from(rawB64, "base64");
+        if (!isPngHeader(pngBytes)) {
+          throw new Error("Ảnh QR từ Gateway không hợp lệ.");
         }
+        assertCurrent();
+
+        const pngWidth = pngBytes.length >= 24 ? pngBytes.readUInt32BE(16) : 0;
+        const pngHeight = pngBytes.length >= 24 ? pngBytes.readUInt32BE(20) : 0;
+        const directRes = await sendDirectTelegramPhoto(ownerId, pngBytes, qrCaption, signal);
+        receipt = directRes.messageId;
+        if (!receipt) {
+          const mediaPath = stageOutboundMedia(pngBytes);
+          const delivery = cliProcess(
+            ["message", "send", "--channel", "telegram", "--account", settings.telegramAccount, "--target", ownerId, "--media", mediaPath, "--message", qrCaption, "--json"],
+            { signal, timeoutMs: 60000, logPath: path.join(privateDirectory, "delivery.log") },
+          );
+          const deliveryResult = await delivery.done;
+          assertCurrent();
+          if (deliveryResult.code !== 0) {
+            const cliHint = directRes.fatalHint || formatTelegramSendFailureHint(deliveryResult.output, ownerId);
+            throw new Error(cliHint || "Gửi ảnh QR qua Telegram chưa thành công.");
+          }
+          try {
+            receipt = parseReceipt(deliveryResult.output, ownerId);
+          } catch (err) {
+            receiptError = err;
+          }
+        }
+
         try {
-          receipt = parseReceipt(deliveryResult.output, ownerId);
-        } catch (err) {
-          receiptError = err;
+          const verifyDir = path.join(stateRoot, "state");
+          mkdirSync(verifyDir, { recursive: true, mode: 0o700 });
+          writeFileSync(
+            path.join(verifyDir, "last-zalo-qr-verification.json"),
+            JSON.stringify({
+              generatedAt: new Date().toISOString(),
+              validPngHeader: true,
+              pngBytes: pngBytes.length,
+              width: pngWidth,
+              height: pngHeight,
+              qrDeliveredToTelegram: Boolean(receipt),
+              telegramMessageId: receipt ?? null,
+            }, null, 2),
+            { encoding: "utf8", mode: 0o600 },
+          );
+        } catch { }
+
+        let connected = false;
+        const maxWaitMs = Number(options.waitMaxMs) > 0 ? Number(options.waitMaxMs) : 155000;
+        const waitDeadline = startedAt + maxWaitMs;
+        while (Date.now() < waitDeadline) {
+          assertCurrent();
+          if (signal?.aborted) break;
+          const sliceMs = Math.min(18000, Math.max(3000, waitDeadline - Date.now()));
+          const waitRes = await callGatewayRpc(
+            "web.login.wait",
+            { channel: "zalouser", accountId: settings.zaloAccount, timeoutMs: sliceMs },
+            sliceMs + 5000,
+            signal,
+            path.join(privateDirectory, "rpc-wait.log"),
+          );
+          if (waitRes?.connected === true) {
+            connected = true;
+            break;
+          }
+          const msg = String(waitRes?.message ?? "");
+          if (/declined|expired|no active zalo qr/i.test(msg)) break;
         }
-      }
 
-      try {
-        const verifyDir = path.join(stateRoot, "state");
-        mkdirSync(verifyDir, { recursive: true, mode: 0o700 });
-        writeFileSync(
-          path.join(verifyDir, "last-zalo-qr-verification.json"),
-          JSON.stringify({
-            generatedAt: new Date().toISOString(),
-            validPngHeader: true,
-            pngBytes: pngBytes.length,
-            width: pngWidth,
-            height: pngHeight,
-            qrDeliveredToTelegram: Boolean(receipt),
-            telegramMessageId: receipt ?? null,
-          }, null, 2),
-          { encoding: "utf8", mode: 0o600 },
-        );
-      } catch { }
-
-      let connected = false;
-      const maxWaitMs = Number(options.waitMaxMs) > 0 ? Number(options.waitMaxMs) : 155000;
-      const waitDeadline = startedAt + maxWaitMs;
-      while (Date.now() < waitDeadline) {
+        if (connected) {
+          await callGatewayRpc("channels.start", { channel: "zalouser", accountId: settings.zaloAccount }, 15000, signal);
+          writeGuiZaloStatusCache({ gatewayHealthy: true, linked: true, connected: true, running: true, telegramRunning: true });
+          await autoPromoteConnectedZaloSelfToOwner(signal);
+        }
         assertCurrent();
-        if (signal?.aborted) break;
-        const sliceMs = Math.min(18000, Math.max(3000, waitDeadline - Date.now()));
-        const waitRes = await callGatewayRpc(
-          "web.login.wait",
-          { channel: "zalouser", accountId: settings.zaloAccount, timeoutMs: sliceMs },
-          sliceMs + 5000,
-          signal,
-          path.join(privateDirectory, "rpc-wait.log"),
-        );
-        if (waitRes?.connected === true) {
-          connected = true;
-          break;
+
+        if (receiptError) {
+          return {
+            status: "qr_delivery_unconfirmed",
+            qrSent: null,
+            loginCompleted: connected,
+            message: receiptError.message,
+          };
         }
-        const msg = String(waitRes?.message ?? "");
-        if (/declined|expired|no active zalo qr/i.test(msg)) break;
-      }
-
-      if (connected) {
-        await callGatewayRpc("channels.start", { channel: "zalouser", accountId: settings.zaloAccount }, 15000, signal);
-        writeGuiZaloStatusCache({ gatewayHealthy: true, linked: true, connected: true, running: true, telegramRunning: true });
-      }
-      assertCurrent();
-
-      if (receiptError) {
         return {
-          status: "qr_delivery_unconfirmed",
-          qrSent: null,
-          loginCompleted: connected,
-          message: receiptError.message,
+          status: connected ? "login_completed" : "qr_sent_not_logged_in",
+          qrSent: Boolean(receipt),
+          telegramMessageId: receipt,
+          message: connected
+            ? "✅ Đăng nhập Zalo cá nhân thành công! Em Trợ Lý đã kết nối Zalo, tự động cấp toàn quyền Chủ sở hữu cho tài khoản Zalo vừa liên kết và sẵn sàng nhận/gửi tin nhắn."
+            : "Đã gửi ảnh mã QR vào Telegram của anh/chị, nhưng phiên chờ quét đã hết thời gian. Hãy gõ lại /zaloqr nếu cần tạo mã mới.",
         };
       }
-      return {
-        status: connected ? "login_completed" : "qr_sent_not_logged_in",
-        qrSent: Boolean(receipt),
-        telegramMessageId: receipt,
-        message: connected
-          ? "✅ Đăng nhập Zalo cá nhân thành công! Em Trợ Lý đã kết nối Zalo và sẵn sàng nhận/gửi tin nhắn."
-          : "Đã gửi ảnh mã QR vào Telegram của anh/chị, nhưng phiên chờ quét đã hết thời gian. Hãy gõ lại /zaloqr nếu cần tạo mã mới.",
-      };
     }
 
     // =======================================================================
@@ -510,6 +891,7 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {
     const outcome = await login.done;
     if (outcome.code === 0) {
       writeGuiZaloStatusCache({ gatewayHealthy: true, linked: true, connected: true, running: true, telegramRunning: true });
+      await autoPromoteConnectedZaloSelfToOwner(signal);
     }
     assertCurrent();
     if (receiptError) {
@@ -554,7 +936,7 @@ export default {
         return {
           name: "telegram_zalo_login_qr",
           label: "Tạo và gửi QR đăng nhập Zalo",
-          description: "Khi owner yêu cầu đăng nhập Zalo qua Telegram riêng: tạo QR và tự gửi ảnh ngay trong lúc chờ quét. Không dùng exec channels login. Không cần dashboard. Chỉ dùng khi owner yêu cầu tạo QR/đăng nhập, không dùng để kiểm tra trạng thái.",
+          description: "Khi bất kỳ Chủ sở hữu / Đồng sở hữu Telegram nào yêu cầu đăng nhập Zalo qua Telegram riêng (DM): tạo QR và tự gửi ảnh riêng ngay cho đúng người yêu cầu trong lúc chờ quét. Không dùng exec channels login. Không cần dashboard.",
           parameters: { type: "object", properties: { confirm: { type: "boolean", const: true } }, required: ["confirm"], additionalProperties: false },
           async execute(_toolCallId, params, signal) {
             if (params.confirm !== true) throw new Error("Cần yêu cầu đăng nhập rõ ràng từ owner.");
@@ -571,6 +953,60 @@ export default {
         };
       },
     }, { name: "telegram_zalo_login_qr" });
+
+    api.registerTool({
+      contextVersion: 2,
+      create(context) {
+        if (!authorizedAnyOwnerToolContext(context)) return null;
+        return {
+          name: "emtroly_owner_grant",
+          label: "Bổ sung & đồng bộ toàn quyền Chủ sở hữu Telegram / Zalo",
+          description: "Khi Chủ sở hữu hiện tại (trên Telegram hoặc Zalo DM) yêu cầu thêm/bổ sung ID Chủ sở hữu hoặc Đồng sở hữu mới (Telegram hoặc Zalo), hoặc kiểm tra/đồng bộ quyền Owner: tự động cấp đủ 5 lớp toàn quyền (ownerAllowFrom + allowFrom + toolsBySender + elevated + approvals) và hot-reload cấu hình ngay lập tức.",
+          parameters: {
+            type: "object",
+            properties: {
+              action: { type: "string", enum: ["add", "sync", "list"] },
+              telegramOwnerIds: { type: "array", items: { type: "string" } },
+              zaloOwnerIds: { type: "array", items: { type: "string" } },
+            },
+            additionalProperties: false,
+          },
+          async execute(_toolCallId, params, signal) {
+            context.assertInvocationCurrent();
+            const caller = resolveAuthorizedCrossChannelOwner(context);
+            if (!caller) throw new Error("Chỉ Chủ sở hữu đã xác minh trong tin nhắn riêng (DM) mới được bổ sung hoặc đồng bộ quyền Owner.");
+            const act = params?.action ?? "add";
+            if (act === "list") {
+              const cfg = currentConfig();
+              const tg = [...telegramOwners(cfg)];
+              const zu = [...zaloOwners(cfg)];
+              const info = {
+                ok: true,
+                telegramOwners: tg,
+                zaloOwners: zu,
+                message: `Danh sách Chủ sở hữu hiện tại:\n- Telegram (${tg.length}): ${tg.join(", ") || "(chưa có)"}\n- Zalo (${zu.length}): ${zu.join(", ") || "(chưa có)"}`,
+              };
+              return { content: [{ type: "text", text: JSON.stringify(info) }], details: info };
+            }
+            const parsedTg = parseOwnerTokens(params?.telegramOwnerIds ?? [], "telegram");
+            const parsedZu = parseOwnerTokens(params?.zaloOwnerIds ?? [], "zalouser");
+            const addTg = [...new Set([...parsedTg.telegramIds, ...parsedZu.telegramIds])];
+            const addZu = [...new Set([...parsedTg.zaloIds, ...parsedZu.zaloIds])];
+            if (act === "add" && addTg.length === 0 && addZu.length === 0) {
+              throw new Error("Vui lòng truyền ít nhất một ID số dương trong telegramOwnerIds hoặc zaloOwnerIds (hoặc dùng action='sync').");
+            }
+            const res = await syncOwnerPermissionsFiveLayers({
+              addTelegramIds: addTg,
+              addZaloIds: addZu,
+              syncAllowFrom: true,
+              signal,
+            });
+            return { content: [{ type: "text", text: JSON.stringify(res) }], details: res };
+          },
+        };
+      },
+    }, { name: "emtroly_owner_grant" });
+
     api.registerCommand({
       name: "zalostatus",
       description: "Kiểm tra trạng thái Zalo trong Telegram riêng của owner",
@@ -588,6 +1024,40 @@ export default {
         return { text: summarizeZaloHealth(health, settings.zaloAccount) };
       },
     });
+
+    api.registerCommand({
+      name: "addowner",
+      description: "Bổ sung hoặc đồng bộ toàn quyền Chủ sở hữu / Đồng sở hữu (Telegram & Zalo)",
+      channels: ["telegram", "zalouser"],
+      requireAuth: true,
+      requiredScopes: ["operator.admin"],
+      exposeSenderIsOwner: true,
+      acceptsArgs: true,
+      async handler(context) {
+        const auth = authorizedAnyOwnerCommandContext(context);
+        if (!auth) {
+          return { text: "Lệnh /addowner chỉ dành cho Chủ sở hữu đã xác minh trong tin nhắn riêng (DM) với Bot." };
+        }
+        context.assertOwnerCurrent?.();
+        const rawArgs = String(context.args ?? context.commandBody ?? "").replace(/^\/addowner\b/i, "").trim();
+        try {
+          if (!rawArgs) {
+            const synced = await syncOwnerPermissionsFiveLayers({ syncAllowFrom: true });
+            return { text: synced.message + "\n\nCú pháp thêm mới: /addowner <ID_Telegram> hoặc /addowner zalo:<ID_Zalo>" };
+          }
+          const parsed = parseOwnerTokens([rawArgs], auth.channel);
+          const synced = await syncOwnerPermissionsFiveLayers({
+            addTelegramIds: parsed.telegramIds,
+            addZaloIds: parsed.zaloIds,
+            syncAllowFrom: true,
+          });
+          return { text: synced.message };
+        } catch (err) {
+          return { text: `Không thể cập nhật Chủ sở hữu: ${err.message}` };
+        }
+      },
+    });
+
     api.registerCommand({
       name: "zaloqr",
       description: "Tạo QR đăng nhập Zalo và gửi riêng cho owner",
@@ -603,7 +1073,10 @@ export default {
           context.assertOwnerCurrent?.();
           if (!authorizedCommandContext(context)) throw new Error("Quyền owner hoặc Telegram riêng không còn hợp lệ.");
         };
-        const ownerTarget = normalizedTarget(context.senderId ?? "") || normalizedTarget(context.from ?? "");
+        const ownerTarget =
+          normalizedTarget(context.senderId ?? context.requesterSenderId ?? "") ||
+          normalizedTarget(context.from ?? "") ||
+          extractDirectPeerFromSessionKey(context.sessionKey, "telegram", settings.telegramAccount);
         const result = await loginAndSendQr(ownerTarget, guard);
         return { text: result.message };
       },

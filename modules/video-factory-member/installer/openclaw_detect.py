@@ -71,8 +71,10 @@ def detect_openclaw() -> OpenClawEnv:
     user_home = Path(os.environ.get("USERPROFILE", str(Path.home())))
 
     # 1. Locate openclaw.cmd / openclaw shim
+    appdata_roaming = Path(os.environ.get("APPDATA", ""))
     oc_candidates = [
         local_app / "OpenClaw" / "bin" / "openclaw.cmd",
+        appdata_roaming / "npm" / "openclaw.cmd",
         user_home / ".local" / "bin" / "openclaw",
         Path(shutil.which("openclaw") or ""),
     ]
@@ -117,6 +119,58 @@ def detect_openclaw() -> OpenClawEnv:
         env.config_path = config_path
         sd = Path(env.state_dir)
         env.has_instance_ps1 = (sd / "openclaw-instance.ps1").is_file()
+
+        # Ensure openclaw_cmd targets the active state_dir when shim is missing or points elsewhere
+        shim_sd = parsed.get("OPENCLAW_STATE_DIR", "").strip()
+        shim_mismatch = False
+        if shim_sd:
+            try:
+                shim_mismatch = Path(shim_sd).resolve() != sd.resolve()
+            except OSError:
+                shim_mismatch = shim_sd.lower() != str(sd).lower()
+        if os.name == "nt" and (not env.openclaw_cmd or shim_mismatch):
+            inst_file = sd / "installer-instance.json"
+            node_bin = ""
+            cli_entry = ""
+            inst_profile = env.profile
+            if inst_file.is_file():
+                try:
+                    inst_data = json.loads(inst_file.read_text(encoding="utf-8-sig"))
+                    node_bin = str(inst_data.get("node") or "").strip()
+                    cli_entry = str(inst_data.get("cli_entry") or "").strip()
+                    inst_profile = str(inst_data.get("profile") or inst_profile or "").strip()
+                except Exception:
+                    pass
+            if not node_bin or not Path(node_bin).is_file():
+                node_bin = shutil.which("node.exe") or shutil.which("node") or ""
+            if not cli_entry or not Path(cli_entry).is_file():
+                rt_candidates = sorted((sd / "runtime").glob("*/node_modules/openclaw/openclaw.mjs"))
+                if rt_candidates:
+                    cli_entry = str(rt_candidates[-1])
+            if node_bin and Path(node_bin).is_file() and cli_entry and Path(cli_entry).is_file():
+                try:
+                    helper_bin = sd / "bin"
+                    helper_bin.mkdir(parents=True, exist_ok=True)
+                    wrapper = helper_bin / "openclaw-vf-cli.cmd"
+                    prof_line = f'set "OPENCLAW_PROFILE={inst_profile}"\r\n' if inst_profile else ""
+                    body = (
+                        "@echo off\r\n"
+                        '"%SystemRoot%\\System32\\chcp.com" 65001 >nul\r\n'
+                        "setlocal DisableDelayedExpansion\r\n"
+                        f'set "HOME={user_home}"\r\n'
+                        f'set "OPENCLAW_STATE_DIR={sd}"\r\n'
+                        f'set "OPENCLAW_CONFIG_PATH={sd / "openclaw.json"}"\r\n'
+                        f'set "OPENCLAW_WORKSPACE_DIR={sd / "workspace"}"\r\n'
+                        f"{prof_line}"
+                        f'"{node_bin}" "{cli_entry}" %*\r\n'
+                        "exit /b %errorlevel%\r\n"
+                    )
+                    wrapper.write_text(body, encoding="utf-8")
+                    env.openclaw_cmd = str(wrapper)
+                    if inst_profile:
+                        env.profile = inst_profile
+                except OSError:
+                    pass
 
         # Startup VBS
         appdata = Path(os.environ.get("APPDATA", ""))

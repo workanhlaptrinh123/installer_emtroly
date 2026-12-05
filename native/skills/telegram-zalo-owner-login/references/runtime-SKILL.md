@@ -1,14 +1,17 @@
 ---
 name: telegram-zalo-owner-login
-description: Create and privately deliver a Zalo Personal login QR when an existing Telegram owner explicitly requests login. Prefer telegram_zalo_login_qr or /zaloqr; not for status-only requests or non-owner/group QR delivery.
+description: Create and privately deliver a Zalo Personal login QR for any configured Telegram owner/co-owner, and synchronize full 5-layer Owner/Co-owner permissions across Telegram and Zalo Personal via emtroly_owner_grant or /addowner.
 ---
 
-# Zalo login QR from Telegram
+# Zalo login QR & Cross-Channel Full Owner Access
 
-When a configured Telegram owner explicitly asks for a Zalo Personal login QR in the bot's private chat, call `telegram_zalo_login_qr` with `confirm: true`. It sends the current QR image immediately to the requesting owner and keeps login alive up to 180 seconds. The owner may use `/zaloqr` directly without model planning.
+1. **Zalo QR Login for ALL Telegram Owners/Co-owners**:
+   - When ANY configured Telegram owner or co-owner explicitly asks for a Zalo Personal login QR in the bot's private chat (DM), call `telegram_zalo_login_qr` with `confirm: true`.
+   - It generates the QR via Gateway RPC, sends the QR image immediately to that exact requesting owner, verifies the Telegram `messageId` receipt, keeps login alive up to 180 seconds, and automatically promotes the connected Zalo Personal account to full 5-layer Owner permissions upon scan.
+   - Any configured owner may also run `/zaloqr` or `/zalostatus` directly in Telegram DM.
+   - Never use generic `exec` for interactive `channels login`, broadcast QR to other owners, or send QR to a group.
 
-The plugin reads the existing Telegram owners dynamically. Never use an ID supplied by message text as the recipient, broadcast QR to other owners, or send it to a group. Non-owner/group/wrong-account tools are intentionally unavailable.
-
-OpenClaw generic exec blocks interactive channel login independently of full permissions. Do not retry the blocked command through wrappers or insist on dashboard use. If the dedicated tool is unavailable in an owner DM, report the missing plugin/account/authority so the operator can check it.
-
-Report only the tool's actual receipt and outcome. `login_completed` means the CLI completed; check the correct Zalo account's status before saying the listener is connected. A QR sent without confirmation is not a successful login. An active lock means no concurrent login; never delete locks/credentials blindly. Do not start login just to inspect status.
+2. **Adding or Synchronizing Co-Owners Directly from Telegram or Zalo DM**:
+   - Whenever an existing verified Owner/Co-owner (in Telegram DM or Zalo Personal DM) asks to add/grant a new Owner/Co-owner ID (Telegram or Zalo) or fix incomplete owner permissions, call `emtroly_owner_grant` immediately (`action: "add"`, `telegramOwnerIds: [...]`, `zaloOwnerIds: [...]`), or use `/addowner <ID>` / `/addowner zalo:<ID>`.
+   - `emtroly_owner_grant` atomically synchronizes **all 5 required layers** (`commands.ownerAllowFrom`, channel & account `allowFrom`, `agents.entries.main.tools.toolsBySender`, `tools.elevated.allowFrom`, and `execApprovals` + `approvals.exec`/`approvals.plugin`), validates the schema, and hot-reloads `openclaw.json` without losing existing owners.
+   - Never edit `allowFrom` alone when granting owner/co-owner status; every owner on Telegram or Zalo must receive all 5 layers.

@@ -1067,7 +1067,11 @@ if group_ids:
 else:
     acc["groups"] = {}
 
-data.setdefault("commands", {})["ownerAllowFrom"] = [f"telegram:{o}" for o in owners]
+existing_non_tg_owners = [
+    x for x in data.get("commands", {}).get("ownerAllowFrom", [])
+    if isinstance(x, str) and x != "*" and not x.startswith("telegram:") and not x.isdigit()
+]
+data.setdefault("commands", {})["ownerAllowFrom"] = [f"telegram:{o}" for o in owners] + existing_non_tg_owners
 for kind in ("exec", "plugin"):
     pol = data.setdefault("approvals", {}).setdefault(kind, {})
     pol["enabled"] = True

@@ -3,7 +3,7 @@ import contextlib
 import datetime
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import sqlite3
@@ -14,7 +14,7 @@ import tempfile
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_ID = "telegram-zalo-owner-login"
 LEGACY_ID = "vuhoainam-telegram-zalo-login"
-PLUGIN_VERSION = "1.2.0"
+PLUGIN_VERSION = "1.3.0"
 SUPPORTED_CORE_VERSIONS = ("2026.9.9", "2026.10.6", "2026.11.3", "2026.11.4", "2026.11.13", "2026.12.1")
 START_MARKER = "<!-- telegram-zalo-owner-login:start -->"
 END_MARKER = "<!-- telegram-zalo-owner-login:end -->"
@@ -164,8 +164,8 @@ def main():
     root = Path(args.openclaw_root or f"/root/Apps/member_vps/docker-users/data/{args.member}/root/.openclaw")
     if not root.is_absolute() or root.resolve() != root or not (root / "openclaw.json").is_file() or (root / "openclaw.json").is_symlink():
         raise RuntimeError("State root must be an existing absolute non-symlink directory.")
-    runtime_home = Path(args.runtime_home)
-    runtime_root = Path(args.runtime_root or str(runtime_home / ".openclaw"))
+    runtime_home = PurePosixPath(args.runtime_home)
+    runtime_root = PurePosixPath(args.runtime_root or str(runtime_home / ".openclaw"))
     if not runtime_home.is_absolute() or not runtime_root.is_absolute() or ".." in runtime_root.parts or ".." in runtime_home.parts:
         raise RuntimeError("Runtime paths must be absolute without parent traversal.")
     mounts = json.loads(execute(["docker", "inspect", "-f", "{{json .Mounts}}", container]))
@@ -175,7 +175,7 @@ def main():
             relative = root.relative_to(Path(mount["Source"]))
         except ValueError:
             continue
-        if Path(mount["Destination"]) / relative == runtime_root:
+        if PurePosixPath(mount["Destination"]) / relative.as_posix() == runtime_root:
             mapping_ok = True
     if not mapping_ok:
         raise RuntimeError("Host state root does not map to the requested runtime root in this container.")
@@ -199,9 +199,9 @@ def main():
                   and entry.get("match", {}).get("accountId") == account}
         if routes != {args.agent}:
             raise RuntimeError(f"Selected {channel} account must already belong only to the selected agent.")
-    workspace_runtime = Path(agent.get("workspace") or config.get("agents", {}).get("defaults", {}).get("workspace", ""))
+    workspace_runtime = PurePosixPath(agent.get("workspace") or config.get("agents", {}).get("defaults", {}).get("workspace", ""))
     try:
-        workspace = root / workspace_runtime.relative_to(runtime_root)
+        workspace = root / workspace_runtime.relative_to(runtime_root).as_posix()
     except ValueError as error:
         raise RuntimeError("Supported workspace must be inside this runtime state root.") from error
     if workspace.resolve() != workspace or not workspace.is_dir():
@@ -217,7 +217,7 @@ def main():
         raise RuntimeError("Plugin directory must not be symlinked.")
     settings = {"pluginId": plugin_id, "telegramAccount": telegram_account, "zaloAccount": zalo_account,
                 "agentId": args.agent, "runtimeHome": str(runtime_home), "runtimeRoot": str(runtime_root)}
-    runtime_directory = runtime_root / plugin_directory.relative_to(root)
+    runtime_directory = runtime_root / plugin_directory.relative_to(root).as_posix()
     print(f"Target={container}; core={version}; agent={args.agent}; configured Telegram owners={len(owners)}; plugin={plugin_id}")
     if args.dry_run:
         print("DRY RUN: mapped roots/accounts verified; no config/owner change, login or delivery.")
@@ -278,16 +278,20 @@ def main():
             atomic_write(plugin_directory / "index.mjs", (SKILL_ROOT / "assets" / "index.mjs").read_text())
             write_json(plugin_directory / "package.json", package_metadata(plugin_id))
             write_json(plugin_directory / "openclaw.plugin.json", {"id": plugin_id, "name": "Telegram Owner Zalo QR Login",
-                "description": "Private Zalo QR login for every configured Telegram owner.", "categories": ["other"],
-                "activation": {"onStartup": True}, "contracts": {"tools": ["telegram_zalo_login_qr"]},
+                "description": "Private Zalo QR login and 5-layer co-owner access for every configured owner.", "categories": ["other"],
+                "commandAliases": [
+                    {"name": "zaloqr", "kind": "runtime-slash"},
+                    {"name": "zalostatus", "kind": "runtime-slash"},
+                    {"name": "addowner", "kind": "runtime-slash"},
+                ],
+                "activation": {"onStartup": True}, "contracts": {"tools": ["telegram_zalo_login_qr", "emtroly_owner_grant"]},
                 "configSchema": {"type": "object", "additionalProperties": False, "properties": {}}})
             atomic_write(runtime_skill, (SKILL_ROOT / "references" / "runtime-SKILL.md").read_text())
-            managed = START_MARKER + "\n## Telegram Zalo Owner QR Login\n\n" + (
-                "This section supersedes earlier owner-specific QR instructions. For any existing Telegram owner in this bot's private chat, "
-                "use `telegram_zalo_login_qr` with `confirm: true` only when explicitly asked to create a Zalo login QR. "
-                "The plugin dynamically verifies ownership, sends the image only to the requesting owner, checks the receipt and waits up to 180 seconds. "
-                "All configured owners may also use `/zaloqr` directly. Read the `telegram-zalo-owner-login` skill. "
-                "Do not use generic exec for interactive login, broadcast QR, send it to groups, delete locks/credentials blindly, "
+            managed = START_MARKER + "\n## Telegram Zalo Owner QR Login & Cross-Channel Full Owner Access\n\n" + (
+                "This section supersedes earlier owner-specific QR instructions. Every verified Owner / Co-owner (both Telegram and Zalo Personal) has full 5-layer authority (`ownerAllowFrom`, `allowFrom`, `toolsBySender`, `elevated`, `approvals`). "
+                "For any configured Telegram owner or co-owner in this bot's private chat (DM), use `telegram_zalo_login_qr` with `confirm: true` whenever asked to connect/login Zalo or create a Zalo QR (or use `/zaloqr`). "
+                "When any verified Owner on Telegram DM or Zalo Personal DM asks to add/grant a new Telegram or Zalo Owner/Co-owner (or synchronize owner permissions), call `emtroly_owner_grant` immediately (or use `/addowner <ID>` / `/addowner zalo:<ID>`) so all 5 permission layers are updated atomically instead of editing `allowFrom` alone. "
+                "Do not use generic exec for interactive login, broadcast QR, send QR to groups, delete locks/credentials blindly, "
                 "or claim listener connectivity from CLI login completion alone.\n") + END_MARKER
             old_instructions = originals[instructions] or ""
             if START_MARKER in old_instructions:
