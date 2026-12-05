@@ -1115,6 +1115,11 @@ Write-Output 'WIZARD_BRAND_NEW_USER_UI_OK'
                 "TEST_MODE": "assumed-ui-unit",
             }
 
+            # Also seed an orphaned .emtroly-installing.json in ~/openclaw to ensure it never blocks selecting "Đã Cài Em Trợ Lý"
+            orphan_oc = home / "openclaw"
+            orphan_oc.mkdir(parents=True, exist_ok=True)
+            (orphan_oc / ".emtroly-installing.json").write_text('{"pid":99999}', encoding="utf-8")
+
             # Verify pre-existing .openclaw key migration & state before/after clicking "Đã Cài Em Trợ Lý"
             hlp_res = run_ps(
                 f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{ROOT / "windows-installer/codex-cli.ps1"}", [Text.Encoding]::UTF8)))\n'
@@ -1138,13 +1143,15 @@ Write-Output 'WIZARD_BRAND_NEW_USER_UI_OK'
             self.assertEqual(hlp_res.returncode, 0, hlp_res.stdout + hlp_res.stderr)
             self.assertIn("ASSUMED_HELPER_OK", hlp_res.stdout)
 
-            # Verify live WPF UI: Launch 1 clicks "Đã Cài Em Trợ Lý" -> enters ViewDashboard immediately; Launch 2 auto-opens ViewDashboard; clicking "← Cài đặt mới" returns to ViewSetupForm
+            # Verify live WPF UI: Launch 1 clicks "Đã Cài Em Trợ Lý" via real MouseButtonEventArgs -> enters ViewDashboard immediately; Launch 2 auto-opens ViewDashboard; clicking "← Cài đặt mới" returns to ViewSetupForm
             wiz_src = (ROOT / "windows-installer/wizard.ps1").read_text(encoding="utf-8-sig")
             probe_launch1 = """
 if ($script:isManageMode) { throw 'launch1-expected-setup-mode' }
 if (-not $comboInstalledOption) { throw 'missing-ComboInstalledOption' }
 if ($headerAlreadyInstalledBtn.Visibility -ne [System.Windows.Visibility]::Visible) { throw 'expected-header-installed-btn-visible' }
-Enter-InstalledEmTroLyMode
+$mouseEvt = New-Object System.Windows.Input.MouseButtonEventArgs([System.Windows.Input.Mouse]::PrimaryDevice, 0, [System.Windows.Input.MouseButton]::Left)
+$mouseEvt.RoutedEvent = [System.Windows.UIElement]::PreviewMouseLeftButtonDownEvent
+$comboInstalledOption.RaiseEvent($mouseEvt)
 if (-not $script:isManageMode) { throw 'expected-manage-mode-after-click' }
 if ($viewDashboard.Visibility -ne [System.Windows.Visibility]::Visible) { throw 'expected-dashboard-visible' }
 if ($viewSetupForm.Visibility -ne [System.Windows.Visibility]::Collapsed) { throw 'expected-setup-collapsed' }

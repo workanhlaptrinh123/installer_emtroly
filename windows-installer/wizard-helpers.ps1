@@ -174,7 +174,7 @@ if (-not (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore)) {
     $installingMarker = if ($defaultRoot) { Join-Path $defaultRoot '.emtroly-installing.json' } else { '' }
     $hasInstallingMarker = ($installingMarker -and (Test-Path -LiteralPath $installingMarker -PathType Leaf))
     $hasNativeConfig = ($defaultCfg -and (Test-Path -LiteralPath $defaultCfg -PathType Leaf) -and (-not $hasInstallingMarker))
-    $assumed = (-not $hasInstallingMarker) -and (Test-EmTroLyAssumedInstalled)
+    $assumed = [bool](Test-EmTroLyAssumedInstalled)
 
     $codexInfo = if (Get-Command -Name 'Find-EmTroLyCodexCli' -ErrorAction Ignore) {
       Find-EmTroLyCodexCli
@@ -994,8 +994,20 @@ function Install-EmTroLyAppShortcut {
   $wizardDst = Join-Path $emWinDir 'wizard.ps1'
   $icoDst = Join-Path $emWinDir 'alt.ico'
   $vbsPath = Join-Path $emUiDir 'launch-emtroly-ui.vbs'
-  $desktopDir = [Environment]::GetFolderPath('Desktop')
-  $programsBase = [Environment]::GetFolderPath('Programs')
+  $tempPrefix = ([IO.Path]::GetTempPath()).TrimEnd('\')
+  $isSandboxedEnv = (-not [string]::IsNullOrEmpty($env:TEST_MODE)) -or
+    (-not [string]::IsNullOrEmpty($env:EMTROLY_TEST_USERPROFILE)) -or
+    ($tempPrefix -and $emUiDir.StartsWith($tempPrefix, [System.StringComparison]::OrdinalIgnoreCase))
+  $desktopDir = if ($isSandboxedEnv) {
+    if ($env:USERPROFILE) { Join-Path $env:USERPROFILE 'Desktop' } else { '' }
+  } else {
+    [Environment]::GetFolderPath('Desktop')
+  }
+  $programsBase = if ($isSandboxedEnv) {
+    if ($env:APPDATA) { Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs' } else { '' }
+  } else {
+    [Environment]::GetFolderPath('Programs')
+  }
   $startMenuDir = if ($programsBase) { Join-Path $programsBase 'Anh Lap Trinh' } else { '' }
   $createdPath = ''
 

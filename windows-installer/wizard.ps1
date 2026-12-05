@@ -967,16 +967,16 @@ $xamlText = @'
                       <TextBlock Text="Codex CLI · Antigravity IDE · Extension (Không cần Telegram)" FontSize="11" Foreground="#64748B" Margin="0,3,0,0" TextWrapping="Wrap"/>
                     </StackPanel>
                   </Border>
-                  <Border x:Name="ComboInstalledOption" Background="#F0FDF4" BorderBrush="#86EFAC" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="5,0,0,0" Cursor="Hand" ToolTip="Dành cho máy đã cài sẵn Em Trợ Lý — bấm để truy cập thẳng vào giao diện Em Trợ Lý đã cài đặt luôn">
+                  <Border x:Name="ComboInstalledOption" Background="#F0FDF4" BorderBrush="#34D399" BorderThickness="1.5" CornerRadius="10" Padding="12,10" Margin="5,0,0,0" Cursor="Hand" ToolTip="Dành cho máy đã cài sẵn Em Trợ Lý — bấm để truy cập thẳng vào giao diện Em Trợ Lý đã cài đặt luôn">
                     <StackPanel>
                       <WrapPanel Orientation="Horizontal">
-                        <TextBlock x:Name="ComboInstalledDot" Text="✓ " FontSize="13" FontWeight="Bold" Foreground="#059669"/>
+                        <TextBlock x:Name="ComboInstalledDot" Text="○ " FontSize="13" FontWeight="Bold" Foreground="#059669"/>
                         <TextBlock Text="Đã Cài Em Trợ Lý" FontSize="12.5" FontWeight="Bold" Foreground="#065F46"/>
                         <Border Background="#DCFCE7" CornerRadius="5" Padding="5.5,1" Margin="6,1,0,0" VerticalAlignment="Center">
-                          <TextBlock Text="VÀO THẲNG" FontSize="8.5" FontWeight="Bold" Foreground="#15803D"/>
+                          <TextBlock Text="VÀO THẲNG →" FontSize="8.5" FontWeight="Bold" Foreground="#15803D"/>
                         </Border>
                       </WrapPanel>
-                      <TextBlock Text="Máy đã cài sẵn trợ lý · Truy cập thẳng giao diện Em Trợ Lý luôn" FontSize="11" Foreground="#047857" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                      <TextBlock Text="Máy đã cài sẵn trợ lý · Bấm chọn để vào thẳng giao diện Em Trợ Lý luôn" FontSize="11" Foreground="#047857" Margin="0,3,0,0" TextWrapping="Wrap"/>
                     </StackPanel>
                   </Border>
                 </UniformGrid>
@@ -4273,15 +4273,21 @@ function Enter-InstalledEmTroLyMode {
   if (Get-Command Set-EmTroLyAssumedInstalled -ErrorAction SilentlyContinue) {
     [void](Set-EmTroLyAssumedInstalled)
   }
+  if ($comboInstalledDot) { $comboInstalledDot.Text = '● ' }
   $script:storeCatalogCache = $null
   Apply-ManageModeUI
   $codexDirBox.Text = Get-CodexDefaultWorkspace
   [void](Update-CodexAvailability)
   [void](Update-ModularCards)
-  if (-not $SmokeTest -and [string]::IsNullOrEmpty($env:TEST_MODE) -and (Get-Command Install-EmTroLyAppShortcut -ErrorAction SilentlyContinue)) {
-    try { [void](Install-EmTroLyAppShortcut -PayloadRoot $PayloadRoot) } catch { }
-  }
   Set-NavActive 'home'
+  if (-not $SmokeTest -and [string]::IsNullOrEmpty($env:TEST_MODE) -and [string]::IsNullOrEmpty($env:EMTROLY_TEST_USERPROFILE)) {
+    Start-AsyncUiTask -Params @{ HelperPath = $wizardHelperPath; Root = $PayloadRoot } -Work {
+      param($HelperPath, $Root)
+      . ([ScriptBlock]::Create([IO.File]::ReadAllText($HelperPath, [System.Text.Encoding]::UTF8)))
+      try { [void](Install-EmTroLyAppShortcut -PayloadRoot $Root) } catch { }
+      return $true
+    } -OnComplete { param($r, $e) }
+  }
 }
 
 function Exit-InstalledEmTroLyMode {
@@ -5499,8 +5505,12 @@ function Set-SetupComboMode([string]$Mode) {
   }
   if ($comboInstalledOption) {
     $comboInstalledOption.Background = New-Brush '#F0FDF4'
-    $comboInstalledOption.BorderBrush = New-Brush '#86EFAC'
-    $comboInstalledOption.BorderThickness = New-Object System.Windows.Thickness(1)
+    $comboInstalledOption.BorderBrush = New-Brush '#34D399'
+    $comboInstalledOption.BorderThickness = New-Object System.Windows.Thickness(1.5)
+  }
+  if ($comboInstalledDot) {
+    $comboInstalledDot.Text = '○ '
+    $comboInstalledDot.Foreground = New-Brush '#059669'
   }
   if ($comboFullDot) {
     $comboFullDot.Text = if ($isFull) { '● ' } else { '○ ' }
@@ -7128,9 +7138,44 @@ if ($storeVideoModeBox) { $storeVideoModeBox.Add_SelectionChanged({ Update-Store
 if ($storeAppConfigInstallBtn) { $storeAppConfigInstallBtn.Add_Click({ Start-StoreVideoInstall }) }
 if ($storeVideoOpenStudioBtn) { $storeVideoOpenStudioBtn.Add_Click({ Open-StoreVideoStudio }) }
 
-if ($comboFullOption) { $comboFullOption.Add_MouseLeftButtonUp({ Set-SetupComboMode 'full' }) }
-if ($comboDevOption) { $comboDevOption.Add_MouseLeftButtonUp({ Set-SetupComboMode 'dev3' }) }
-if ($comboInstalledOption) { $comboInstalledOption.Add_MouseLeftButtonUp({ Enter-InstalledEmTroLyMode }) }
+$script:lastComboClickTick = 0L
+function Invoke-SetupComboCardSelection([string]$CardMode) {
+  $nowTicks = [DateTime]::UtcNow.Ticks
+  if (($nowTicks - $script:lastComboClickTick) -lt 1800000L) { return }
+  $script:lastComboClickTick = $nowTicks
+  if ($CardMode -eq 'installed') {
+    Enter-InstalledEmTroLyMode
+  } else {
+    Set-SetupComboMode $CardMode
+  }
+}
+if ($comboFullOption) {
+  $comboFullOption.Tag = 'full'
+  $comboFullOption.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; Invoke-SetupComboCardSelection ([string]$s.Tag) })
+  $comboFullOption.Add_MouseLeftButtonUp({ param($s, $e) Invoke-SetupComboCardSelection ([string]$s.Tag) })
+}
+if ($comboDevOption) {
+  $comboDevOption.Tag = 'dev3'
+  $comboDevOption.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; Invoke-SetupComboCardSelection ([string]$s.Tag) })
+  $comboDevOption.Add_MouseLeftButtonUp({ param($s, $e) Invoke-SetupComboCardSelection ([string]$s.Tag) })
+}
+if ($comboInstalledOption) {
+  $comboInstalledOption.Tag = 'installed'
+  $comboInstalledOption.Add_PreviewMouseLeftButtonDown({ param($s, $e) $e.Handled = $true; Invoke-SetupComboCardSelection ([string]$s.Tag) })
+  $comboInstalledOption.Add_MouseLeftButtonUp({ param($s, $e) Invoke-SetupComboCardSelection ([string]$s.Tag) })
+  $comboInstalledOption.Add_MouseEnter({
+    if (-not $script:isManageMode) {
+      $comboInstalledOption.Background = New-Brush '#DCFCE7'
+      $comboInstalledOption.BorderBrush = New-Brush '#059669'
+    }
+  })
+  $comboInstalledOption.Add_MouseLeave({
+    if (-not $script:isManageMode) {
+      $comboInstalledOption.Background = New-Brush '#F0FDF4'
+      $comboInstalledOption.BorderBrush = New-Brush '#34D399'
+    }
+  })
+}
 if ($headerAlreadyInstalledBtn) { $headerAlreadyInstalledBtn.Add_Click({ Enter-InstalledEmTroLyMode }) }
 if ($storeSearchBox) {
   $storeSearchBox.Add_TextChanged({
