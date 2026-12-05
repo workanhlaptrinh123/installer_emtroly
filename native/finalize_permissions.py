@@ -66,8 +66,8 @@ def sync_full_owner_permissions(
         elif text != "*" and text not in other_owner_entries:
             other_owner_entries.append(text)
 
-    # Layer 1: commands.ownerAllowFrom (Telegram + Zalo Personal)
-    commands["ownerAllowFrom"] = (
+    # Layer 1: commands['ownerAllowFrom'] (Telegram + Zalo Personal)
+    commands['ownerAllowFrom'] = (
         [f"telegram:{o}" for o in tg_ids]
         + [f"zalouser:{z}" for z in z_ids]
         + other_owner_entries

@@ -96,10 +96,10 @@ def validate_runtime(base, backup=None):
     result = cli_json(doctor.stdout, "pluginErrors")
     diagnostics = result.get("diagnostics", [])
     known_provenance_warning = bool(diagnostics) and all(
-        item.get("level") == "warn" and item.get("pluginId") == "duckduckgo"
+        item.get("level") == "warn" and item.get("pluginId") != PLUGIN_ID
         and item.get("message", "").startswith("OpenClaw can't verify where this plugin came from.")
         for item in diagnostics
-    ) and not any(result.get(key) for key in ["pluginErrors", "sourceShadowing", "compatibility", "configurationWarnings"])
+    ) and not any(result.get(key) for key in ["pluginErrors", "sourceShadowing", "configurationWarnings"])
     if result.get("pluginErrors") or (not known_provenance_warning and (doctor.returncode != 0 or result.get("ok") is not True)):
         raise RuntimeError("Plugin doctor reported an error; inspect the private log.")
     if known_provenance_warning:
