@@ -24,7 +24,8 @@
     "openclaw-telegram-approval-bridge",
     "openclaw-telegram-context-guard",
     "openclaw-telegram-task-delivery",
-    "reliable-media-delivery"
+    "reliable-media-delivery",
+    "set-openclaw-windows-full-owner-zalo-qr"
   ],
   "telegram-basic-lite": [
     "openclaw-member-media-allowlist",
@@ -32,7 +33,8 @@
     "cap-full-quyen-telegram-openclaw",
     "core-openclaw-telegram-permissions",
     "openclaw-telegram-task-delivery",
-    "reliable-media-delivery"
+    "reliable-media-delivery",
+    "set-openclaw-windows-full-owner-zalo-qr"
   ],
   "document-office-ocr": [
     "openclaw-docx-reader",
@@ -109,7 +111,8 @@
     "openclaw-zalo-qr-login",
     "openclaw-zalo-context-rotation-70k",
     "openclaw-zalouser-typing-fix",
-    "zalo-reliable-task-delivery"
+    "zalo-reliable-task-delivery",
+    "set-openclaw-windows-full-owner-zalo-qr"
   ],
   "facebook-fanpage-auto-reply": [
     "core-social-messaging",

@@ -31,33 +31,49 @@ function currentConfig() {
 
 function isDirectTelegramContext(context, sender) {
   const fromRaw = String(context.from ?? "").trim();
-  const toRaw = String(context.to ?? context.deliveryContext?.to ?? "").trim();
+  const toRaw = String(context.to ?? context.agentTo ?? context.deliveryContext?.to ?? "").trim();
   const sessionKey = String(context.sessionKey ?? "").trim();
   if (
     fromRaw.startsWith("telegram:group:") ||
+    fromRaw.startsWith("telegram:channel:") ||
     toRaw.startsWith("telegram:group:") ||
+    toRaw.startsWith("telegram:channel:") ||
     toRaw.startsWith("-") ||
-    sessionKey.includes(":telegram:group:")
+    sessionKey.includes(":telegram:group:") ||
+    sessionKey.includes(":telegram:channel:")
   ) {
     return false;
   }
   if (toRaw && normalizedTarget(toRaw) === sender) return true;
   if (fromRaw && normalizedTarget(fromRaw) === sender) return true;
   if (sessionKey.includes(`:telegram:direct:${sender}`)) return true;
+  if (sessionKey === `agent:${settings.agentId}:main` && normalizedTarget(context.requesterSenderId ?? "") === sender) return true;
   return false;
 }
 
-export function authorizedToolContext(context, config = currentConfig()) {
+export function resolveAuthorizedTelegramOwner(context, config = currentConfig()) {
   const route = context.deliveryContext ?? {};
-  const sender = normalizedTarget(context.requesterSenderId ?? "");
-  const channel = route.channel ?? context.messageChannel;
+  const channel = route.channel ?? context.messageChannel ?? context.agentChannel;
   const accountId = route.accountId ?? context.agentAccountId;
-  return context.senderIsOwner === true && Boolean(sender) && telegramOwners(config).has(sender)
-    && channel === "telegram"
-    && (!accountId || accountId === settings.telegramAccount)
-    && isDirectTelegramContext(context, sender)
-    && (!context.agentId || context.agentId === settings.agentId)
-    && typeof context.assertInvocationCurrent === "function";
+  if (context.senderIsOwner !== true) return "";
+  if (channel !== "telegram") return "";
+  if (accountId && accountId !== settings.telegramAccount) return "";
+  if (context.agentId && context.agentId !== settings.agentId) return "";
+  if (typeof context.assertInvocationCurrent !== "function") return "";
+  const owners = telegramOwners(config);
+  let sender = normalizedTarget(context.requesterSenderId ?? "");
+  if ((!sender || sender === "gateway-owner") && (!context.requesterSenderId || context.requesterSenderId === "gateway-owner")) {
+    const directMatch = String(context.sessionKey ?? "").match(/:telegram:direct:([1-9]\d*)(?:$|:)/);
+    const candidate = directMatch?.[1] || normalizedTarget(route.to ?? context.to ?? context.agentTo ?? "");
+    if (candidate && owners.has(candidate)) sender = candidate;
+  }
+  if (!sender || !owners.has(sender)) return "";
+  if (!isDirectTelegramContext(context, sender)) return "";
+  return sender;
+}
+
+export function authorizedToolContext(context, config = currentConfig()) {
+  return Boolean(resolveAuthorizedTelegramOwner(context, config));
 }
 
 export function authorizedCommandContext(context, config = currentConfig()) {
@@ -269,7 +285,7 @@ function isPngHeader(buf) {
   return Boolean(buf && buf.length >= 32 && buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])));
 }
 
-export async function loginAndSendQr(ownerId, assertCurrent, signal) {
+export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {}) {
   assertCurrent();
   if (loginActive) return { status: "already_running", message: "Đang có lượt đăng nhập chờ quét; không tạo phiên song song." };
   loginActive = true;
@@ -348,6 +364,8 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal) {
       }
       assertCurrent();
 
+      const pngWidth = pngBytes.length >= 24 ? pngBytes.readUInt32BE(16) : 0;
+      const pngHeight = pngBytes.length >= 24 ? pngBytes.readUInt32BE(20) : 0;
       const directRes = await sendDirectTelegramPhoto(ownerId, pngBytes, qrCaption, signal);
       receipt = directRes.messageId;
       if (!receipt) {
@@ -369,8 +387,27 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal) {
         }
       }
 
+      try {
+        const verifyDir = path.join(stateRoot, "state");
+        mkdirSync(verifyDir, { recursive: true, mode: 0o700 });
+        writeFileSync(
+          path.join(verifyDir, "last-zalo-qr-verification.json"),
+          JSON.stringify({
+            generatedAt: new Date().toISOString(),
+            validPngHeader: true,
+            pngBytes: pngBytes.length,
+            width: pngWidth,
+            height: pngHeight,
+            qrDeliveredToTelegram: Boolean(receipt),
+            telegramMessageId: receipt ?? null,
+          }, null, 2),
+          { encoding: "utf8", mode: 0o600 },
+        );
+      } catch { }
+
       let connected = false;
-      const waitDeadline = startedAt + 155000;
+      const maxWaitMs = Number(options.waitMaxMs) > 0 ? Number(options.waitMaxMs) : 155000;
+      const waitDeadline = startedAt + maxWaitMs;
       while (Date.now() < waitDeadline) {
         assertCurrent();
         if (signal?.aborted) break;
@@ -525,8 +562,10 @@ export default {
               context.assertInvocationCurrent();
               if (!authorizedToolContext(context)) throw new Error("Quyền owner hoặc Telegram riêng không còn hợp lệ.");
             };
-            const ownerTarget = normalizedTarget(context.requesterSenderId);
-            const result = await loginAndSendQr(ownerTarget, guard, signal);
+            const ownerTarget = resolveAuthorizedTelegramOwner(context);
+            if (!ownerTarget) throw new Error("Quyền owner hoặc Telegram riêng không còn hợp lệ.");
+            const isSim = String(context.sessionKey ?? "").includes(":sim-");
+            const result = await loginAndSendQr(ownerTarget, guard, signal, isSim ? { waitMaxMs: 12000 } : {});
             return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
           },
         };

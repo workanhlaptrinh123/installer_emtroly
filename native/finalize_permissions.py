@@ -8,12 +8,25 @@ a = p.parse_args()
 path = Path(a.config)
 data = json.loads(path.read_text(encoding='utf-8'))
 owners = [x for x in a.owners.split(',') if x]
-tools = data.setdefault('tools', {}).setdefault('exec', {})
+tools_root = data.setdefault('tools', {})
+tools_root['profile'] = 'full'
+tools_root.setdefault('fs', {})['workspaceOnly'] = False
+tools = tools_root.setdefault('exec', {})
 tools.update({'host': 'gateway', 'mode': 'full', 'strictInlineEval': False})
+elevated = tools_root.setdefault('elevated', {})
+elevated['enabled'] = True
+elevated.setdefault('allowFrom', {})['telegram'] = list(owners)
 main = data.setdefault('agents', {}).setdefault('entries', {}).setdefault('main', {})
+existing_sender_map = main.get('tools', {}).get('toolsBySender', {}) if isinstance(main.get('tools'), dict) else {}
+sender_map = dict(existing_sender_map) if isinstance(existing_sender_map, dict) else {}
+sender_map.setdefault('*', {'alsoAllow': ['exec', 'process', 'group:fs']})
+for owner in owners:
+    sender_map.setdefault(f'id:{owner}', {})
+    sender_map.setdefault(f'channel:telegram:{owner}', {})
 main['tools'] = {
+    'profile': 'full',
     'exec': {'host': 'gateway', 'mode': 'full', 'strictInlineEval': False},
-    'toolsBySender': {'*': {'alsoAllow': ['exec', 'process', 'group:fs']}},
+    'toolsBySender': sender_map,
 }
 commands = data.setdefault('commands', {})
 commands['ownerAllowFrom'] = [f'telegram:{x}' for x in owners]

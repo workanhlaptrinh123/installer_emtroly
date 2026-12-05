@@ -53,6 +53,16 @@ test("numeric owners only; public admission never grants ownership", () => {
   assert.equal(plugin.authorizedToolContext({ ...toolContext, deliveryContext: { ...toolContext.deliveryContext, to: "-100123456789" } }), false);
   assert.equal(plugin.authorizedToolContext({ ...toolContext, deliveryContext: { ...toolContext.deliveryContext, accountId: "other" } }), false);
   assert.equal(plugin.authorizedToolContext({ ...toolContext, agentId: "other" }), false);
+  assert.equal(plugin.authorizedToolContext({
+    requesterSenderId: "123456789", senderIsOwner: true, agentId: "main",
+    sessionKey: "agent:main:main", agentChannel: "telegram", agentAccountId: "fixture", agentTo: "telegram:123456789",
+    deliveryContext: { channel: "telegram", accountId: "fixture" }, assertInvocationCurrent() {},
+  }), true);
+  assert.equal(plugin.authorizedToolContext({
+    requesterSenderId: "123456789", senderIsOwner: true, agentId: "main",
+    sessionKey: "agent:main:telegram:group:-100123456789", agentChannel: "telegram", agentAccountId: "fixture", agentTo: "-100123456789",
+    deliveryContext: { channel: "telegram", accountId: "fixture" }, assertInvocationCurrent() {},
+  }), false);
 });
 
 test("command and tool registration are private-owner gated", () => {
