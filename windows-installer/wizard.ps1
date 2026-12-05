@@ -5975,7 +5975,11 @@ function Invoke-StoreAppAction($App, [switch]$ForceReinstall) {
     $appIdSnap = [string]$App.Id
     $appObjSnap = $App
     $script:storeScriptRunning = $true
-    $footerHintText.Text = "⟳ Đang $actionText $appNameSnap (tự động cấu hình môi trường & nạp Gateway)..."
+    $footerHintText.Text = if ($appIdSnap -eq 'mc-video') {
+      "⟳ Đang $actionText $appNameSnap & bộ khẩu hình Ditto (lần đầu tải ~2.2 GB model khẩu hình, vui lòng giữ kết nối mạng)..."
+    } else {
+      "⟳ Đang $actionText $appNameSnap (tự động cấu hình môi trường & nạp Gateway)..."
+    }
     Start-AsyncUiTask -Params @{
       PsExe        = $psExe
       ScriptArgs   = $scriptArgs
@@ -6009,9 +6013,9 @@ function Invoke-StoreAppAction($App, [switch]$ForceReinstall) {
       $p = [Diagnostics.Process]::Start($psi)
       $outTask = $p.StandardOutput.ReadToEndAsync()
       $errTask = $p.StandardError.ReadToEndAsync()
-      if (-not $p.WaitForExit(1800000)) {
+      if (-not $p.WaitForExit(3600000)) {
         try { $p.Kill() } catch { }
-        return [pscustomobject]@{ ExitCode = 124; Stdout = ''; Stderr = 'Quá thời gian chờ cài đặt (30 phút).' }
+        return [pscustomobject]@{ ExitCode = 124; Stdout = ''; Stderr = 'Quá thời gian chờ cài đặt (60 phút).' }
       }
       $outTxt = try { $outTask.GetAwaiter().GetResult() } catch { '' }
       $errTxt = try { $errTask.GetAwaiter().GetResult() } catch { '' }

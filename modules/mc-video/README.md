@@ -18,11 +18,13 @@ Whenever `modules/mc-video/overlays/` or `modules/mc-video/skills/mc-video/SKILL
 is updated and shipped via `team_git.py ship`, those changes are automatically
 synced to `workanhlaptrinh123/videoai` (`main`), triggering a new dated release.
 
-In the EmTroLy app store, select **MC Video** for the VideoAI presenter,
-Piper Quang Huy, Be Vietnam Pro SemiBold, and illustrated cutaways. The optional
-Pexels key enables stock cutaways. To animate the presenter, install the local
-Ditto runtime as described in the installed `raw-editor/README.md`, or point
-`PBAI_PRESENTER_RUNTIME` in `raw-editor/.env` to an existing runtime.
+In the EmTroLy app store, select **Video Người Dẫn AI (MC Video)** for the VideoAI
+presenter, Piper Quang Huy, Be Vietnam Pro SemiBold, and illustrated cutaways.
+Installing MC Video now **mandatorily installs and verifies the complete Ditto
+lip-sync runtime** (`ditto-env`, patched `ditto/inference.py`, and all 12 PyTorch/ONNX
+checkpoints under `raw-editor/models/presenter-runtime`, with automatic Codex CLI
+self-healing fallback), writing `ditto-ready.json` upon verification. The optional
+Pexels key enables stock cutaways.
 
 For local development, set `MC_VIDEO_SOURCE_DIR` to the `videoai` checkout. Set
 `MC_VIDEO_SKIP_DEPENDENCIES=1` only when the target environment already has its

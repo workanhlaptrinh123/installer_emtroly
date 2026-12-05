@@ -1901,7 +1901,7 @@ def main():
                             text=True,
                             encoding="utf-8",
                             errors="replace",
-                            timeout=1800,
+                            timeout=3600,
                         )
                         ok = proc.returncode == 0
                         detail = (proc.stderr or proc.stdout or "").strip()[-700:]

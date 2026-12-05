@@ -32,9 +32,19 @@ def main():
 
     accel = None
     if hasattr(torch, "xpu") and torch.xpu.is_available():
-        accel = "xpu"
-    elif torch.cuda.is_available():
-        accel = "cuda"
+        try:
+            _t = torch.zeros((2, 2), device="xpu") @ torch.ones((2, 2), device="xpu")
+            _ = float(_t.sum().cpu())
+            accel = "xpu"
+        except Exception:
+            accel = None
+    if accel is None and torch.cuda.is_available():
+        try:
+            _t = torch.zeros((2, 2), device="cuda") @ torch.ones((2, 2), device="cuda")
+            _ = float(_t.sum().cpu())
+            accel = "cuda"
+        except Exception:
+            accel = None
 
     effective_pkl = str(cfg_path)
     temp_pkl = None
@@ -51,6 +61,15 @@ def main():
         ):
             if isinstance(base.get(key), dict):
                 base[key]["device"] = accel
+        if accel == "cuda":
+            try:
+                import onnxruntime as _ort
+                if "CUDAExecutionProvider" in _ort.get_available_providers():
+                    for ort_key in ("hubert_cfg", "insightface_det_cfg", "landmark106_cfg", "landmark203_cfg"):
+                        if isinstance(base.get(ort_key), dict):
+                            base[ort_key]["device"] = "cuda"
+            except Exception:
+                pass
         fd, temp_name = tempfile.mkstemp(prefix="ditto-accel-", suffix=".pkl")
         os.close(fd)
         temp_pkl = Path(temp_name)
