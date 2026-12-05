@@ -14,7 +14,7 @@ import tempfile
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_ID = "telegram-zalo-owner-login"
 LEGACY_ID = "vuhoainam-telegram-zalo-login"
-PLUGIN_VERSION = "1.3.0"
+PLUGIN_VERSION = "1.3.1"
 SUPPORTED_CORE_VERSIONS = ("2026.9.9", "2026.10.6", "2026.11.3", "2026.11.4", "2026.11.13", "2026.12.1")
 START_MARKER = "<!-- telegram-zalo-owner-login:start -->"
 END_MARKER = "<!-- telegram-zalo-owner-login:end -->"
@@ -282,6 +282,7 @@ def main():
                 "commandAliases": [
                     {"name": "zaloqr", "kind": "runtime-slash"},
                     {"name": "zalostatus", "kind": "runtime-slash"},
+                    {"name": "zalopair", "kind": "runtime-slash"},
                     {"name": "addowner", "kind": "runtime-slash"},
                 ],
                 "activation": {"onStartup": True}, "contracts": {"tools": ["telegram_zalo_login_qr", "emtroly_owner_grant"]},
@@ -289,6 +290,7 @@ def main():
             atomic_write(runtime_skill, (SKILL_ROOT / "references" / "runtime-SKILL.md").read_text())
             managed = START_MARKER + "\n## Telegram Zalo Owner QR Login & Cross-Channel Full Owner Access\n\n" + (
                 "This section supersedes earlier owner-specific QR instructions. Every verified Owner / Co-owner (both Telegram and Zalo Personal) has full 5-layer authority (`ownerAllowFrom`, `allowFrom`, `toolsBySender`, `elevated`, `approvals`). "
+                "Zalo Personal (`zalouser`) runs with `dmPolicy: \"pairing\"` (private DM with Zalo bot requires ID verification via pairing code `/zalopair <CODE>` or `openclaw pairing approve --notify zalouser <CODE>`) and `groupPolicy: \"open\"` with `groups[\"*\"].requireMention = true` (open to any Zalo group, replying whenever someone tags/mentions the bot). "
                 "For any configured Telegram owner or co-owner in this bot's private chat (DM), use `telegram_zalo_login_qr` with `confirm: true` whenever asked to connect/login Zalo or create a Zalo QR (or use `/zaloqr`). "
                 "When any verified Owner on Telegram DM or Zalo Personal DM asks to add/grant a new Telegram or Zalo Owner/Co-owner (or synchronize owner permissions), call `emtroly_owner_grant` immediately (or use `/addowner <ID>` / `/addowner zalo:<ID>`) so all 5 permission layers are updated atomically instead of editing `allowFrom` alone. "
                 "Do not use generic exec for interactive login, broadcast QR, send QR to groups, delete locks/credentials blindly, "

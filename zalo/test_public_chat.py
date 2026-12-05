@@ -57,8 +57,8 @@ class PublicChatTests(unittest.TestCase):
                 before = self.fixture()
                 after = update(copy.deepcopy(before), True)
                 for policy in (after['channels']['zalouser'], after['channels']['zalouser']['accounts']['default']):
-                    self.assertEqual(policy['dmPolicy'], 'open')
-                    self.assertIn('*', policy['allowFrom'])
+                    self.assertEqual(policy['dmPolicy'], 'pairing')
+                    self.assertNotIn('*', policy.get('allowFrom', []))
                     self.assertEqual(policy['groupPolicy'], 'open')
                     self.assertFalse(policy['groups']['*']['requireMention'])
                 self.assertIn('111111111', after['channels']['zalouser']['allowFrom'])
@@ -73,9 +73,11 @@ class PublicChatTests(unittest.TestCase):
             with self.subTest(source=str(source)):
                 update = runpy.run_path(str(source))['update']
                 after = update({}, False)
-                self.assertEqual(after['channels']['zalouser']['dmPolicy'], 'open')
-                self.assertEqual(after['channels']['zalouser']['accounts']['default']['allowFrom'], ['*'])
-                self.assertNotIn('groupPolicy', after['channels']['zalouser'])
+                for policy in (after['channels']['zalouser'], after['channels']['zalouser']['accounts']['default']):
+                    self.assertEqual(policy['dmPolicy'], 'pairing')
+                    self.assertNotIn('allowFrom', policy)
+                    self.assertEqual(policy['groupPolicy'], 'open')
+                    self.assertEqual(policy['groups']['*'], {'enabled': True, 'requireMention': True})
 
     def test_other_accounts_and_agent_bindings_fail_closed(self):
         for source in CONFIGURATORS:

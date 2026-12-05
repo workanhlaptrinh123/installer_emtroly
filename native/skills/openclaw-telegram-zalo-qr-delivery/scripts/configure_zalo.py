@@ -18,10 +18,24 @@ def update(document, open_groups):
     account['enabled'] = True
     account.setdefault('profile', 'default')
     for policy in (channel, account):
-        policy['dmPolicy'] = 'open'
-        allowed = policy.setdefault('allowFrom', [])
-        if '*' not in allowed:
-            allowed.append('*')
+        policy['dmPolicy'] = 'pairing'
+        if isinstance(policy.get('allowFrom'), list):
+            cleaned_allow = [x for x in policy['allowFrom'] if x != '*']
+            if cleaned_allow:
+                policy['allowFrom'] = cleaned_allow
+            else:
+                policy.pop('allowFrom', None)
+        policy['groupPolicy'] = 'open'
+        if isinstance(policy.get('groupAllowFrom'), list):
+            cleaned_grp_allow = [x for x in policy['groupAllowFrom'] if x != '*']
+            if cleaned_grp_allow:
+                policy['groupAllowFrom'] = cleaned_grp_allow
+            else:
+                policy.pop('groupAllowFrom', None)
+        groups = policy.setdefault('groups', {})
+        wildcard = groups.setdefault('*', {})
+        wildcard['enabled'] = True
+        wildcard['requireMention'] = not bool(open_groups)
 
     bindings = document.setdefault('bindings', [])
     zalo_bindings = [binding for binding in bindings if binding.get('match', {}).get('channel') == 'zalouser']
@@ -33,10 +47,6 @@ def update(document, open_groups):
 
     if open_groups:
         for policy in (channel, account):
-            policy['groupPolicy'] = 'open'
-            allowed = policy.setdefault('groupAllowFrom', [])
-            if '*' not in allowed:
-                allowed.append('*')
             groups = policy.setdefault('groups', {})
             groups.setdefault('*', {})
             for group in groups.values():

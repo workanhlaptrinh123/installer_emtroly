@@ -302,7 +302,7 @@ def apply_setup(
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (plugin_dir / "package.json").write_text(json.dumps({
         "name": PLUGIN_ID,
-        "version": "1.3.0",
+        "version": "1.3.1",
         "type": "module",
         "files": ["index.mjs", "settings.json", "openclaw.plugin.json"],
         "openclaw": {
@@ -318,6 +318,7 @@ def apply_setup(
         "commandAliases": [
             {"name": "zaloqr", "kind": "runtime-slash"},
             {"name": "zalostatus", "kind": "runtime-slash"},
+            {"name": "zalopair", "kind": "runtime-slash"},
             {"name": "addowner", "kind": "runtime-slash"},
         ],
         "activation": {"onStartup": True},
@@ -364,14 +365,26 @@ def apply_setup(
         "execApprovals": {"enabled": "auto", "approvers": list(owner_ids), "target": "dm"},
     })
 
+    default_zalo_groups = {"*": {"enabled": True, "requireMention": True}}
     zu = channels.setdefault("zalouser", {})
-    zu_acc_cfg: dict = {"enabled": True, "dmPolicy": "pairing", "groupPolicy": "allowlist"}
+    existing_zu_groups = dict(zu.get("groups") or {})
+    existing_zu_groups["*"] = {"enabled": True, "requireMention": True}
+    zu_acc_prev = (zu.get("accounts") or {}).get(zalo_account) or {}
+    existing_acc_groups = dict(zu_acc_prev.get("groups") or default_zalo_groups)
+    existing_acc_groups["*"] = {"enabled": True, "requireMention": True}
+    zu_acc_cfg: dict = {
+        "enabled": True,
+        "dmPolicy": "pairing",
+        "groupPolicy": "open",
+        "groups": existing_acc_groups,
+    }
     if zalo_owner_ids:
         zu_acc_cfg["allowFrom"] = list(zalo_owner_ids)
     zu.update({
         "enabled": True,
         "dmPolicy": "pairing",
-        "groupPolicy": "allowlist",
+        "groupPolicy": "open",
+        "groups": existing_zu_groups,
         **({"allowFrom": list(zalo_owner_ids)} if zalo_owner_ids else {}),
         "accounts": {zalo_account: zu_acc_cfg},
     })
@@ -421,7 +434,8 @@ def apply_setup(
         "---\nname: telegram-zalo-owner-login\n"
         "description: Tạo và gửi mã QR đăng nhập Zalo cá nhân cho mọi Telegram Owner, và đồng bộ đủ 5 lớp toàn quyền cho Owner/Co-owner Telegram & Zalo.\n---\n\n"
         "1. Khi bất kỳ Telegram Owner / Co-owner nào yêu cầu kết nối/đăng nhập Zalo cá nhân trong chat riêng (DM), gọi ngay công cụ `telegram_zalo_login_qr` với `confirm: true` (hoặc dùng `/zaloqr`). Không dùng `exec` chạy `channels login`.\n"
-        "2. Khi Chủ sở hữu trên Telegram DM hoặc Zalo DM yêu cầu thêm/bổ sung ID Chủ sở hữu / Đồng sở hữu mới (Telegram hoặc Zalo), gọi ngay công cụ `emtroly_owner_grant` (hoặc `/addowner <ID>` / `/addowner zalo:<ID>`) để tự động cấp đủ 5 lớp quyền.\n",
+        "2. Kênh Zalo Personal mặc định dùng `dmPolicy: \"pairing\"` (chat riêng với Zalo bot cần xác thực ID / duyệt mã pairing qua `/zalopair <MÃ>` hoặc `openclaw pairing approve --notify zalouser <MÃ>`) và `groupPolicy: \"open\"` với `groups[\"*\"].requireMention = true` (bất kỳ group nào ai tag tên bot thì bot trả lời).\n"
+        "3. Khi Chủ sở hữu trên Telegram DM hoặc Zalo DM yêu cầu thêm/bổ sung ID Chủ sở hữu / Đồng sở hữu mới (Telegram hoặc Zalo), gọi ngay công cụ `emtroly_owner_grant` (hoặc `/addowner <ID>` / `/addowner zalo:<ID>`) để tự động cấp đủ 5 lớp quyền.\n",
         encoding="utf-8",
     )
 
@@ -433,6 +447,7 @@ def apply_setup(
         "<!-- telegram-zalo-owner-login:end -->",
         "## Telegram Zalo Owner QR Login & Cross-Channel Full Owner Access\n\n"
         "Mọi Chủ sở hữu / Đồng sở hữu đã xác minh (cả Telegram và Zalo Personal) đều có toàn quyền 5 lớp (`ownerAllowFrom`, `allowFrom`, `toolsBySender`, `elevated`, `approvals`). "
+        "Kênh Zalo Personal (`zalouser`) vận hành theo chính sách: chat riêng (DM) đặt `dmPolicy: \"pairing\"` (người nhắn riêng cần xác thực ID qua mã pairing `/zalopair <MÃ>` hoặc `openclaw pairing approve --notify zalouser <MÃ>`), còn nhóm đặt `groupPolicy: \"open\"` kèm `groups[\"*\"].requireMention = true` (mở mọi group, ai tag tên thì trả lời). "
         "Khi bất kỳ Telegram Owner nào trong chat riêng (DM) yêu cầu tạo mã QR đăng nhập Zalo cá nhân (`zalouser`), bắt buộc gọi công cụ `telegram_zalo_login_qr` với `confirm: true` (hoặc `/zaloqr`). "
         "Khi Chủ sở hữu trên Telegram DM hoặc Zalo DM yêu cầu thêm/bổ sung ID Chủ sở hữu hoặc Đồng sở hữu mới (Telegram hoặc Zalo), gọi ngay công cụ `emtroly_owner_grant` (hoặc `/addowner <ID>` / `/addowner zalo:<ID>`) để đồng bộ đủ 5 lớp quyền — không sửa lẻ `allowFrom`. "
         "Không gọi `channels login` qua `exec` và không bảo người dùng tự mở dashboard.",

@@ -107,7 +107,11 @@ python scripts/setup_windows_full_owner.py --simulate
    ```powershell
    & "<OPENCLAW_ROOT>\openclaw-instance.ps1" plugins install "npm:@openclaw/zalouser@<ver>" --pin --force --accept-capabilities --acknowledge-install-policy-warning
    ```
-2. Khai báo `channels.zalouser` (`enabled: true`, `dmPolicy: "pairing"`) và thêm cả 2 binding (`telegram/<account>` và `zalouser/default`) trỏ về `agentId: "main"`.
+2. Khai báo `channels.zalouser` với:
+   - `enabled: true`
+   - `dmPolicy: "pairing"` *(chat riêng với Zalo bot bắt buộc xác thực ID / duyệt mã pairing qua `/zalopair <MÃ>` hoặc `openclaw pairing approve --notify zalouser <MÃ>`)*
+   - `groupPolicy: "open"` kèm `groups: {"*": {"enabled": true, "requireMention": true}}` *(mở cho bất kỳ group Zalo nào, ai tag `@tên` bot thì bot trả lời; tin nhắn thường không tag sẽ không trả lời tràn lan)*
+   - Thêm cả 2 binding (`telegram/<account>` và `zalouser/default`) trỏ về `agentId: "main"`.
 3. Triển khai file plugin từ `assets/owner-zalo-qr-plugin.mjs` vào `<OPENCLAW_ROOT>/tools/telegram-zalo-owner-login/index.mjs` kèm `settings.json`, `package.json`, `openclaw.plugin.json`.
 4. Thêm đường dẫn `<OPENCLAW_ROOT>/tools/telegram-zalo-owner-login` vào `plugins.load.paths` và bật `plugins.entries["telegram-zalo-owner-login"] = {"enabled": true}` (tránh lỗi symlink `EPERM` trên Windows).
 5. Bổ sung hướng dẫn sử dụng `telegram_zalo_login_qr` vào `<OPENCLAW_ROOT>/workspace/AGENTS.md` và `<OPENCLAW_ROOT>/workspace/skills/telegram-zalo-owner-login/SKILL.md`.

@@ -8,6 +8,25 @@ const settings = JSON.parse(readFileSync(new URL("./settings.json", import.meta.
 const stateRoot = settings.runtimeRoot;
 let loginActive = false;
 
+const NON_OWNER_DENY = [
+  "group:runtime",
+  "group:fs",
+  "group:memory",
+  "group:ui",
+  "group:automation",
+  "group:messaging",
+  "group:nodes",
+  "group:agents",
+  "group:plugins",
+  "sessions_list",
+  "sessions_history",
+  "sessions_send",
+  "sessions_spawn",
+  "sessions_yield",
+  "subagents",
+  "skill_workshop",
+];
+
 function normalizedTarget(value) {
   const raw = String(value ?? "").trim();
   if (!raw) return "";
@@ -417,8 +436,23 @@ export function applyFiveLayerOwnersToConfig(rawCfg, { addTelegramIds = [], addZ
     }
   }
 
+  const zuChan = (channels.zalouser && typeof channels.zalouser === "object")
+    ? channels.zalouser
+    : (channels.zalouser = { enabled: true });
+  zuChan.enabled = true;
+  zuChan.dmPolicy = "pairing";
+  zuChan.groupPolicy = "open";
+  zuChan.groups = { ...(typeof zuChan.groups === "object" && zuChan.groups ? zuChan.groups : {}), "*": { enabled: true, requireMention: true } };
+  const zuAccounts = (zuChan.accounts && typeof zuChan.accounts === "object") ? zuChan.accounts : (zuChan.accounts = {});
+  const zAcc = (zuAccounts[settings.zaloAccount] && typeof zuAccounts[settings.zaloAccount] === "object")
+    ? zuAccounts[settings.zaloAccount]
+    : (zuAccounts[settings.zaloAccount] = { enabled: true });
+  zAcc.enabled = true;
+  zAcc.dmPolicy = "pairing";
+  zAcc.groupPolicy = "open";
+  zAcc.groups = { ...(typeof zAcc.groups === "object" && zAcc.groups ? zAcc.groups : {}), "*": { enabled: true, requireMention: true } };
+
   if (zaloList.length > 0) {
-    const zuChan = (channels.zalouser && typeof channels.zalouser === "object") ? channels.zalouser : (channels.zalouser = { enabled: true });
     const ensureZaloAllow = (arr) => {
       const out = Array.isArray(arr) ? [...arr] : [];
       for (const id of zaloList) {
@@ -427,10 +461,7 @@ export function applyFiveLayerOwnersToConfig(rawCfg, { addTelegramIds = [], addZ
       return out;
     };
     zuChan.allowFrom = ensureZaloAllow(zuChan.allowFrom);
-    if (zuChan.accounts && typeof zuChan.accounts[settings.zaloAccount] === "object") {
-      const zAcc = zuChan.accounts[settings.zaloAccount];
-      zAcc.allowFrom = ensureZaloAllow(zAcc.allowFrom);
-    }
+    zAcc.allowFrom = ensureZaloAllow(zAcc.allowFrom);
   }
 
   // Layer 4: tools (profile=full, fs.workspaceOnly=false, exec=gateway/full, elevated=telegram+zalouser)
@@ -456,7 +487,7 @@ export function applyFiveLayerOwnersToConfig(rawCfg, { addTelegramIds = [], addZ
   const senderMap = (agentTools.toolsBySender && typeof agentTools.toolsBySender === "object")
     ? { ...agentTools.toolsBySender }
     : {};
-  senderMap["*"] ??= { alsoAllow: ["exec", "process", "group:fs"] };
+  senderMap["*"] ??= { deny: NON_OWNER_DENY };
   for (const id of tgList) {
     senderMap[`id:${id}`] = {};
     senderMap[`channel:telegram:${id}`] = {};
@@ -624,7 +655,7 @@ export async function syncOwnerPermissionsFiveLayers({ addTelegramIds = [], addZ
     message:
       `✅ Đã đồng bộ đủ 5 lớp toàn quyền Chủ sở hữu (ownerAllowFrom + allowFrom + toolsBySender + elevated + approvals):\n` +
       `- Chủ sở hữu Telegram (${tgList.length}): ${tgList.join(", ") || "(chưa có)"}\n` +
-      `- Chủ sở hữu Zalo (${zaloList.length}): ${zaloList.join(", ") || "(sẽ tự động nhận khi quét QR Zalo hoặc thêm bằng zalo:<ID>)"}\n` +
+      `- Chủ sở hữu Zalo (${zaloList.length}): ${zaloList.join(", ") || "(chưa thêm; chat riêng Zalo đang để pairing cần xác thực ID)"}\n` +
       `Mọi Chủ sở hữu trong danh sách đều có toàn quyền điều khiển và có thể nhắn riêng (DM) với Bot gõ /zaloqr (sau khi đã bấm /start với Bot).`,
   };
 }
@@ -809,7 +840,6 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {
         if (connected) {
           await callGatewayRpc("channels.start", { channel: "zalouser", accountId: settings.zaloAccount }, 15000, signal);
           writeGuiZaloStatusCache({ gatewayHealthy: true, linked: true, connected: true, running: true, telegramRunning: true });
-          await autoPromoteConnectedZaloSelfToOwner(signal);
         }
         assertCurrent();
 
@@ -826,7 +856,7 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {
           qrSent: Boolean(receipt),
           telegramMessageId: receipt,
           message: connected
-            ? "✅ Đăng nhập Zalo cá nhân thành công! Em Trợ Lý đã kết nối Zalo, tự động cấp toàn quyền Chủ sở hữu cho tài khoản Zalo vừa liên kết và sẵn sàng nhận/gửi tin nhắn."
+            ? "✅ Đăng nhập Zalo cá nhân thành công! Kênh Zalo đang bật chế độ: Chat riêng (DM) = Pairing (cần xác thực ID / duyệt mã bằng /zalopair <MÃ>), Group = Open (bất kỳ nhóm nào tag @tên thì trả lời)."
             : "Đã gửi ảnh mã QR vào Telegram của anh/chị, nhưng phiên chờ quét đã hết thời gian. Hãy gõ lại /zaloqr nếu cần tạo mã mới.",
         };
       }
@@ -891,7 +921,6 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {
     const outcome = await login.done;
     if (outcome.code === 0) {
       writeGuiZaloStatusCache({ gatewayHealthy: true, linked: true, connected: true, running: true, telegramRunning: true });
-      await autoPromoteConnectedZaloSelfToOwner(signal);
     }
     assertCurrent();
     if (receiptError) {
@@ -1055,6 +1084,43 @@ export default {
         } catch (err) {
           return { text: `Không thể cập nhật Chủ sở hữu: ${err.message}` };
         }
+      },
+    });
+
+    api.registerCommand({
+      name: "zalopair",
+      description: "Xem danh sách chờ xác thực ID hoặc duyệt mã pairing chat riêng Zalo",
+      channels: ["telegram"],
+      requireAuth: true,
+      requiredScopes: ["operator.admin"],
+      exposeSenderIsOwner: true,
+      acceptsArgs: true,
+      async handler(context) {
+        if (!authorizedCommandContext(context)) {
+          return { text: "Lệnh /zalopair chỉ dành cho Telegram Owner trong tin nhắn riêng (DM) với Bot." };
+        }
+        context.assertOwnerCurrent?.();
+        const code = String(context.args ?? context.commandBody ?? "").replace(/^\/zalopair\b/i, "").trim();
+        if (!code) {
+          const proc = cliProcess(["pairing", "list", "--account", settings.zaloAccount, "zalouser"], { timeoutMs: 20000 });
+          const res = await proc.done;
+          const out = (res.output || "").trim();
+          return {
+            text:
+              (out || "Hiện chưa có yêu cầu pairing Zalo nào đang chờ duyệt.") +
+              "\n\nĐể xác thực ID cho phép chat riêng với Zalo bot, gõ: /zalopair <MÃ_PAIRING>",
+          };
+        }
+        if (!/^[A-Za-z0-9_-]{3,32}$/.test(code)) {
+          return { text: "Mã pairing không hợp lệ. Cú pháp: /zalopair <MÃ_PAIRING>" };
+        }
+        const proc = cliProcess(["pairing", "approve", "--notify", "--account", settings.zaloAccount, "zalouser", code], { timeoutMs: 25000 });
+        const res = await proc.done;
+        const out = (res.output || "").trim();
+        if (res.code !== 0) {
+          return { text: `Không duyệt được mã pairing ${code}: ${out || "mã không tồn tại hoặc đã hết hạn."}` };
+        }
+        return { text: `✅ Đã xác thực mã pairing Zalo (${code}) và thông báo cho người gửi! Giờ ID đó có thể chat riêng với Zalo bot.` };
       },
     });
 

@@ -162,8 +162,10 @@ test("registration exposes owner-gated QR + owner-grant tools and zaloqr/addowne
   const qrTool = tools[0];
   const grantTool = tools[1];
   const zaloQrCmd = commands.find((c) => c.name === "zaloqr");
+  const zaloPairCmd = commands.find((c) => c.name === "zalopair");
   const addOwnerCmd = commands.find((c) => c.name === "addowner");
   assert.ok(zaloQrCmd && zaloQrCmd.requireAuth === true);
+  assert.ok(zaloPairCmd && zaloPairCmd.requireAuth === true);
   assert.ok(addOwnerCmd && addOwnerCmd.requireAuth === true);
   assert.equal(qrTool.contextVersion, 2);
   assert.equal(grantTool.contextVersion, 2);
@@ -250,6 +252,12 @@ test("Zalo Personal owner is authorized for cross-channel owner grant and 5-laye
   assert.ok(updated.channels.telegram.allowFrom.includes("555666777"));
   assert.ok(updated.channels.telegram.accounts.fixture.allowFrom.includes("555666777"));
   assert.ok(updated.channels.zalouser.allowFrom.includes("84999888777"));
+  assert.equal(updated.channels.zalouser.dmPolicy, "pairing");
+  assert.equal(updated.channels.zalouser.groupPolicy, "open");
+  assert.deepEqual(updated.channels.zalouser.groups["*"], { enabled: true, requireMention: true });
+  assert.equal(updated.channels.zalouser.accounts.default.dmPolicy, "pairing");
+  assert.equal(updated.channels.zalouser.accounts.default.groupPolicy, "open");
+  assert.deepEqual(updated.channels.zalouser.accounts.default.groups["*"], { enabled: true, requireMention: true });
   assert.ok(updated.tools.elevated.allowFrom.telegram.includes("555666777"));
   assert.ok(updated.tools.elevated.allowFrom.zalouser.includes("84999888777"));
   assert.deepEqual(updated.agents.entries.main.tools.toolsBySender["id:555666777"], {});
