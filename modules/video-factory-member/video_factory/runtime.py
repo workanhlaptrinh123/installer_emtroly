@@ -77,13 +77,31 @@ class RuntimePaths:
         )
 
 
+def _standalone_state_dir() -> Path:
+    override = os.environ.get("EMTROLY_VIDEO_STANDALONE_DIR", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    if os.name == "nt":
+        local_app = os.environ.get("LOCALAPPDATA", "").strip()
+        base = Path(local_app) if local_app else (Path.home() / "AppData" / "Local")
+        return base / "EmTroLy" / "Apps" / "video-factory-ai"
+    return Path.home() / ".local" / "share" / "installer_emtroly" / "apps" / "video-factory-ai"
+
+
 def _default_state_dir() -> Path:
     module_root = Path(__file__).resolve().parent
-    if module_root.name == "video-factory" and (module_root.parent / "openclaw.json").is_file():
+    if module_root.name == "video-factory" and (
+        (module_root.parent / "openclaw.json").is_file()
+        or (module_root / "runtime.json").is_file()
+        or (module_root / "make_reel.py").is_file()
+    ):
         return module_root.parent
     home = Path.home()
     if (home / "openclaw" / "openclaw.json").is_file():
         return home / "openclaw"
+    standalone = _standalone_state_dir()
+    if (standalone / "video-factory" / "make_reel.py").is_file():
+        return standalone
     return home / ".openclaw"
 
 

@@ -1,4 +1,7 @@
-﻿# Launch Xưởng Video AI module installer directly into the existing OpenClaw instance
+﻿# Launch Xưởng Video AI Studio / Installer (works both with OpenClaw and standalone)
+param(
+  [string]$Page = ''
+)
 $ErrorActionPreference = 'Stop'
 
 $moduleDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -12,7 +15,12 @@ if (-not (Test-Path -LiteralPath $guiScript -PathType Leaf)) {
 }
 
 function Find-PythonGuiExecutable {
+  $depRoot = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'MemberInstaller\dependencies' } else { '' }
   $candidates = @(
+    $(if ($depRoot) { Join-Path $depRoot 'python312\pythonw.exe' } else { '' }),
+    $(if ($depRoot) { Join-Path $depRoot 'python312\python.exe' } else { '' }),
+    $(if ($depRoot) { Join-Path $depRoot 'python313\pythonw.exe' } else { '' }),
+    $(if ($depRoot) { Join-Path $depRoot 'python313\python.exe' } else { '' }),
     "$env:LOCALAPPDATA\Programs\Python\Python312\pythonw.exe",
     "$env:LOCALAPPDATA\Programs\Python\Python311\pythonw.exe",
     "$env:LOCALAPPDATA\Programs\Python\Python313\pythonw.exe",
@@ -36,6 +44,16 @@ function Find-PythonGuiExecutable {
 
 $pyExe = Find-PythonGuiExecutable
 if (-not $pyExe) {
+  $userDeps = Join-Path (Split-Path -Parent (Split-Path -Parent $moduleDir)) 'native\user-dependencies.ps1'
+  if (Test-Path -LiteralPath $userDeps -PathType Leaf) {
+    try {
+      . $userDeps
+      Initialize-UserDependencies
+      $pyExe = Find-PythonGuiExecutable
+    } catch { }
+  }
+}
+if (-not $pyExe) {
   # Auto-install Python 3.12 via winget silently if missing
   $winget = Get-Command winget -ErrorAction SilentlyContinue
   if ($winget) {
@@ -50,7 +68,7 @@ if (-not $pyExe) {
 if (-not $pyExe) {
   Add-Type -AssemblyName PresentationFramework -ErrorAction SilentlyContinue
   [System.Windows.MessageBox]::Show(
-    "Máy chưa có Python 3.12 để mở giao diện Xưởng Video AI.`nVui lòng cài Python 3.12 (python.org) hoặc chạy bản cài độc lập OpenClaw-VideoFactory-Setup.exe.",
+    "Máy chưa có Python 3.12 để mở giao diện Xưởng Video AI.`nVui lòng cài Python 3.12 (python.org) rồi thử lại.",
     'Xưởng Video AI', 'OK', 'Warning'
   ) | Out-Null
   exit 1
@@ -58,4 +76,6 @@ if (-not $pyExe) {
 
 $env:PYTHONPATH = $installerDir
 $winStyle = if ($pyExe -like '*pythonw.exe') { 'Normal' } else { 'Hidden' }
-Start-Process -FilePath $pyExe -ArgumentList @("`"$guiScript`"") -WorkingDirectory $moduleDir -WindowStyle $winStyle | Out-Null
+$argList = @("`"$guiScript`"")
+if ($Page) { $argList += @('--page', "`"$Page`"") }
+Start-Process -FilePath $pyExe -ArgumentList $argList -WorkingDirectory $moduleDir -WindowStyle $winStyle | Out-Null

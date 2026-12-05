@@ -33,13 +33,13 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.state_dir:
-        os.environ["OPENCLAW_STATE_DIR"] = str(args.state_dir)
-        os.environ.setdefault("OPENCLAW_CONFIG_PATH", str(Path(args.state_dir) / "openclaw.json"))
+        sd_arg = Path(args.state_dir)
+        os.environ["OPENCLAW_STATE_DIR"] = str(sd_arg)
+        if (sd_arg / "openclaw.json").is_file():
+            os.environ.setdefault("OPENCLAW_CONFIG_PATH", str(sd_arg / "openclaw.json"))
 
     config = _read_config(args.config)
     env = detect_openclaw()
-    if not env.found:
-        raise RuntimeError("Không tìm thấy OpenClaw đang cài trên máy này.")
 
     selected = {
         "video": bool(config.get("install_video_core", True)),
@@ -90,7 +90,18 @@ def main() -> int:
         api_keys=config.get("api_keys") if isinstance(config.get("api_keys"), list) else None,
     )
     ok = run_install(options, on_step, on_log)
-    print(json.dumps({"type": "result", "ok": bool(ok)}, ensure_ascii=False), flush=True)
+    print(
+        json.dumps(
+            {
+                "type": "result",
+                "ok": bool(ok),
+                "standalone": not bool(options.env.found),
+                "state_dir": str(options.env.state_dir or ""),
+            },
+            ensure_ascii=False,
+        ),
+        flush=True,
+    )
     return 0 if ok else 1
 
 

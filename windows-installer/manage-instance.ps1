@@ -498,7 +498,7 @@ function Invoke-ManageWorkerMain {
         try {
           $privIdePrefix = if ($localApp) { (Join-Path $localApp 'Programs\EmTroLy-Antigravity-IDE-').TrimEnd('\') } else { '' }
           $emAgDir = if ($emBase) { Join-Path $emBase 'Antigravity' } else { '' }
-          $emProcs = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe' OR Name = 'codex.exe' OR Name = 'Antigravity IDE.exe' OR Name = 'Antigravity.exe'" -ErrorAction SilentlyContinue)
+          $emProcs = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe' OR Name = 'codex.exe' OR Name = 'python.exe' OR Name = 'pythonw.exe' OR Name = 'Antigravity IDE.exe' OR Name = 'Antigravity.exe'" -ErrorAction SilentlyContinue)
           foreach ($pr in $emProcs) {
             if (-not $pr.ProcessId -or [int]$pr.ProcessId -eq $PID) { continue }
             $pName = [string]$pr.Name
@@ -510,6 +510,14 @@ function Invoke-ManageWorkerMain {
                 if ($mk -and (($cmdLine -and $cmdLine.IndexOf($mk, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or
                               ($exePath -and $exePath.IndexOf($mk, [StringComparison]::OrdinalIgnoreCase) -ge 0))) {
                   $shouldKill = $true; break
+                }
+              }
+            } elseif ($pName -ieq 'python.exe' -or $pName -ieq 'pythonw.exe') {
+              if ($cmdLine -and $cmdLine.IndexOf('video-factory', [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                foreach ($mk in @($root, $emBase)) {
+                  if ($mk -and $cmdLine.IndexOf($mk, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    $shouldKill = $true; break
+                  }
                 }
               }
             } elseif ($pName -ieq 'codex.exe') {
@@ -536,7 +544,7 @@ function Invoke-ManageWorkerMain {
         foreach ($vbs in @(Get-ChildItem -LiteralPath $startupDirReset -Filter 'OpenClaw-*.vbs' -File -ErrorAction SilentlyContinue)) {
           try {
             $vbsTxt = [IO.File]::ReadAllText($vbs.FullName, [Text.Encoding]::Unicode)
-            if ((-not $root) -or $vbsTxt.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $vbs.Name -ieq 'OpenClaw-member-emtroly.vbs') {
+            if ((-not $root) -or $vbsTxt.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or ($emBase -and $vbsTxt.IndexOf($emBase, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or $vbs.Name -ieq 'OpenClaw-member-emtroly.vbs' -or $vbs.Name -ieq 'OpenClaw-VideoWorker.vbs') {
               Remove-Item -LiteralPath $vbs.FullName -Force -ErrorAction SilentlyContinue
             }
           } catch { }

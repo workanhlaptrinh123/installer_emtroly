@@ -2015,6 +2015,7 @@ $xamlText = @'
                 <DockPanel Margin="0,14,0,0">
                   <Button x:Name="StoreAppConfigInstallBtn" DockPanel.Dock="Right" Style="{StaticResource PrimaryBtn}" Content="Cài Xưởng Video AI" Height="38" Padding="18,0" FontSize="12.5"/>
                   <Button x:Name="StoreVideoEnvKeysBtn" DockPanel.Dock="Right" Style="{StaticResource SecondaryBtn}" Content="API Key &amp; URL (.env)" Height="38" Padding="14,0" FontSize="12" Margin="0,0,8,0"/>
+                  <Button x:Name="StoreVideoOpenStudioBtn" DockPanel.Dock="Right" Style="{StaticResource SoftAccentBtn}" Content="Mở Xưởng Video" Height="38" Padding="14,0" FontSize="12" Margin="0,0,8,0" Visibility="Collapsed"/>
                   <TextBlock Text="Thông tin nhạy cảm chỉ được truyền cho bộ cài cục bộ và không ghi vào catalog." FontSize="11" Foreground="#64748B" VerticalAlignment="Center" TextWrapping="Wrap"/>
                 </DockPanel>
               </StackPanel>
@@ -2314,6 +2315,7 @@ $storeAppConfigProgressBar = Get-Ui 'StoreAppConfigProgressBar'
 $storeAppConfigCloseBtn = Get-Ui 'StoreAppConfigCloseBtn'
 $storeAppConfigInstallBtn = Get-Ui 'StoreAppConfigInstallBtn'
 $storeVideoEnvKeysBtn = Get-Ui 'StoreVideoEnvKeysBtn'
+$storeVideoOpenStudioBtn = Get-Ui 'StoreVideoOpenStudioBtn'
 $storeAppEnvPanel = Get-Ui 'StoreAppEnvPanel'
 $storeAppEnvTitle = Get-Ui 'StoreAppEnvTitle'
 $storeAppEnvSubtitle = Get-Ui 'StoreAppEnvSubtitle'
@@ -3260,9 +3262,35 @@ function Get-StoreVideoComboTag($Combo) {
 
 function Update-StoreVideoModeState {
   if (-not $storeVideoModeBox -or -not $storeVideoTokenBox) { return }
+  $st = Get-EmTroLyInstalledState
+  $ocReady = [bool]($st -and $st.OpenClawInstalled)
   $isSeparate = ((Get-StoreVideoComboTag $storeVideoModeBox) -eq 'separate_bot')
-  $storeVideoTokenBox.IsEnabled = $isSeparate
-  $storeVideoTokenLabel.Foreground = if ($isSeparate) { New-Brush '#0F172A' } else { New-Brush '#94A3B8' }
+  $enableToken = ($isSeparate -or -not $ocReady)
+  $storeVideoTokenBox.IsEnabled = $enableToken
+  $storeVideoTokenLabel.Foreground = if ($enableToken) { New-Brush '#0F172A' } else { New-Brush '#94A3B8' }
+  if (-not $ocReady -and -not $isSeparate) {
+    $storeVideoTokenLabel.Text = 'Telegram Bot Token (tùy chọn — nhập để kích hoạt Bot ngay, hoặc để trống cài độc lập)'
+  } else {
+    $storeVideoTokenLabel.Text = 'Telegram Bot Token riêng (để trống để giữ token hiện có)'
+  }
+}
+
+function Open-StoreVideoStudio {
+  $launcher = Join-Path $PayloadRoot 'modules\video-factory-member\launch-video-factory.ps1'
+  if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) {
+    Show-Error 'Không tìm thấy trình khởi chạy Xưởng Video AI trong gói ứng dụng.'
+    return
+  }
+  $psExe = Join-Path $PSHOME 'powershell.exe'
+  $prevPath = $env:Path
+  try {
+    $env:Path = Get-EmTroLyToolchainExpandedPath
+    Start-Process -FilePath $psExe -ArgumentList @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $launcher, '-Page', 'production') -WindowStyle Hidden | Out-Null
+  } catch {
+    Show-Error "Không thể mở Xưởng Video AI: $($_.Exception.Message)"
+  } finally {
+    $env:Path = $prevPath
+  }
 }
 
 function Clear-StoreVideoConfig {
@@ -3415,18 +3443,20 @@ function Show-StoreVideoConfig($App, [switch]$ForceReinstall) {
   if (-not $storeAppConfigPanel) { return }
   $script:storeConfigApp = $App
   $st = Get-EmTroLyInstalledState
-  $videoInstalled = [bool]($App.Installed -or ($st -and $st.Root -and (Test-Path -LiteralPath (Join-Path ([string]$st.Root) 'video-factory\make_reel.py') -PathType Leaf)))
+  $vfLoc = Get-EmTroLyVideoFactoryLocations -InstalledState $st
+  $videoInstalled = [bool]($App.Installed -or $vfLoc.Installed)
   if (-not $videoInstalled) { Clear-StoreVideoConfig }
   if ($storeVideoOwnerBox -and $st -and $st.OwnerIds) { $storeVideoOwnerBox.Text = [string]$st.OwnerIds }
   if ($storeVideoGroupBox -and $st -and $st.GroupId) { $storeVideoGroupBox.Text = [string]$st.GroupId }
-  if ($videoInstalled -and $st -and $st.Root) {
-    $moduleCfg = Read-StoreVideoJson (Join-Path ([string]$st.Root) 'video-factory\config\telegram.json')
+  $activeReadDir = if ($vfLoc.InstalledStateDir) { [string]$vfLoc.InstalledStateDir } elseif ($st -and $st.Root) { [string]$st.Root } else { '' }
+  if ($videoInstalled -and $activeReadDir) {
+    $moduleCfg = Read-StoreVideoJson (Join-Path $activeReadDir 'video-factory\config\telegram.json')
     if ($moduleCfg) {
       Set-StoreVideoMode ([string]$moduleCfg.mode)
       if ($storeVideoOwnerBox -and $moduleCfg.owner_ids) { $storeVideoOwnerBox.Text = (@($moduleCfg.owner_ids) -join ',') }
       if ($storeVideoGroupBox -and $moduleCfg.group_ids) { $storeVideoGroupBox.Text = (@($moduleCfg.group_ids) -join ',') }
     }
-    $social = Read-StoreVideoJson (Join-Path ([string]$st.Root) 'video-factory\social_config.json')
+    $social = Read-StoreVideoJson (Join-Path $activeReadDir 'video-factory\social_config.json')
     if ($social) {
       $google = $social.google_sheet
       $drive = $social.google_drive
@@ -3450,10 +3480,24 @@ function Show-StoreVideoConfig($App, [switch]$ForceReinstall) {
     $resolvedKey = Resolve-StoreVideoApiKey
     if ($resolvedKey) { $storeVideoApiKeyBox.Password = $resolvedKey }
   }
-  $storeAppConfigTitle.Text = if ($App.Installed) { 'Cấu hình Xưởng Video AI' } else { 'Cài đặt Xưởng Video AI' }
-  $storeAppConfigSubtitle.Text = 'Xưởng Video chỉ nhận lệnh qua Telegram Bot riêng hoặc Bot Em Trợ Lý hiện có. Không tạo video trực tiếp trong ứng dụng này.'
-  $storeAppConfigInstallBtn.Content = if ($App.Installed) { 'Lưu cấu hình & cập nhật' } else { 'Cài Xưởng Video AI' }
-  $storeAppConfigStatusText.Text = if ($App.Installed) { 'Đã cài module. Chỉnh thông số bên dưới để cập nhật kết nối Telegram và các kênh đăng bài.' } else { 'Nhập thông số Telegram rồi bấm cài đặt. Có thể mở phần kênh đăng bài nâng cao khi cần.' }
+  $ocReady = [bool]($st -and $st.OpenClawInstalled)
+  $storeAppConfigTitle.Text = if ($videoInstalled) { 'Cấu hình Xưởng Video AI' } else { 'Cài đặt Xưởng Video AI' }
+  $storeAppConfigSubtitle.Text = if ($ocReady) {
+    'Xưởng Video nhận lệnh qua Telegram Bot riêng hoặc Bot Em Trợ Lý hiện có, đồng thời có thể mở Xưởng sản xuất trên máy.'
+  } else {
+    'Có thể cài đặt Xưởng Video AI ngay cả khi chưa cài Em Trợ Lý: để trống Bot Token để chạy độc lập trên máy, hoặc nhập Bot Token để kích hoạt Telegram ngay.'
+  }
+  $storeAppConfigInstallBtn.Content = if ($videoInstalled) { 'Lưu cấu hình & cập nhật' } else { 'Cài Xưởng Video AI' }
+  if ($storeVideoOpenStudioBtn) {
+    $storeVideoOpenStudioBtn.Visibility = if ($videoInstalled) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+  }
+  $storeAppConfigStatusText.Text = if ($videoInstalled) {
+    'Đã cài module. Chỉnh thông số bên dưới để cập nhật hoặc bấm "Mở Xưởng Video" để tạo video trực tiếp.'
+  } elseif ($ocReady) {
+    'Nhập thông số Telegram rồi bấm cài đặt. Có thể mở phần kênh đăng bài nâng cao khi cần.'
+  } else {
+    'Máy chưa cài Em Trợ Lý — anh vẫn bấm "Cài Xưởng Video AI" bình thường (hệ thống tự cài độc lập hoặc tự bật Bot nếu có nhập Token).'
+  }
   $storeAppConfigStatusText.Foreground = New-Brush '#2563EB'
   $storeAppConfigProgressBar.Visibility = [System.Windows.Visibility]::Collapsed
   $storeAppConfigPanel.Visibility = [System.Windows.Visibility]::Visible
@@ -3464,9 +3508,13 @@ function Show-StoreVideoConfig($App, [switch]$ForceReinstall) {
 function Get-StoreVideoInstallConfig {
   $mode = Get-StoreVideoComboTag $storeVideoModeBox
   $token = if ($storeVideoTokenBox) { $storeVideoTokenBox.Password.Trim() } else { '' }
+  $stNow = Get-EmTroLyInstalledState
+  $ocReady = [bool]($stNow -and $stNow.OpenClawInstalled)
+  $vfLoc = Get-EmTroLyVideoFactoryLocations -InstalledState $stNow
   $owners = if ($storeVideoOwnerBox) { ([string]$storeVideoOwnerBox.Text).Trim() } else { '' }
   $ownerValues = @($owners -split '[,;]' | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
-  if ($ownerValues.Count -eq 0) { throw 'Vui lòng nhập Telegram Owner ID để giới hạn quyền sử dụng bot video.' }
+  $requiresOwner = ($ocReady -or -not [string]::IsNullOrWhiteSpace($token))
+  if ($requiresOwner -and $ownerValues.Count -eq 0) { throw 'Vui lòng nhập Telegram Owner ID để giới hạn quyền sử dụng bot video.' }
   $badOwners = @($ownerValues | Where-Object { $_ -notmatch '^[1-9][0-9]*$' })
   if ($badOwners.Count -gt 0) { throw "Telegram Owner ID không hợp lệ: $($badOwners -join ', ')" }
   $ownerValues = @($ownerValues | Select-Object -Unique)
@@ -3475,12 +3523,16 @@ function Get-StoreVideoInstallConfig {
   $badGroups = @($groupValues | Where-Object { $_ -notmatch '^-[1-9][0-9]*$' })
   if ($badGroups.Count -gt 0) { throw "Telegram Group ID không hợp lệ: $($badGroups -join ', ')" }
   $groupValues = @($groupValues | Select-Object -Unique)
-  $stNow = Get-EmTroLyInstalledState
-  $updateOnly = [bool]($script:storeConfigApp -and $script:storeConfigApp.Installed)
-  if (-not $updateOnly -and $stNow -and $stNow.Root) {
-    $updateOnly = Test-Path -LiteralPath (Join-Path ([string]$stNow.Root) 'video-factory\.venv\Scripts\python.exe') -PathType Leaf
+  $targetStateDir = [string]$vfLoc.TargetStateDir
+  $hasExistingSepTok = ($targetStateDir -and (Test-Path -LiteralPath (Join-Path $targetStateDir 'telegram-video.token') -PathType Leaf))
+  $updateOnly = [bool]($targetStateDir -and (Test-Path -LiteralPath (Join-Path $targetStateDir 'video-factory\.venv\Scripts\python.exe') -PathType Leaf))
+  if (-not $ocReady -and -not [string]::IsNullOrWhiteSpace($token)) {
+    # Bootstrapping OpenClaw into %USERPROFILE%\openclaw requires a full sync into the new root.
+    $updateOnly = $false
   }
-  if ($mode -eq 'separate_bot' -and [string]::IsNullOrWhiteSpace($token) -and -not $updateOnly) { throw 'Chế độ Bot Video riêng yêu cầu nhập Telegram Bot Token.' }
+  if ($ocReady -and $mode -eq 'separate_bot' -and [string]::IsNullOrWhiteSpace($token) -and -not $updateOnly -and -not $hasExistingSepTok) {
+    throw 'Chế độ Bot Video riêng yêu cầu nhập Telegram Bot Token.'
+  }
   $vfEnvItems = @()
   if (Get-Command Get-EmTroLyAppEnvState -ErrorAction SilentlyContinue) {
     try {
@@ -3539,7 +3591,7 @@ function Stop-StoreVideoInstall {
   if ($storeAppConfigCloseBtn) { $storeAppConfigCloseBtn.IsEnabled = $true }
 }
 
-function Complete-StoreVideoInstall([bool]$Ok, [string]$ErrorMessage = '') {
+function Complete-StoreVideoInstall([bool]$Ok, [string]$ErrorMessage = '', [bool]$Standalone = $false) {
   if ($script:storeInstallTimer) { $script:storeInstallTimer.Stop() }
   $proc = $script:storeInstallProcess
   $script:storeInstallProcess = $null
@@ -3558,8 +3610,15 @@ function Complete-StoreVideoInstall([bool]$Ok, [string]$ErrorMessage = '') {
   $storeAppConfigProgressBar.Visibility = [System.Windows.Visibility]::Collapsed
   if ($Ok) {
     $storeAppConfigStatusText.Foreground = New-Brush '#047857'
-    $storeAppConfigStatusText.Text = '✓ Đã cài và cập nhật Xưởng Video AI. Từ bây giờ anh gửi lệnh sản xuất qua Telegram Bot đã chọn.'
+    if ($Standalone) {
+      $storeAppConfigStatusText.Text = '✓ Đã cài đặt hoàn tất Xưởng Video AI độc lập! Bấm "Mở Xưởng Video" để sản xuất video ngay trên máy, hoặc cài thêm Em Trợ Lý / nhập Bot Token để điều khiển qua Telegram.'
+    } else {
+      $storeAppConfigStatusText.Text = '✓ Đã cài và cập nhật Xưởng Video AI. Từ bây giờ anh gửi lệnh sản xuất qua Telegram Bot đã chọn (hoặc bấm "Mở Xưởng Video").'
+    }
+    $storeAppConfigInstallBtn.Content = 'Lưu cấu hình & cập nhật'
+    if ($storeVideoOpenStudioBtn) { $storeVideoOpenStudioBtn.Visibility = [System.Windows.Visibility]::Visible }
     Update-StoreView
+    Update-DashboardCards
   } else {
     $storeAppConfigStatusText.Foreground = New-Brush '#B91C1C'
     $storeAppConfigStatusText.Text = if ($ErrorMessage) { "Không thể hoàn tất cài đặt: $ErrorMessage" } else { 'Không thể hoàn tất cài đặt. Hãy xem lại log và thông số Telegram.' }
@@ -3618,11 +3677,12 @@ function Read-StoreVideoInstallOutput {
       $result = $script:storeInstallResult
       $script:storeInstallResult = $null
       $ok = ($result -and [bool]$result.ok -and $proc.ExitCode -eq 0)
+      $isStandalone = [bool]($result -and $result.PSObject.Properties['standalone'] -and $result.standalone)
       $errText = if ($result -and $result.error) { [string]$result.error } elseif ($script:storeInstallLastError) { [string]$script:storeInstallLastError } else { '' }
-      Complete-StoreVideoInstall $ok $errText
+      Complete-StoreVideoInstall $ok $errText $isStandalone
     }
   } catch {
-    Complete-StoreVideoInstall $false $_.Exception.Message
+    Complete-StoreVideoInstall $false $_.Exception.Message $false
   }
 }
 
@@ -3632,20 +3692,26 @@ function Start-StoreVideoInstall {
   $cfgPath = ''
   try {
     $st = Get-EmTroLyInstalledState
-    if (-not $st -or -not $st.OpenClawInstalled -or [string]::IsNullOrWhiteSpace([string]$st.Root)) {
-      throw 'Hãy cài Em Trợ Lý trước khi cài Xưởng Video AI.'
-    }
+    $vfLoc = Get-EmTroLyVideoFactoryLocations -InstalledState $st
+    $targetStateDir = [string]$vfLoc.TargetStateDir
     $installerDir = Join-Path $PayloadRoot 'modules\video-factory-member\installer'
     $cliPath = Join-Path $installerDir 'install_cli.py'
+    $wrapperPs1 = Join-Path $installerDir 'run-store-install.ps1'
     if (-not (Test-Path -LiteralPath $cliPath -PathType Leaf)) { throw 'Không tìm thấy bộ cài Xưởng Video AI trong gói ứng dụng.' }
     $python = Resolve-StoreVideoPython
-    if (-not $python) { throw 'Không tìm thấy Python trên máy. Hãy cài Python 3.12 rồi thử lại.' }
     $cfgPath = Join-Path ([IO.Path]::GetTempPath()) ('emtroly-video-config-' + [guid]::NewGuid().ToString('N') + '.json')
     [IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
     $quote = { param([string]$v) '"' + $v.Replace('"', '\"') + '"' }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = [string]$python.File
-    $psi.Arguments = [string]$python.Prefix + '-X utf8 ' + (& $quote $cliPath) + ' --config ' + (& $quote $cfgPath) + ' --state-dir ' + (& $quote ([string]$st.Root))
+    if ($python) {
+      $psi.FileName = [string]$python.File
+      $psi.Arguments = [string]$python.Prefix + '-X utf8 ' + (& $quote $cliPath) + ' --config ' + (& $quote $cfgPath) + ' --state-dir ' + (& $quote $targetStateDir)
+    } elseif (Test-Path -LiteralPath $wrapperPs1 -PathType Leaf) {
+      $psi.FileName = (Join-Path $PSHOME 'powershell.exe')
+      $psi.Arguments = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (& $quote $wrapperPs1) + ' -ConfigPath ' + (& $quote $cfgPath) + ' -StateDir ' + (& $quote $targetStateDir) + ' -PayloadRoot ' + (& $quote $PayloadRoot)
+    } else {
+      throw 'Không tìm thấy Python trên máy. Hãy cài Python 3.12 rồi thử lại.'
+    }
     $psi.WorkingDirectory = $installerDir
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
@@ -5718,6 +5784,18 @@ function Update-StoreView([switch]$SkipReload) {
     $actPanel.Margin = New-Object System.Windows.Thickness(0, 10, 0, 0)
 
     if ($app.Installed) {
+      if ([string]$app.Id -eq 'video-factory-ai') {
+        $studioBtn = New-Object System.Windows.Controls.Button
+        $studioBtn.Style = $window.FindResource('SecondaryBtn')
+        $studioBtn.Content = 'Mở Xưởng'
+        $studioBtn.Height = 30
+        $studioBtn.Padding = New-Object System.Windows.Thickness(12, 0, 12, 0)
+        $studioBtn.FontSize = 12
+        $studioBtn.Margin = New-Object System.Windows.Thickness(0, 0, 6, 4)
+        $studioBtn.ToolTip = 'Mở giao diện Xưởng sản xuất video trên máy'
+        $studioBtn.Add_Click({ Open-StoreVideoStudio })
+        [void]$actPanel.Children.Add($studioBtn)
+      }
       $openBtn = New-Object System.Windows.Controls.Button
       $openBtn.Style = $window.FindResource('SecondaryBtn')
       $openBtn.Content = if ([string]$app.Id -eq 'video-factory-ai') { 'Cấu hình' } else { 'Mở' }
@@ -6918,6 +6996,7 @@ for ($uIdx = 0; $uIdx -lt $storeAppEnvUrlClearBtns.Count; $uIdx++) {
 }
 if ($storeVideoModeBox) { $storeVideoModeBox.Add_SelectionChanged({ Update-StoreVideoModeState }) }
 if ($storeAppConfigInstallBtn) { $storeAppConfigInstallBtn.Add_Click({ Start-StoreVideoInstall }) }
+if ($storeVideoOpenStudioBtn) { $storeVideoOpenStudioBtn.Add_Click({ Open-StoreVideoStudio }) }
 
 if ($comboFullOption) { $comboFullOption.Add_MouseLeftButtonUp({ Set-SetupComboMode 'full' }) }
 if ($comboDevOption) { $comboDevOption.Add_MouseLeftButtonUp({ Set-SetupComboMode 'dev3' }) }

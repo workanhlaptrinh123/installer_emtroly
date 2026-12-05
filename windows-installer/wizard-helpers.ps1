@@ -1665,6 +1665,10 @@ function Test-EmTroLyCatalogAppInstalled {
     if ($ModularStatus -and [bool]$ModularStatus.ZaloInstalled) { return $true }
     return $false
   }
+  if ($actType -eq 'video-factory') {
+    $vfLoc = Get-EmTroLyVideoFactoryLocations -InstalledState $InstalledState
+    if ($vfLoc.Installed) { return $true }
+  }
   if ($App.PSObject.Properties['detect_path'] -and -not [string]::IsNullOrWhiteSpace([string]$App.detect_path)) {
     $expanded = [Environment]::ExpandEnvironmentVariables([string]$App.detect_path)
     if ($expanded -and (Test-Path -LiteralPath $expanded)) { return $true }
@@ -1727,6 +1731,37 @@ function Resolve-EmTroLyAppBaseUrlSpecs {
   return @(Resolve-EmTroLyAppSlotSpecs -App $App -FieldName 'base_urls' -CamelFieldName 'BaseUrls' -DefaultPrefix 'BASE_URL' -LabelPrefix 'Base URL')
 }
 
+function Get-EmTroLyVideoFactoryLocations {
+  param($InstalledState = $null)
+  $st = if ($InstalledState) { $InstalledState } elseif (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore) { Get-EmTroLyInstalledState } else { $null }
+  $ocRoot = if ($st -and $st.Root) { [string]$st.Root } elseif ($env:USERPROFILE) { Join-Path $env:USERPROFILE 'openclaw' } else { '' }
+  $ocInstalled = [bool]($st -and $st.OpenClawInstalled -and $ocRoot)
+  $standaloneBase = if (-not [string]::IsNullOrWhiteSpace($env:EMTROLY_VIDEO_STANDALONE_DIR)) {
+    [string]$env:EMTROLY_VIDEO_STANDALONE_DIR
+  } elseif (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+    Join-Path $env:LOCALAPPDATA 'EmTroLy\Apps\video-factory-ai'
+  } elseif (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+    Join-Path $env:USERPROFILE '.emtroly\Apps\video-factory-ai'
+  } else {
+    Join-Path ([IO.Path]::GetTempPath()) 'EmTroLy\Apps\video-factory-ai'
+  }
+  $ocMakeReel = if ($ocRoot) { Join-Path $ocRoot 'video-factory\make_reel.py' } else { '' }
+  $saMakeReel = Join-Path $standaloneBase 'video-factory\make_reel.py'
+  $hasOcVf = [bool]($ocMakeReel -and (Test-Path -LiteralPath $ocMakeReel -PathType Leaf))
+  $hasSaVf = [bool](Test-Path -LiteralPath $saMakeReel -PathType Leaf)
+  $installedStateDir = if ($hasOcVf) { $ocRoot } elseif ($hasSaVf) { $standaloneBase } else { '' }
+  $targetStateDir = if ($ocInstalled) { $ocRoot } else { $standaloneBase }
+  return [pscustomobject]@{
+    OpenClawInstalled = $ocInstalled
+    OpenClawRoot      = $ocRoot
+    StandaloneRoot    = $standaloneBase
+    TargetStateDir    = $targetStateDir
+    InstalledStateDir = $installedStateDir
+    InstalledVfDir    = if ($installedStateDir) { Join-Path $installedStateDir 'video-factory' } else { '' }
+    Installed         = ($hasOcVf -or $hasSaVf)
+  }
+}
+
 function Resolve-EmTroLyAppEnvPaths {
   param($AppOrId)
   $appId = if ($AppOrId -is [string]) {
@@ -1785,6 +1820,18 @@ function Resolve-EmTroLyAppEnvPaths {
         }
         return [pscustomobject]@{ ReadPath = $rp; WritePath = $primary }
       }
+    }
+    $standaloneVfDir = Join-Path $localBase 'Apps\video-factory-ai\video-factory'
+    if (Test-Path -LiteralPath $standaloneVfDir -PathType Container) {
+      $saPrimary = Join-Path $standaloneVfDir '.env'
+      $saRead = if (Test-Path -LiteralPath $saPrimary -PathType Leaf) {
+        $saPrimary
+      } elseif (Test-Path -LiteralPath $fallback -PathType Leaf) {
+        $fallback
+      } else {
+        $saPrimary
+      }
+      return [pscustomobject]@{ ReadPath = $saRead; WritePath = $saPrimary }
     }
     return [pscustomobject]@{ ReadPath = $fallback; WritePath = $fallback }
   }

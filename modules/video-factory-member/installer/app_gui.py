@@ -65,9 +65,9 @@ STEP_BADGES = {
 
 
 class InstallerApp(tk.Tk):
-    def __init__(self):
+    def __init__(self, initial_page: str = ""):
         super().__init__()
-        self.title(f"OpenClaw Video Factory {APP_VERSION} — Trình Cài Đặt")
+        self.title(f"OpenClaw Video Factory {APP_VERSION} — Trình Cài Đặt & Xưởng Sản Xuất")
         self.geometry("1080x760")
         self.minsize(980, 680)
         self.configure(bg=BG_CANVAS)
@@ -119,7 +119,11 @@ class InstallerApp(tk.Tk):
 
         self._build_ui()
         self._populate_detected()
-        default_page = "production" if self._video_factory_dir().joinpath("make_reel.py").is_file() else "overview"
+        default_page = (
+            initial_page
+            if initial_page in self.pages
+            else ("production" if self._video_factory_dir().joinpath("make_reel.py").is_file() else "overview")
+        )
         self._show_page(default_page)
 
     # ---- Reusable clean widgets ----
@@ -675,8 +679,8 @@ class InstallerApp(tk.Tk):
         return scenes
 
     def _submit_production_job(self):
-        if not self.env.found:
-            messagebox.showerror("Chưa có OpenClaw", "Hãy cài OpenClaw trước khi tạo video.")
+        if not (self._video_factory_dir() / "make_reel.py").is_file():
+            messagebox.showerror("Chưa cài Xưởng Video", "Hãy cài đặt Xưởng Video AI trước khi tạo video.")
             return
         title = self.prod_title_var.get().strip()
         content = self.prod_script_box.get("1.0", "end").strip()
@@ -767,12 +771,19 @@ class InstallerApp(tk.Tk):
                 self._append_log("Phát hiện OpenClaw có sẵn API key — khách có thể nhập key riêng hoặc bấm 'Lấy key sẵn từ OpenClaw'.")
             self._refresh_installed_badges(prefill=True)
         else:
-            self.det_badge.config(text="⚠️ Chưa phát hiện OpenClaw trên máy này", bg=BG_DANGER, fg=DANGER)
-            self.det_meta.config(text="Vui lòng cài đặt OpenClaw trước khi chạy bộ cài tạo video này.")
-            self.sb_status_lbl.config(text="● OpenClaw: Chưa cài", fg=DANGER)
+            self.det_badge.config(text="ℹ️ Chế độ độc lập (chưa cài Em Trợ Lý — vẫn cài & dùng Xưởng Video AI bình thường)", bg=BG_INFO, fg=PRIMARY)
+            self.det_meta.config(text=f"Thư mục cài đặt độc lập: {self.env.state_dir}   |   Có thể tạo video ngay trên máy hoặc nhập Bot Token riêng.")
+            self.sb_status_lbl.config(text="● Chế độ độc lập", fg=PRIMARY)
+            if self.env.existing_owners:
+                self.owner_var.set(", ".join(self.env.existing_owners))
+            if self.env.existing_groups:
+                self.group_var.set(", ".join(self.env.existing_groups))
+            if self.env.existing_api_key and not self.api_var.get().strip():
+                self.api_var.set(self.env.existing_api_key)
+            self._refresh_installed_badges(prefill=True)
 
     def _refresh_installed_badges(self, prefill: bool = False):
-        if not self.env.found:
+        if not self.env.state_dir:
             return
         st = detect_installed_modules(self.env.state_dir)
         for key, badge in self.mod_badges.items():
@@ -866,8 +877,8 @@ class InstallerApp(tk.Tk):
             self.gs_cred_var.set(p)
 
     def _oauth_google(self):
-        if not self.env.found:
-            messagebox.showwarning("Chưa thấy OpenClaw", "Không tìm thấy thư mục OpenClaw để lưu token.")
+        if not self.env.state_dir:
+            messagebox.showwarning("Chưa có thư mục lưu trữ", "Không xác định được thư mục lưu cấu hình Xưởng Video AI.")
             return
         bundled = load_bundled_oauth_config().get("google") or {}
         cid = self.yt_cid_var.get().strip() or (bundled.get("client_id") or "").strip()
@@ -973,18 +984,20 @@ class InstallerApp(tk.Tk):
     def _start_install(self):
         if self.installing:
             return
-        if not self.env.found:
-            messagebox.showerror("Không thấy OpenClaw", "Không tìm thấy OpenClaw đang cài trên máy này.")
-            return
         if not any([self.mod_video_var.get(), self.mod_google_var.get(), self.mod_fb_var.get(), self.mod_yt_var.get()]):
             messagebox.showwarning("Chưa chọn module", "Vui lòng tích chọn ít nhất 1 phần muốn cài ở Bước 1.")
             self._show_page("overview")
             return
         mode = self.mode_var.get()
         vf_dir = self._video_factory_dir()
-        update_only = (vf_dir / "make_reel.py").is_file() and (vf_dir / ".venv" / "Scripts" / "python.exe").is_file()
-        if self.mod_video_var.get() and mode == "separate_bot" and not self.token_var.get().strip() and not update_only:
+        venv_rel = Path("Scripts/python.exe") if sys.platform == "win32" else Path("bin/python")
+        update_only = (vf_dir / "make_reel.py").is_file() and (vf_dir / ".venv" / venv_rel).is_file()
+        if self.env.found and self.mod_video_var.get() and mode == "separate_bot" and not self.token_var.get().strip() and not update_only:
             messagebox.showwarning("Thiếu Bot Token", "Vui lòng nhập Telegram Bot Token (hoặc chọn 'Gắn vào Bot hiện có').")
+            self._show_page("video")
+            return
+        if not self.env.found and self.token_var.get().strip() and not self.owner_var.get().strip():
+            messagebox.showwarning("Thiếu Owner ID", "Vui lòng nhập Telegram ID chủ máy để kích hoạt Bot Video.")
             self._show_page("video")
             return
         if self.mod_video_var.get() and not (self.api_var.get().strip() or self.env.existing_api_key.strip()):
@@ -1036,8 +1049,13 @@ class InstallerApp(tk.Tk):
                 self.start_btn.config(state="normal", text="🚀 Bắt đầu cài đặt ngay")
                 self._refresh_installed_badges(prefill=False)
                 if ok:
+                    self.env = detect_openclaw()
+                    self._populate_detected()
                     self._show_page("production")
-                    messagebox.showinfo("Hoàn tất!", "Đã cài xong OpenClaw Video Factory!\n\nMở Telegram nhắn cho bot để tạo video 9:16, 16:9 hoặc 1:1 ngay.")
+                    if self.env.found:
+                        messagebox.showinfo("Hoàn tất!", "Đã cài xong OpenClaw Video Factory!\n\nMở Telegram nhắn cho bot hoặc tạo video trực tiếp ngay tại đây.")
+                    else:
+                        messagebox.showinfo("Hoàn tất!", "Đã cài xong Xưởng Video AI ở chế độ độc lập!\n\nBạn có thể tạo video 9:16, 16:9 hoặc 1:1 ngay tại màn hình 'Xưởng sản xuất video' này.")
                 else:
                     messagebox.showerror("Có lỗi xảy ra", "Cài đặt gặp lỗi. Xem Nhật ký hoặc bấm 'Gọi Codex tự sửa lỗi'.")
             self.after(0, finish)
@@ -1076,5 +1094,9 @@ class InstallerApp(tk.Tk):
 
 
 if __name__ == "__main__":
-    app = InstallerApp()
+    import argparse as _ap
+    _parser = _ap.ArgumentParser(add_help=False)
+    _parser.add_argument("--page", default="")
+    _known, _ = _parser.parse_known_args()
+    app = InstallerApp(initial_page=_known.page)
     app.mainloop()
