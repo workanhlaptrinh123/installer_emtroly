@@ -1209,6 +1209,23 @@ try {
   if ($ComponentMode -ne 'ide-only' -and $vsix -and (Test-Path -LiteralPath $vsix -PathType Leaf)) {
     Remove-Item -LiteralPath $vsix -Force -ErrorAction SilentlyContinue
   }
+  $repoPayloadDir = Split-Path -Parent $PSScriptRoot
+  $skillPackApply = if ($repoPayloadDir) { Join-Path $repoPayloadDir 'native\apply_skill_pack.py' } else { '' }
+  if (-not $CheckOnly -and $skillPackApply -and (Test-Path -LiteralPath $skillPackApply -PathType Leaf)) {
+    $pySkillExe = ''
+    $depPy = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'MemberInstaller\dependencies\python312\python.exe' } else { '' }
+    if ($depPy -and (Test-Path -LiteralPath $depPy -PathType Leaf)) {
+      $pySkillExe = $depPy
+    } else {
+      $sysPyCmd = @(Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -and $_.Source -notlike '*\WindowsApps\*' } | Select-Object -First 1)
+      if ($sysPyCmd.Count -gt 0) { $pySkillExe = $sysPyCmd[0].Source }
+    }
+    if ($pySkillExe) {
+      try {
+        & $pySkillExe -X utf8 $skillPackApply apply --home $userProfileRoot --pack customer-essential --sync-installed-packs *> $null
+      } catch { }
+    }
+  }
 } finally {
   $env:CODEX_HOME = $oldCodexHome
   $env:OPENAI_API_KEY = $oldApiKey

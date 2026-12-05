@@ -16,8 +16,9 @@ def stage(source, destination):
                                       "native/finalize_permissions.py", "modules", "profiles",
                                       "zalo/configure-zalo.py", "zalo/install-windows-reply-mention.py"])
     names = [item.decode("utf-8") for item in output.split(b"\0") if item]
-    if "native/install_unix_cli.py" not in names:
-        names.append("native/install_unix_cli.py")
+    for extra in ("native/install_unix_cli.py", "native/apply_skill_pack.py", "profiles/customer-skill-packs.json"):
+        if extra not in names and (source / extra).is_file():
+            names.append(extra)
     if len(names) < 100:
         raise ValueError("Tracked installer payload is incomplete")
     for name in names:

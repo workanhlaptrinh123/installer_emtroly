@@ -276,23 +276,141 @@ def _telegram_notice_account(state_dir: Path, mode: str) -> str:
     return ""
 
 
+def _resolve_direct_telegram_targets(state_dir: Path, opts: InstallOptions) -> tuple[str, list[str]]:
+    def _clean_tok(raw: str) -> str:
+        s = re.sub(r"\s+", "", str(raw or "").strip())
+        m = re.fullmatch(r"(?i)(?:bot)?([0-9]{5,}:[A-Za-z0-9_-]{20,})", s)
+        return m.group(1) if m else ""
+
+    def _parse_owners(items) -> list[str]:
+        out: list[str] = []
+        seq = re.split(r"[,;\s]+", items) if isinstance(items, str) else list(items or [])
+        for raw in seq:
+            tok = str(raw or "").strip()
+            if not tok or tok.lower().startswith("zalouser:"):
+                continue
+            m = re.fullmatch(r"(?i)(?:telegram:)?([1-9][0-9]*)", tok)
+            if m and m.group(1) not in out:
+                out.append(m.group(1))
+        return out
+
+    owners = _parse_owners(opts.owner_ids or [])
+    token = _clean_tok(opts.bot_token) if opts.mode == "separate_bot" else ""
+
+    candidate_dirs: list[Path] = [state_dir]
+    home = Path.home()
+    for extra in (home / "openclaw", home / ".openclaw-member-emtroly", home / ".openclaw"):
+        if extra not in candidate_dirs and (extra / "openclaw.json").is_file():
+            candidate_dirs.append(extra)
+
+    for cand in candidate_dirs:
+        if not token:
+            tf = cand / "telegram.token"
+            if tf.is_file():
+                try:
+                    token = _clean_tok(tf.read_text(encoding="utf-8", errors="ignore"))
+                except OSError:
+                    pass
+        cfg_file = cand / "openclaw.json"
+        if cfg_file.is_file():
+            try:
+                cfg = json.loads(cfg_file.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError):
+                cfg = {}
+            tg = (cfg.get("channels") or {}).get("telegram") or {}
+            accounts = tg.get("accounts") if isinstance(tg.get("accounts"), dict) else {}
+            if not token:
+                preferred_acct = "trolyvideo" if opts.mode == "separate_bot" else str(tg.get("defaultAccount") or "emtroly")
+                acct_order = [preferred_acct] + [k for k in accounts if k != preferred_acct]
+                for a_name in acct_order:
+                    acc = accounts.get(a_name)
+                    if not isinstance(acc, dict):
+                        continue
+                    if acc.get("botToken"):
+                        token = _clean_tok(str(acc["botToken"]))
+                        if token:
+                            break
+                    if acc.get("tokenFile"):
+                        tp = Path(str(acc["tokenFile"]).strip())
+                        for p_try in (tp, cand / tp.name):
+                            if p_try.is_file():
+                                try:
+                                    token = _clean_tok(p_try.read_text(encoding="utf-8", errors="ignore"))
+                                    if token:
+                                        break
+                                except OSError:
+                                    pass
+                        if token:
+                            break
+            if not owners:
+                cmd_owners = (cfg.get("commands") or {}).get("ownerAllowFrom") or []
+                if isinstance(cmd_owners, list):
+                    owners = _parse_owners([x for x in cmd_owners if str(x).strip().lower().startswith("telegram:")])
+                if not owners:
+                    for acc in accounts.values():
+                        if isinstance(acc, dict) and acc.get("allowFrom"):
+                            for oid in _parse_owners(acc["allowFrom"]):
+                                if oid not in owners:
+                                    owners.append(oid)
+                if not owners and tg.get("allowFrom"):
+                    owners = _parse_owners(tg["allowFrom"])
+
+    if not token and opts.bot_token:
+        token = _clean_tok(opts.bot_token)
+    return token, owners
+
+
 def _send_install_completion_notice(
     opts: InstallOptions,
     state_dir: Path,
     owner_ids: list[str],
     on_log: Callable[[str], None],
 ) -> bool:
+    if os.environ.get("EMTROLY_DISABLE_TELEGRAM_NOTICE", "").strip() == "1":
+        return False
+    direct_token, resolved_owners = _resolve_direct_telegram_targets(state_dir, opts)
+    targets = list(dict.fromkeys([*([x.strip() for x in (owner_ids or []) if re.fullmatch(r"[1-9][0-9]*", str(x).strip())]), *resolved_owners]))
+    if not targets:
+        return False
+
     account = _telegram_notice_account(state_dir, opts.mode)
-    action = "cập nhật" if opts.update_only else "cài đặt"
+    action = "cập nhật xong" if opts.update_only else "cài xong"
     message = (
-        f"✅ Xưởng Video AI đã {action} hoàn tất.\n\n"
-        "Anh/chị vào Telegram của bot và gửi thử:\n"
+        f'✅ Ứng dụng "Video Ngắn AI" (Xưởng Video AI) trong Kho ứng dụng đã {action}, xin mời sử dụng!\n\n'
+        "👉 Anh/chị vào Telegram của bot và gửi thử (hoặc gửi kèm video tự quay):\n"
         "Tạo video dọc 9:16 về chủ đề ...\n\n"
-        "Có thể mở Kho ứng dụng → Xưởng Video AI để chỉnh Owner ID, Group ID, API Key "
-        "hoặc các kênh đăng bài rồi bấm cập nhật."
+        "Có thể mở Kho ứng dụng → Video Ngắn AI để chỉnh Owner ID, Group ID, API Key "
+        "hoặc các kênh đăng bài bất cứ lúc nào."
     )
     delivered = True
-    for owner in owner_ids:
+    import urllib.request
+
+    for owner in targets:
+        if direct_token:
+            try:
+                api_url = f"https://api.telegram.org/bot{direct_token}/sendMessage"
+                req_body = json.dumps(
+                    {"chat_id": str(owner), "text": message, "disable_web_page_preview": True}
+                ).encode("utf-8")
+                req = urllib.request.Request(
+                    api_url,
+                    data=req_body,
+                    headers={"Content-Type": "application/json; charset=utf-8"},
+                )
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    resp_obj = json.loads(resp.read(256 * 1024))
+                msg_id = _find_message_id(resp_obj)
+                if isinstance(resp_obj, dict) and resp_obj.get("ok") is True and msg_id:
+                    on_log(f"  ✓ Đã gửi tin nhắn hoàn tất tới Owner {owner} (messageId {msg_id}).")
+                    continue
+            except Exception:
+                pass
+
+        if not (opts.env and opts.env.openclaw_cmd):
+            delivered = False
+            on_log(f"  ⚠ Chưa gửi được tin nhắn tới Owner {owner} (chưa có Bot Token hợp lệ hoặc Owner chưa bấm /start).")
+            continue
+
         command = [
             opts.env.openclaw_cmd,
             "message",
@@ -1355,10 +1473,7 @@ def run_install(
 
             exec_with_heal(6, s7)
             owners = [x.strip() for x in (opts.owner_ids or []) if x.strip()]
-            if gateway_ready["value"] and owners:
-                _send_install_completion_notice(opts, sd, owners, on_log)
-            elif owners:
-                on_log("  ⚠ Chưa gửi tin nhắn hoàn tất vì Gateway/Telegram chưa xác nhận sẵn sàng.")
+            _send_install_completion_notice(opts, sd, owners, on_log)
         elif opts.install_video_core:
             on_step(4, "done", "Đã lưu cấu hình độc lập (chờ gắn Bot)")
             on_log("\n=== Bước 5/7: Lưu cấu hình Xưởng Video AI độc lập ===")
@@ -1369,11 +1484,15 @@ def run_install(
             on_step(5, "done", "Đã kích hoạt Video Factory Worker")
             on_step(6, "done", "Sẵn sàng sản xuất video")
             on_log("\n✓ Hoàn tất cài đặt Xưởng Video AI ở chế độ độc lập (không cần cài trước Em Trợ Lý)!")
+            owners = [x.strip() for x in (opts.owner_ids or []) if x.strip()]
+            _send_install_completion_notice(opts, sd, owners, on_log)
         else:
             on_step(4, "skipped", "Giữ nguyên OpenClaw cũ")
             on_step(5, "skipped", "Không cần khởi động lại Gateway")
             on_step(6, "done", "Đã cập nhật module bổ sung")
             on_log("\n✓ Hoàn tất cài đặt/cập nhật các module bổ sung (không làm gián đoạn OpenClaw đang chạy).")
+            owners = [x.strip() for x in (opts.owner_ids or []) if x.strip()]
+            _send_install_completion_notice(opts, sd, owners, on_log)
         _flush_engine_log_file()
         return True
     except Exception as exc:

@@ -325,7 +325,62 @@ def main() -> int:
     )
     action_label = "cập nhật" if args.update else "cài đặt"
     print(f"✓ Hoàn tất {action_label} Đăng Bài Tự Động ({len(synced_skills)} skill).", flush=True)
+    if (
+        os.environ.get("EMTROLY_CALLER_SENDS_TG_NOTICE", "").strip() != "1"
+        and os.environ.get("EMTROLY_DISABLE_TELEGRAM_NOTICE", "").strip() != "1"
+    ):
+        _notify_telegram_owners_direct(roots, is_update=bool(args.update))
     return 0
+
+
+def _notify_telegram_owners_direct(roots: list[Path], *, is_update: bool = False) -> None:
+    import re
+    import urllib.request
+
+    token = ""
+    owners: list[str] = []
+    for oc_root in roots:
+        tf = oc_root / "telegram.token"
+        if not token and tf.is_file():
+            try:
+                raw = re.sub(r"\s+", "", tf.read_text(encoding="utf-8", errors="ignore").strip())
+                m = re.fullmatch(r"(?i)(?:bot)?([0-9]{5,}:[A-Za-z0-9_-]{20,})", raw)
+                if m:
+                    token = m.group(1)
+            except OSError:
+                pass
+        cfg_file = oc_root / "openclaw.json"
+        if cfg_file.is_file():
+            try:
+                cfg = json.loads(cfg_file.read_text(encoding="utf-8-sig"))
+                for item in (cfg.get("commands") or {}).get("ownerAllowFrom") or []:
+                    m_o = re.fullmatch(r"(?i)telegram:([1-9][0-9]*)", str(item).strip())
+                    if m_o and m_o.group(1) not in owners:
+                        owners.append(m_o.group(1))
+                if not owners:
+                    tg = (cfg.get("channels") or {}).get("telegram") or {}
+                    for item in tg.get("allowFrom") or []:
+                        m_a = re.fullmatch(r"(?i)(?:telegram:)?([1-9][0-9]*)", str(item).strip())
+                        if m_a and m_a.group(1) not in owners:
+                            owners.append(m_a.group(1))
+            except (OSError, ValueError):
+                pass
+    if not token or not owners:
+        return
+    verb = "cập nhật xong" if is_update else "cài xong"
+    msg = (
+        f'✅ Ứng dụng "Đăng Bài Đa Kênh" trong Kho ứng dụng đã {verb}, xin mời sử dụng!\n\n'
+        "👉 Anh/chị có thể điền khóa kết nối (.env) trong Kho ứng dụng và nhắn yêu cầu lên lịch đăng bài Fanpage, YouTube, TikTok ngay tại đây."
+    )
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    for oid in owners:
+        try:
+            body = json.dumps({"chat_id": oid, "text": msg, "disable_web_page_preview": True}).encode("utf-8")
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json; charset=utf-8"})
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                resp.read(65536)
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

@@ -32,6 +32,9 @@ def install(root, source, enable_zalo=True, replace_existing=False):
     shutil.copy2(source / "native" / "module-skills.json", catalog / "module-skills.json")
     manager = source / "native" / "module-manager.py"
     shutil.copy2(manager, root / "module-manager.py")
+    skill_applier = source / "native" / "apply_skill_pack.py"
+    if skill_applier.is_file():
+        shutil.copy2(skill_applier, root / "apply_skill_pack.py")
     profile_name = ""
     modules_json = root / "modules.json"
     if replace_existing and modules_json.is_file():
@@ -47,6 +50,27 @@ def install(root, source, enable_zalo=True, replace_existing=False):
         subprocess.run(command, check=True, capture_output=True, timeout=300)
     except (OSError, subprocess.SubprocessError):
         raise RuntimeError("Module and skill installation failed") from None
+    if (root / "apply_skill_pack.py").is_file() and (catalog / "profiles" / "customer-skill-packs.json").is_file():
+        pack_args = [
+            root / "apply_skill_pack.py",
+            "apply",
+            "--openclaw-root",
+            root,
+            "--catalog-file",
+            catalog / "profiles" / "customer-skill-packs.json",
+            "--skills-source",
+            catalog / "skills",
+            "--pack",
+            "customer-essential",
+            "--sync-installed-packs",
+            "--auto-global-if-under-home",
+        ]
+        if enable_zalo:
+            pack_args.append("--include-zalo")
+        try:
+            subprocess.run(python_command(*pack_args), check=True, capture_output=True, timeout=180)
+        except (OSError, subprocess.SubprocessError):
+            pass
     expected_skills = ["cap-full-quyen-telegram-openclaw"]
     if enable_zalo:
         expected_skills.extend([

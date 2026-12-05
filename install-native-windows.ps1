@@ -517,6 +517,16 @@ if ($FullBundle) {
     if ($hadSkipRestart) { $env:OPENCLAW_SKIP_MODULE_RESTART = $previousSkipRestart }
     else { Remove-Item Env:OPENCLAW_SKIP_MODULE_RESTART -ErrorAction SilentlyContinue }
   }
+  $skillPackScript = Join-Path $PSScriptRoot 'native\apply_skill_pack.py'
+  if ((Test-Path -LiteralPath $skillPackScript -PathType Leaf) -and $verifiedPythonExe) {
+    $packArgs = @('-X', 'utf8', $skillPackScript, 'apply', '--openclaw-root', $root, '--pack', 'customer-essential', '--sync-installed-packs', '--auto-global-if-under-home')
+    if ($zaloSelected) { $packArgs += '--include-zalo' }
+    $prevPackEap = $ErrorActionPreference
+    try {
+      $ErrorActionPreference = 'Continue'
+      & $verifiedPythonExe @packArgs *> $null
+    } catch { } finally { $ErrorActionPreference = $prevPackEap }
+  }
 }
 if ($FullBundle) {
   $voicePolicy = Join-Path $workspace 'skills\core-audio-voice\scripts\piper_voice.py'

@@ -55,6 +55,11 @@ function global:Invoke-RestMethod {
             $global:menuUpdated = $true
             return @{ ok = $true; result = $true }
         }
+        if ($Uri -match '/sendMessage$') {
+            $rawJson = if ($Body -is [byte[]]) { [Text.Encoding]::UTF8.GetString($Body) } else { [string]$Body }
+            [IO.File]::AppendAllText((Join-Path $env:USERPROFILE 'telegram-notices.jsonl'), ($rawJson + "`n"), (New-Object Text.UTF8Encoding($false)))
+            return @{ ok = $true; result = @{ message_id = 1001 } }
+        }
         throw 'unexpected-telegram-method'
     }
     throw 'unexpected-uri'
@@ -235,6 +240,13 @@ class RunnerTests(unittest.TestCase):
             self.assertFalse(secret_file.exists())
             if mode == "existing-root":
                 self.assertEqual((user_home / "openclaw" / "user-data.txt").read_text(), "do-not-overwrite")
+            notices_file = user_home / "telegram-notices.jsonl"
+            notices = (
+                [json.loads(line) for line in notices_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+                if notices_file.is_file()
+                else []
+            )
+            self._last_notices = notices
             return process.returncode, text, (user_home / "openclaw").exists()
 
     def test_retry_after_editor_failure_does_not_need_bot_token_or_installer(self):
@@ -248,6 +260,9 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertTrue(created)
         self.assertIn("Hoàn tất", text)
+        self.assertEqual([n["chat_id"] for n in self._last_notices], ["123456789", "987654321"])
+        for notice in self._last_notices:
+            self.assertIn("đã cài xong, xin mời sử dụng", notice["text"])
 
     def test_skip_editor_requires_no_editor_module_but_still_verifies_openclaw(self):
         code, text, created = self.execute(overrides={"skip_editor": True})

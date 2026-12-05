@@ -5,6 +5,9 @@ $base = Split-Path -Parent $PSScriptRoot
 $catalog = Join-Path $OpenClawRoot 'module-catalog'
 New-Item -ItemType Directory -Force -Path $OpenClawRoot, $catalog, (Join-Path $catalog 'skills') | Out-Null
 Copy-Item -Force (Join-Path $PSScriptRoot 'module-manager.py') (Join-Path $OpenClawRoot 'module-manager.py')
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'apply_skill_pack.py') -PathType Leaf) {
+  Copy-Item -Force (Join-Path $PSScriptRoot 'apply_skill_pack.py') (Join-Path $OpenClawRoot 'apply_skill_pack.py')
+}
 Copy-Item -Force (Join-Path $PSScriptRoot 'module-manager.ps1') (Join-Path $OpenClawRoot 'module-manager.ps1')
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $catalog 'modules'), (Join-Path $catalog 'profiles')
 Copy-Item -Recurse -Force (Join-Path $base 'modules') $catalog

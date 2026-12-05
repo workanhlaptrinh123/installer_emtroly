@@ -29,6 +29,60 @@ class TelegramTests(unittest.TestCase):
         with patch.object(telegram, "api", return_value={"is_bot": False}), self.assertRaises(RuntimeError):
             telegram.verify_bot("fake")
 
+    def test_owner_install_notice_sends_to_telegram_owners_only_and_redacts_errors(self):
+        import json
+        from pathlib import Path
+        import tempfile
+
+        tok = "777777:ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            root = home / ".openclaw-member-emtroly"
+            root.mkdir(parents=True)
+            (root / "telegram.token").write_text(tok + "\n", encoding="utf-8")
+            (root / "openclaw.json").write_text(
+                json.dumps(
+                    {
+                        "agents": {"entries": {"main": {"name": "Bot Của Sếp"}}},
+                        "commands": {
+                            "ownerAllowFrom": [
+                                "telegram:123456789",
+                                "zalouser:555666777",
+                                "telegram:987654321",
+                            ]
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            sent = []
+
+            def fake_api(token, method, body=None):
+                sent.append((token, method, body))
+                return {"message_id": 2000 + len(sent)}
+
+            with patch.object(telegram, "api", side_effect=fake_api):
+                r_core = telegram.send_owner_install_notice(target_type="emtroly", home=home)
+                r_app = telegram.send_owner_install_notice(
+                    target_type="app",
+                    app_id="openmontage-video",
+                    app_name="Video Đồ Họa Studio",
+                    home=home,
+                )
+
+            self.assertTrue(r_core["sent"])
+            self.assertEqual(r_core["sent_count"], 2)
+            self.assertTrue(r_app["sent"])
+            self.assertEqual([c[2]["chat_id"] for c in sent], ["123456789", "987654321", "123456789", "987654321"])
+            self.assertIn("Em Trợ Lý (Bot Của Sếp) đã cài xong, xin mời sử dụng!", sent[0][2]["text"])
+            self.assertIn('Ứng dụng "Video Đồ Họa Studio" trong Kho ứng dụng đã cài xong, xin mời sử dụng!', sent[2][2]["text"])
+
+            with patch.object(telegram, "api", side_effect=RuntimeError(f"boom {tok}")):
+                r_err = telegram.send_owner_install_notice(target_type="emtroly", home=home)
+            self.assertFalse(r_err["sent"])
+            self.assertNotIn(tok, r_err["error"])
+            self.assertIn("[REDACTED_TELEGRAM_TOKEN]", r_err["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

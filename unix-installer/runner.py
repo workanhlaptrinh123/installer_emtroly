@@ -100,7 +100,7 @@ def choose_port(requested):
     raise RuntimeError("No available gateway port")
 
 
-def install(values, source, progress=lambda message: None):
+def install(values, source, progress=lambda message: None, *, _notify_telegram: bool = True):
     values_checked = settings.validate(values)
     source = Path(source).resolve(strict=True)
     home = Path.home().resolve(strict=True)
@@ -164,7 +164,7 @@ def install(values, source, progress=lambda message: None):
 
     if oc_ver_existing:
         if oc_ver_existing.get("needs_upgrade") and (prospective / "openclaw.json").is_file():
-            upg = upgrade_openclaw_runtime(prospective, home, source, progress=progress)
+            upg = upgrade_openclaw_runtime(prospective, home, source, progress=progress, _notify_telegram=_notify_telegram)
             return {
                 "root": str(prospective),
                 "gateway_port": port,
@@ -179,8 +179,19 @@ def install(values, source, progress=lambda message: None):
             progress(f"✓ OpenClaw trên máy (v{cur_v}) cao hơn bản trong Em Trợ Lý (v{oc_ver_existing.get('target_version')}) — giữ nguyên không cần nâng cấp.")
         else:
             progress(f"✓ OpenClaw đã cài sẵn trên máy ({'v' + cur_v if cur_v else prospective.name}) — giữ nguyên không cài lại.")
+        existing_target_root = prospective if (prospective / "openclaw.json").is_file() else (home / ".openclaw")
+        if _notify_telegram:
+            telegram.send_owner_install_notice(
+                target_type="emtroly",
+                token=values_checked.get("telegram_token", ""),
+                owner_ids=values_checked.get("owner_ids", ""),
+                assistant_name=values_checked.get("assistant_name", ""),
+                root=existing_target_root,
+                preferred_member=values_checked.get("member", "emtroly"),
+                home=home,
+            )
         return {
-            "root": str(prospective if (prospective / "openclaw.json").is_file() else (home / ".openclaw")),
+            "root": str(existing_target_root),
             "gateway_port": port,
             "cli": None,
             "codex": codex_info,
@@ -308,6 +319,16 @@ def install(values, source, progress=lambda message: None):
         raise RuntimeError("Cài đặt chưa hoàn tất; Gateway có thể đã chạy. Không cài lại trước khi kiểm tra " +
                            str(root) + ". Chi tiết: " + str(error)) from None
     uninstaller.clear_installing_marker(root)
+    if _notify_telegram:
+        telegram.send_owner_install_notice(
+            target_type="emtroly",
+            token=values_checked.get("telegram_token", ""),
+            owner_ids=values_checked.get("owner_ids", ""),
+            assistant_name=values_checked.get("assistant_name", ""),
+            root=root,
+            preferred_member=values_checked.get("member", "emtroly"),
+            home=home,
+        )
     return {
         "root": str(root),
         "gateway_port": port,
@@ -420,7 +441,7 @@ def get_openclaw_version_info(root: Path, source: Path | None = None, home: Path
     }
 
 
-def upgrade_openclaw_runtime(root: Path, home: Path, source: Path, progress=lambda message: None) -> dict:
+def upgrade_openclaw_runtime(root: Path, home: Path, source: Path, progress=lambda message: None, *, _notify_telegram: bool = True) -> dict:
     from datetime import datetime, timezone
     import json
     import subprocess
@@ -544,6 +565,14 @@ def upgrade_openclaw_runtime(root: Path, home: Path, source: Path, progress=lamb
             pass
 
     service.install_and_verify(node, entry, env, port, enable_zalo=enable_zalo, force_reinstall=True)
+    if _notify_telegram:
+        telegram.send_owner_install_notice(
+            target_type="emtroly",
+            version=target_ver,
+            is_update=True,
+            root=root,
+            home=home,
+        )
     return {"root": str(root), "upgraded": True, "skipped": False, "installed_version": target_ver, "target_version": target_ver}
 
 
@@ -654,7 +683,7 @@ def install_components(components, values, source, progress=lambda message: None
     if "openclaw" in ordered:
         if oc_already_installed:
             if oc_ver_info["needs_upgrade"] and oc_ver_info.get("emtroly_installed", True):
-                oc_upg = upgrade_openclaw_runtime(existing_oc_root, home, source, progress=progress)
+                oc_upg = upgrade_openclaw_runtime(existing_oc_root, home, source, progress=progress, _notify_telegram=False)
                 results["openclaw"] = oc_upg
                 results["root"] = oc_upg["root"]
             else:
@@ -669,9 +698,41 @@ def install_components(components, values, source, progress=lambda message: None
             oc_values = dict(values)
             oc_values["skip_editor"] = True
             oc_values["model"] = verified_model
-            oc_res = install(oc_values, source, progress=progress)
+            oc_res = install(oc_values, source, progress=progress, _notify_telegram=False)
             results["openclaw"] = oc_res
             results["root"] = oc_res["root"]
             results["cli"] = oc_res["cli"]
+
+    if "openclaw" in ordered:
+        oc_sub = results.get("openclaw") if isinstance(results.get("openclaw"), dict) else {}
+        is_upg = bool(oc_sub.get("upgraded"))
+        telegram.send_owner_install_notice(
+            target_type="emtroly",
+            version=str(oc_sub.get("target_version") or "") if is_upg else "",
+            is_update=is_upg,
+            token=str(values.get("telegram_token") or ""),
+            owner_ids=values.get("owner_ids") or "",
+            assistant_name=str(values.get("assistant_name") or ""),
+            root=results.get("root") or existing_oc_root,
+            preferred_member=member_name,
+            home=home,
+        )
+    else:
+        if "codex-cli" in ordered and ("antigravity-ide" in ordered or "codex-extension" in ordered):
+            mod_app_id, mod_app_name = "combo-dev-3", "Bộ Công Cụ Lập Trình AI (3 trong 1)"
+        elif "antigravity-ide" in ordered or "codex-extension" in ordered:
+            mod_app_id, mod_app_name = "antigravity-suite", "Antigravity IDE"
+        else:
+            mod_app_id, mod_app_name = "codex-cli", "Codex CLI"
+        telegram.send_owner_install_notice(
+            target_type="app",
+            app_id=mod_app_id,
+            app_name=mod_app_name,
+            is_update=bool(force_reinstall),
+            token=str(values.get("telegram_token") or ""),
+            owner_ids=values.get("owner_ids") or "",
+            preferred_member=member_name,
+            home=home,
+        )
 
     return results
