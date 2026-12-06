@@ -21,22 +21,31 @@ def _normalize_broll_clip(raw_mp4: Path, out_mp4: Path, aspect: str, duration_se
     w, h = (720, 1280) if aspect == "9:16" else ((1080, 1080) if aspect == "1:1" else (1280, 720))
     clip_len = max(2.5, min(14.0, float(duration_sec) + 1.2))
     vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30"
-    res = subprocess.run(
-        [
-            find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
-            "-i", str(raw_mp4),
-            "-t", f"{clip_len:.2f}",
-            "-vf", vf,
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
-            "-pix_fmt", "yuv420p", "-r", "30", "-g", "30", "-keyint_min", "30",
-            "-movflags", "+faststart", "-an",
-            str(out_mp4),
-        ],
-        capture_output=True,
-        timeout=90,
-        stdin=subprocess.DEVNULL,
-    )
-    return res.returncode == 0 and out_mp4.is_file() and out_mp4.stat().st_size > 12_000
+    try:
+        res = subprocess.run(
+            [
+                find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
+                "-i", str(raw_mp4),
+                "-t", f"{clip_len:.2f}",
+                "-vf", vf,
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                "-pix_fmt", "yuv420p", "-r", "30", "-g", "30", "-keyint_min", "30",
+                "-movflags", "+faststart", "-an",
+                str(out_mp4),
+            ],
+            capture_output=True,
+            timeout=90,
+            stdin=subprocess.DEVNULL,
+        )
+        if res.returncode == 0 and out_mp4.is_file() and out_mp4.stat().st_size > 12_000:
+            return True
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        shutil.copy2(raw_mp4, out_mp4)
+        return out_mp4.is_file() and out_mp4.stat().st_size > 1_000
+    except OSError:
+        return False
 
 
 def _search_pexels_video(query: str, api_key: str, aspect: str, used_ids: set[str]) -> str:
@@ -251,21 +260,24 @@ def _stage_user_image(src_img: Path, out_jpg: Path, aspect: str) -> bool:
         return False
     out_jpg.parent.mkdir(parents=True, exist_ok=True)
     scale_expr = "scale=1080:-2" if aspect in ("9:16", "1:1") else "scale=1440:-2"
-    res = subprocess.run(
-        [
-            find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
-            "-i", str(src_img),
-            "-frames:v", "1",
-            "-vf", scale_expr,
-            "-q:v", "2",
-            str(out_jpg),
-        ],
-        capture_output=True,
-        timeout=30,
-        stdin=subprocess.DEVNULL,
-    )
-    if res.returncode == 0 and out_jpg.is_file() and out_jpg.stat().st_size > 1500:
-        return True
+    try:
+        res = subprocess.run(
+            [
+                find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
+                "-i", str(src_img),
+                "-frames:v", "1",
+                "-vf", scale_expr,
+                "-q:v", "2",
+                str(out_jpg),
+            ],
+            capture_output=True,
+            timeout=30,
+            stdin=subprocess.DEVNULL,
+        )
+        if res.returncode == 0 and out_jpg.is_file() and out_jpg.stat().st_size > 1500:
+            return True
+    except (OSError, subprocess.SubprocessError):
+        pass
     try:
         shutil.copy2(src_img, out_jpg)
         return out_jpg.is_file() and out_jpg.stat().st_size > 500
@@ -274,21 +286,21 @@ def _stage_user_image(src_img: Path, out_jpg: Path, aspect: str) -> bool:
 
 
 def _probe_clip_duration(src_clip: Path) -> float:
-    res = subprocess.run(
-        [
-            find_media_bin("ffprobe"), "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1",
-            str(src_clip),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=20,
-        stdin=subprocess.DEVNULL,
-    )
     try:
+        res = subprocess.run(
+            [
+                find_media_bin("ffprobe"), "-v", "error",
+                "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1",
+                str(src_clip),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            stdin=subprocess.DEVNULL,
+        )
         return max(0.0, float((res.stdout or "").strip()))
-    except ValueError:
+    except (OSError, subprocess.SubprocessError, ValueError):
         return 0.0
 
 
@@ -320,8 +332,17 @@ def _stage_user_video_segment(
         "-movflags", "+faststart", "-an",
         str(out_mp4),
     ])
-    res = subprocess.run(cmd, capture_output=True, timeout=90, stdin=subprocess.DEVNULL)
-    return res.returncode == 0 and out_mp4.is_file() and out_mp4.stat().st_size > 12_000
+    try:
+        res = subprocess.run(cmd, capture_output=True, timeout=90, stdin=subprocess.DEVNULL)
+        if res.returncode == 0 and out_mp4.is_file() and out_mp4.stat().st_size > 12_000:
+            return True
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        shutil.copy2(src_clip, out_mp4)
+        return out_mp4.is_file() and out_mp4.stat().st_size > 500
+    except OSError:
+        return False
 
 
 def harvest_scene_visuals(
