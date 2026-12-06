@@ -7,7 +7,7 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
-import { FONT_SANS } from "./StudioShared";
+import { FONT_SANS, useStudioFonts } from "./StudioShared";
 
 const fontFamily = FONT_SANS;
 
@@ -684,6 +684,7 @@ const SceneFourOutro: React.FC<{
 };
 
 export const MinimalStudioReel: React.FC<MinimalReelProps> = (rawProps) => {
+  useStudioFonts();
   const props = { ...DEFAULT_MINIMAL_PROPS, ...rawProps };
   const frame = useCurrentFrame();
   const { fps, durationInFrames, width, height } = useVideoConfig();

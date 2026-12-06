@@ -425,6 +425,36 @@ console.log("AI_ROUTER_SUITE_OK");
         self.assertIn("def _render_cinematic_presenter_fallback(", gen_vid_txt)
         self.assertNotIn('raise ValueError("Máy chưa cài bộ tạo người dẫn Ditto', gen_vid_txt)
 
+    def test_font_loading_lifecycle_and_error_summarizer_guards(self):
+        # 1. Regression guard: StudioShared.tsx must NEVER call delayRender() at top-level module scope
+        # (top-level delayRender collides with @remotion/bundler CJS initialization and leaves a 28s timeout bomb).
+        shared_tsx = (STUDIO_DIR / "atelier/StudioShared.tsx").read_text(encoding="utf-8")
+        before_hook = shared_tsx.split("export function useStudioFonts", 1)[0]
+        self.assertNotIn("delayRender(", before_hook)
+        self.assertIn("useDelayRender", shared_tsx)
+        self.assertIn("export function useStudioFonts()", shared_tsx)
+
+        for comp_name in ("StudioProReel.tsx", "StudioFootageReel.tsx", "MinimalStudioReel.tsx"):
+            comp_src = (STUDIO_DIR / "atelier" / comp_name).read_text(encoding="utf-8")
+            self.assertIn("useStudioFonts()", comp_src, f"{comp_name} must invoke useStudioFonts() inside React")
+
+        # 2. Error summarizer extracts actual Remotion failure detail and scrubs Windows backslashes (`\n` in `\nodejs\npx.CMD`)
+        sample_exc = RuntimeError(
+            "Kết xuất Video Đồ Họa Studio thất bại: Atelier (bespoke) Remotion render failed: "
+            "Command '['C:\\\\Program Files\\\\nodejs\\\\npx.CMD', 'remotion', 'render', "
+            "'C:\\\\Users\\\\AnhLapTrinh\\\\AppData\\\\Local\\\\EmTroLy\\\\Apps\\\\openmontage-video\\\\remotion-composer\\\\projects\\\\om-1\\\\index.tsx']' "
+            "returned non-zero exit status 1.\n"
+            "Bundling 100%\n"
+            "Rendered 120/625, time remaining: 22s\n"
+            "Error: A delayRender() \"Loading bundled Vietnamese BeVietnamPro fonts\" was called but not cleared after 28000ms."
+        )
+        summary = om_studio.summarize_studio_error(sample_exc, max_len=240)
+        self.assertNotIn("npx.CMD", summary)
+        self.assertNotIn("\\n", summary)
+        self.assertNotIn("\\", summary)
+        self.assertIn("delayRender()", summary)
+        self.assertLessEqual(len(summary), 240)
+
 
 if __name__ == "__main__":
     unittest.main()

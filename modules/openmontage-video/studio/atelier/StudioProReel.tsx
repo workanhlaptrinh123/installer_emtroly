@@ -25,6 +25,7 @@ import {
   StudioCaptions,
   StudioTheme,
   hexAlpha,
+  useStudioFonts,
 } from "./StudioShared";
 
 export type StudioSceneKind =
@@ -1378,6 +1379,7 @@ const SceneDispatcher: React.FC<{
 };
 
 export const StudioProReel: React.FC<StudioProReelProps> = (rawProps) => {
+  useStudioFonts();
   const props: StudioProReelProps = { ...DEFAULT_STUDIO_PRO_PROPS, ...rawProps };
   const theme: StudioTheme = { ...DEFAULT_STUDIO_THEME, ...(props.theme || {}) };
   const frame = useCurrentFrame();
