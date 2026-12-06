@@ -240,12 +240,20 @@ jobs:
         shell: powershell
         run: |
           $env:PSModulePath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
+          python -m pip install --quiet pillow requests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s windows-installer -p 'test_*.py'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s zalo -p 'test_*.py'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python modules/mc-video/installer/test_install_mc_video_ditto.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python modules/openmontage-video/installer/test_install_openmontage_video.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s modules/video-factory-member/tests -p 'test_*.py'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python native/skills/tao-tro-ly-openclaw-windows-macos-linux/scripts/test_local_native.py WindowsCliTests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Inject optional Video Factory OAuth config from Repository Secrets
         shell: powershell
