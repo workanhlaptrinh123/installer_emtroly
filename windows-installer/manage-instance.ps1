@@ -6,6 +6,8 @@ param(
   [string]$WorkerLogFile = ''
 )
 
+$env:PYTHONUTF8 = '1'
+
 function Read-EmTroLyProfileFields([string]$ProfilePath) {
   $result = @{ Audience = ''; Addressing = ''; Style = '' }
   if (-not $ProfilePath -or -not (Test-Path -LiteralPath $ProfilePath -PathType Leaf)) {
@@ -557,7 +559,7 @@ function Invoke-ManageWorkerMain {
     if ($action -notin @('update-config', 'install-zalo', 'reinstall-codex', 'health-restart', 'auto-heal', 'uninstall-instance', 'factory-reset', 'upgrade-openclaw')) {
       throw 'invalid-manage-action'
     }
-    if ($action -notin @('reinstall-codex', 'auto-heal', 'uninstall-instance', 'factory-reset') -and -not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
+    if ($action -notin @('reinstall-codex', 'auto-heal', 'uninstall-instance', 'factory-reset', 'upgrade-openclaw') -and -not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
       throw 'instance-missing'
     }
 
@@ -635,15 +637,29 @@ function Invoke-ManageWorkerMain {
       Write-ManageStatus $StatusPath 'Đang gỡ bỏ khởi động cùng Windows, lối tắt Desktop và lệnh CLI...'
       $startupDirReset = if ($env:EMTROLY_TEST_STARTUP_DIR) { $env:EMTROLY_TEST_STARTUP_DIR } else { [Environment]::GetFolderPath([Environment+SpecialFolder]::Startup) }
       if ($startupDirReset -and (Test-Path -LiteralPath $startupDirReset -PathType Container)) {
-        foreach ($vbs in @(Get-ChildItem -LiteralPath $startupDirReset -Filter 'OpenClaw-*.vbs' -File -ErrorAction SilentlyContinue)) {
+        foreach ($vbs in @(Get-ChildItem -LiteralPath $startupDirReset -Filter 'OpenClaw-*.*' -File -ErrorAction SilentlyContinue)) {
+          if ($vbs.Extension -notin @('.vbs', '.cmd')) { continue }
           try {
-            $vbsTxt = [IO.File]::ReadAllText($vbs.FullName, [Text.Encoding]::Unicode)
-            if ((-not $root) -or $vbsTxt.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or ($emBase -and $vbsTxt.IndexOf($emBase, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or $vbs.Name -ieq 'OpenClaw-member-emtroly.vbs' -or $vbs.Name -ieq 'OpenClaw-VideoWorker.vbs') {
+            $encStartup = if ($vbs.Extension -ieq '.vbs') { [Text.Encoding]::Unicode } else { [Text.Encoding]::UTF8 }
+            $vbsTxt = [IO.File]::ReadAllText($vbs.FullName, $encStartup)
+            if ((-not $root) -or $vbsTxt.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or ($emBase -and $vbsTxt.IndexOf($emBase, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or $vbs.BaseName -ieq 'OpenClaw-member-emtroly' -or $vbs.BaseName -ieq 'OpenClaw-VideoWorker') {
               Remove-Item -LiteralPath $vbs.FullName -Force -ErrorAction SilentlyContinue
             }
           } catch { }
         }
       }
+      try {
+        $schtasksReset = Join-Path $env:SystemRoot 'System32\schtasks.exe'
+        if ($env:EMTROLY_SKIP_WATCHDOG_TASK -ne '1' -and (Test-Path -LiteralPath $schtasksReset -PathType Leaf)) {
+          $prevSchEap = $ErrorActionPreference
+          try {
+            $ErrorActionPreference = 'Continue'
+            foreach ($tnCand in @('OpenClaw-Watchdog-member-emtroly', $(if ($instance -and $instance.profile) { "OpenClaw-Watchdog-$($instance.profile)" }))) {
+              if ($tnCand) { & $schtasksReset /Delete /TN $tnCand /F *> $null }
+            }
+          } finally { $ErrorActionPreference = $prevSchEap }
+        }
+      } catch { }
 
       $desktopDirs = @()
       if ($env:EMTROLY_TEST_DESKTOP_DIR) {
@@ -876,15 +892,29 @@ function Invoke-ManageWorkerMain {
 
       $startupDir = if ($env:EMTROLY_TEST_STARTUP_DIR) { $env:EMTROLY_TEST_STARTUP_DIR } else { [Environment]::GetFolderPath([Environment+SpecialFolder]::Startup) }
       if ($startupDir -and (Test-Path -LiteralPath $startupDir -PathType Container)) {
-        foreach ($vbs in @(Get-ChildItem -LiteralPath $startupDir -Filter 'OpenClaw-*.vbs' -File -ErrorAction SilentlyContinue)) {
+        foreach ($vbs in @(Get-ChildItem -LiteralPath $startupDir -Filter 'OpenClaw-*.*' -File -ErrorAction SilentlyContinue)) {
+          if ($vbs.Extension -notin @('.vbs', '.cmd')) { continue }
           try {
-            $vbsTxt = [IO.File]::ReadAllText($vbs.FullName, [Text.Encoding]::Unicode)
+            $encUn = if ($vbs.Extension -ieq '.vbs') { [Text.Encoding]::Unicode } else { [Text.Encoding]::UTF8 }
+            $vbsTxt = [IO.File]::ReadAllText($vbs.FullName, $encUn)
             if ($vbsTxt.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
               Remove-Item -LiteralPath $vbs.FullName -Force -ErrorAction SilentlyContinue
             }
           } catch { }
         }
       }
+      try {
+        $schtasksUn = Join-Path $env:SystemRoot 'System32\schtasks.exe'
+        if ($env:EMTROLY_SKIP_WATCHDOG_TASK -ne '1' -and (Test-Path -LiteralPath $schtasksUn -PathType Leaf)) {
+          $prevSchUnEap = $ErrorActionPreference
+          try {
+            $ErrorActionPreference = 'Continue'
+            foreach ($tnUn in @('OpenClaw-Watchdog-member-emtroly', $(if ($instance -and $instance.profile) { "OpenClaw-Watchdog-$($instance.profile)" }))) {
+              if ($tnUn) { & $schtasksUn /Delete /TN $tnUn /F *> $null }
+            }
+          } finally { $ErrorActionPreference = $prevSchUnEap }
+        }
+      } catch { }
 
       if ($env:LOCALAPPDATA) {
         $ocBinDir = Join-Path $env:LOCALAPPDATA 'OpenClaw\bin'
@@ -1105,6 +1135,16 @@ print(account_name)
         Remove-Item -LiteralPath $pyScript -Force -ErrorAction SilentlyContinue
       }
       $accountName = if ($accountOut) { ($accountOut -split "`r?`n")[-1].Trim() } else { 'emtroly' }
+      if ($port -ge 1024 -and (Test-Path -LiteralPath $instancePath -PathType Leaf)) {
+        try {
+          $instMut = ([IO.File]::ReadAllText($instancePath, [System.Text.Encoding]::UTF8)).TrimStart([char]0xFEFF) | ConvertFrom-Json
+          if ($instMut) {
+            $instMut | Add-Member -NotePropertyName port -NotePropertyValue ([int]$port) -Force
+            [IO.File]::WriteAllText($instancePath, ($instMut | ConvertTo-Json -Depth 10), $utf8NoBom)
+            $instance = $instMut
+          }
+        } catch { }
+      }
 
       $env:OPENCLAW_STATE_DIR = $root
       $env:OPENCLAW_CONFIG_PATH = $configPath
@@ -1142,7 +1182,7 @@ print(account_name)
         }
         $appGetRes = Invoke-EmTroLyNativeQuiet -FilePath $nodeUpdateExe -ArgumentList @($cliEntry, 'approvals', 'get', '--json') -TimeoutSeconds 90
         $approvalState = ($appGetRes.Stdout | Out-String) | ConvertFrom-Json
-        $updatedCfg = [IO.File]::ReadAllText($configPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        $updatedCfg = ([IO.File]::ReadAllText($configPath, [System.Text.Encoding]::UTF8)).TrimStart([char]0xFEFF) | ConvertFrom-Json
         $checkSettings = [pscustomobject]@{ member = $accountName; owner_ids = ($owners -join ',') }
         Test-MemberInstallerPermissions -Settings $checkSettings -Config $updatedCfg -ApprovalState $approvalState
       }

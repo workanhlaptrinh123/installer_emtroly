@@ -76,6 +76,9 @@ def detect_openclaw() -> OpenClawEnv:
         local_app / "OpenClaw" / "bin" / "openclaw.cmd",
         appdata_roaming / "npm" / "openclaw.cmd",
         user_home / ".local" / "bin" / "openclaw",
+        *sorted((user_home / ".local" / "bin").glob("openclaw-member-*")),
+        Path("/opt/homebrew/bin/openclaw"),
+        Path("/usr/local/bin/openclaw"),
         Path(shutil.which("openclaw") or ""),
     ]
     for c in oc_candidates:
@@ -128,7 +131,7 @@ def detect_openclaw() -> OpenClawEnv:
                 shim_mismatch = Path(shim_sd).resolve() != sd.resolve()
             except OSError:
                 shim_mismatch = shim_sd.lower() != str(sd).lower()
-        if os.name == "nt" and (not env.openclaw_cmd or shim_mismatch):
+        if not env.openclaw_cmd or shim_mismatch:
             inst_file = sd / "installer-instance.json"
             node_bin = ""
             cli_entry = ""
@@ -142,30 +145,48 @@ def detect_openclaw() -> OpenClawEnv:
                 except Exception:
                     pass
             if not node_bin or not Path(node_bin).is_file():
-                node_bin = shutil.which("node.exe") or shutil.which("node") or ""
+                node_bin = (shutil.which("node.exe") if os.name == "nt" else None) or shutil.which("node") or ""
             if not cli_entry or not Path(cli_entry).is_file():
                 rt_candidates = sorted((sd / "runtime").glob("*/node_modules/openclaw/openclaw.mjs"))
+                if not rt_candidates:
+                    rt_candidates = sorted((sd / "runtime").glob("**/node_modules/openclaw/openclaw.mjs"))
                 if rt_candidates:
                     cli_entry = str(rt_candidates[-1])
             if node_bin and Path(node_bin).is_file() and cli_entry and Path(cli_entry).is_file():
                 try:
                     helper_bin = sd / "bin"
                     helper_bin.mkdir(parents=True, exist_ok=True)
-                    wrapper = helper_bin / "openclaw-vf-cli.cmd"
-                    prof_line = f'set "OPENCLAW_PROFILE={inst_profile}"\r\n' if inst_profile else ""
-                    body = (
-                        "@echo off\r\n"
-                        '"%SystemRoot%\\System32\\chcp.com" 65001 >nul\r\n'
-                        "setlocal DisableDelayedExpansion\r\n"
-                        f'set "HOME={user_home}"\r\n'
-                        f'set "OPENCLAW_STATE_DIR={sd}"\r\n'
-                        f'set "OPENCLAW_CONFIG_PATH={sd / "openclaw.json"}"\r\n'
-                        f'set "OPENCLAW_WORKSPACE_DIR={sd / "workspace"}"\r\n'
-                        f"{prof_line}"
-                        f'"{node_bin}" "{cli_entry}" %*\r\n'
-                        "exit /b %errorlevel%\r\n"
-                    )
-                    wrapper.write_text(body, encoding="utf-8")
+                    if os.name == "nt":
+                        wrapper = helper_bin / "openclaw-vf-cli.cmd"
+                        prof_line = f'set "OPENCLAW_PROFILE={inst_profile}"\r\n' if inst_profile else ""
+                        body = (
+                            "@echo off\r\n"
+                            '"%SystemRoot%\\System32\\chcp.com" 65001 >nul\r\n'
+                            "setlocal DisableDelayedExpansion\r\n"
+                            f'set "HOME={user_home}"\r\n'
+                            f'set "OPENCLAW_STATE_DIR={sd}"\r\n'
+                            f'set "OPENCLAW_CONFIG_PATH={sd / "openclaw.json"}"\r\n'
+                            f'set "OPENCLAW_WORKSPACE_DIR={sd / "workspace"}"\r\n'
+                            f"{prof_line}"
+                            f'"{node_bin}" "{cli_entry}" %*\r\n'
+                            "exit /b %errorlevel%\r\n"
+                        )
+                        wrapper.write_text(body, encoding="utf-8")
+                    else:
+                        import shlex
+                        wrapper = helper_bin / "openclaw-vf-cli"
+                        prof_line = f"export OPENCLAW_PROFILE={shlex.quote(inst_profile)}\n" if inst_profile else ""
+                        body = (
+                            "#!/bin/sh\n"
+                            f"export HOME={shlex.quote(str(user_home))}\n"
+                            f"export OPENCLAW_STATE_DIR={shlex.quote(str(sd))}\n"
+                            f"export OPENCLAW_CONFIG_PATH={shlex.quote(str(sd / 'openclaw.json'))}\n"
+                            f"export OPENCLAW_WORKSPACE_DIR={shlex.quote(str(sd / 'workspace'))}\n"
+                            f"{prof_line}"
+                            f"exec {shlex.quote(node_bin)} {shlex.quote(cli_entry)} \"$@\"\n"
+                        )
+                        wrapper.write_text(body, encoding="utf-8", newline="\n")
+                        wrapper.chmod(0o755)
                     env.openclaw_cmd = str(wrapper)
                     if inst_profile:
                         env.profile = inst_profile

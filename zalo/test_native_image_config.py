@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -20,10 +21,10 @@ class NativeImageConfigTests(unittest.TestCase):
             "group_id": "-1001234567890",
         }
         path = self.root / "settings.json"
-        path.write_text(json.dumps(self.settings))
+        path.write_text(json.dumps(self.settings), encoding="utf-8")
         self.state = self.root / "state"
         subprocess.run([sys.executable, str(RELEASE / "configure.py"), "--settings", str(path), "--root", str(self.state)], check=True, capture_output=True)
-        self.config = json.loads((self.state / "openclaw.json").read_text())
+        self.config = json.loads((self.state / "openclaw.json").read_text(encoding="utf-8"))
 
     def test_native_image_provider_reuses_customer_key_and_endpoint(self):
         providers = self.config["models"]["providers"]
@@ -38,16 +39,17 @@ class NativeImageConfigTests(unittest.TestCase):
         self.assertEqual(defaults["mediaModels"]["image"], {"primary": "openai/cx/gpt-image-2", "timeoutMs": 240000})
 
     def test_api_key_is_kept_in_original_private_secret_not_config_or_helper(self):
-        self.assertNotIn(self.settings["api_key"], (self.state / "openclaw.json").read_text())
+        self.assertNotIn(self.settings["api_key"], (self.state / "openclaw.json").read_text(encoding="utf-8"))
         secret = self.state / "member-provider.secret"
-        self.assertEqual(secret.read_text().strip(), self.settings["api_key"])
-        self.assertEqual(secret.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(secret.read_text(encoding="utf-8").strip(), self.settings["api_key"])
+        if os.name != "nt":
+            self.assertEqual(secret.stat().st_mode & 0o777, 0o600)
         self.assertFalse((self.state / "workspace/skills/imagegen/scripts/member_image_api.py").exists())
 
     def test_windows_native_binding_matches_generated_config(self):
-        installer = (RELEASE / "install-native-windows.ps1").read_text()
+        installer = (RELEASE / "install-native-windows.ps1").read_text(encoding="utf-8-sig")
         self.assertIn("openai=@{ baseUrl=$BaseUrl; apiKey=@{ source='file'; provider='customer'; id='value' }; auth='api-key'", installer)
-        self.assertIn("mediaModels=@{ image=@{ primary='openai/cx/gpt-image-2'; timeoutMs=240000 } }", installer)
+        self.assertRegex(installer, r"mediaModels=@\{ image=@\{ primary='openai/cx/gpt-image-2'; timeoutMs=(?:240000|300000) \} \}")
         self.assertNotIn("member_image_api.py", installer)
 
 

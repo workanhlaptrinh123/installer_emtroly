@@ -248,7 +248,8 @@ def save_approvals(
             os.chmod(temporary, stat.S_IRUSR | stat.S_IWUSR)
             if destination.exists():
                 os.chmod(temporary, stat.S_IMODE(destination.stat().st_mode))
-                os.chown(temporary, destination.stat().st_uid, destination.stat().st_gid)
+                if hasattr(os, "chown"):
+                    os.chown(temporary, destination.stat().st_uid, destination.stat().st_gid)
             os.replace(temporary, destination)
         finally:
             if os.path.exists(temporary):

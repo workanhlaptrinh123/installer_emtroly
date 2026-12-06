@@ -1374,6 +1374,12 @@ function Invoke-EmTroLyNpmAttempt {
   }
   if ($UseSChannelBridge) {
     $psi.EnvironmentVariables['NPM_CONFIG_REGISTRY'] = $effectiveRegistry
+    $psi.EnvironmentVariables['NO_PROXY'] = '127.0.0.1,localhost'
+    $psi.EnvironmentVariables['no_proxy'] = '127.0.0.1,localhost'
+    $psi.EnvironmentVariables['NPM_CONFIG_NOPROXY'] = '127.0.0.1,localhost'
+    foreach ($proxyVar in @('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy', 'NPM_CONFIG_PROXY', 'NPM_CONFIG_HTTPS_PROXY')) {
+      [void]$psi.EnvironmentVariables.Remove($proxyVar)
+    }
   }
   if (-not [string]::IsNullOrWhiteSpace($OpenSslIa32Cap)) {
     $psi.EnvironmentVariables['OPENSSL_ia32cap'] = $OpenSslIa32Cap
@@ -1656,53 +1662,144 @@ function Expand-PrebuiltOpenClawRuntime {
   $staging = Join-Path $parent ('.openclaw-prebuilt-' + [guid]::NewGuid().ToString('N'))
   try {
     [void][IO.Directory]::CreateDirectory($staging)
-    $prevTarEap = $ErrorActionPreference
-    $entries = @()
-    $tarListExit = 1
-    try {
-      $ErrorActionPreference = 'Continue'
-      $entries = @(& $tarPath -tzf $ArchivePath 2>$null)
-      $tarListExit = $LASTEXITCODE
-    } finally {
-      $ErrorActionPreference = $prevTarEap
+    $tarArchiveArg = $ArchivePath
+    $tarStagingArg = $staging
+    if (($ArchivePath -match '[^\x00-\x7F]') -or ($staging -match '[^\x00-\x7F]')) {
+      try {
+        $fsoPre = New-Object -ComObject Scripting.FileSystemObject
+        if (Test-Path -LiteralPath $ArchivePath -PathType Leaf) {
+          $sArch = $fsoPre.GetFile($ArchivePath).ShortPath
+          if ($sArch) { $tarArchiveArg = $sArch }
+        }
+        if (Test-Path -LiteralPath $staging -PathType Container) {
+          $sStg = $fsoPre.GetFolder($staging).ShortPath
+          if ($sStg) { $tarStagingArg = $sStg }
+        }
+      } catch { }
     }
-    if ($tarListExit -ne 0 -or $entries.Count -eq 0) { throw 'prebuilt-runtime-archive-invalid' }
-    foreach ($entryRaw in $entries) {
-      $entry = ([string]$entryRaw).Replace('/', '\').Trim()
-      if ($entry.StartsWith('\') -or $entry.StartsWith('/') -or $entry -match '^[A-Za-z]:') {
-        throw 'prebuilt-runtime-unsafe-archive'
+    $usePythonTar = (($tarArchiveArg -match '[^\x00-\x7F]') -or ($tarStagingArg -match '[^\x00-\x7F]'))
+    $pyTarExe = ''
+    if ($usePythonTar) {
+      foreach ($pyCand in @(
+        $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'MemberInstaller\dependencies\python313\python.exe' }),
+        $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'MemberInstaller\dependencies\python312\python.exe' })
+      )) {
+        if ($pyCand -and (Test-Path -LiteralPath $pyCand -PathType Leaf)) { $pyTarExe = $pyCand; break }
       }
-      $entry = $entry.TrimStart('.\')
-      if ([string]::IsNullOrWhiteSpace($entry) -or $entry -match '(^|\\)\.\.(\\|$)' -or [IO.Path]::IsPathRooted($entry) -or $entry -match '^[A-Za-z]:') {
-        throw 'prebuilt-runtime-unsafe-archive'
-      }
-    }
-    if ($StatusCallback) {
-      try { & $StatusCallback "Đang giải nén gói OpenClaw v$OpenClawVersion (~30–90 giây, Windows Defender đang kiểm tra tệp an toàn)..." } catch { }
-    }
-    $tarPsi = New-Object System.Diagnostics.ProcessStartInfo
-    $tarPsi.FileName = $tarPath
-    $tarPsi.Arguments = '-xzf "' + $ArchivePath + '" -C "' + $staging + '"'
-    $tarPsi.UseShellExecute = $false
-    $tarPsi.CreateNoWindow = $true
-    $tarPsi.RedirectStandardError = $true
-    $tarProc = [System.Diagnostics.Process]::Start($tarPsi)
-    $tarSw = [System.Diagnostics.Stopwatch]::StartNew()
-    $lastTarTick = 0
-    while (-not $tarProc.WaitForExit(1500)) {
-      $secNow = [int]$tarSw.Elapsed.TotalSeconds
-      if ($StatusCallback -and ($secNow - $lastTarTick) -ge 3) {
-        $lastTarTick = $secNow
-        try { & $StatusCallback "Đang giải nén hệ thống OpenClaw v$OpenClawVersion vào ổ cứng (đã chạy ${secNow}s · vui lòng không tắt cửa sổ)..." } catch { }
-      }
-      if ($secNow -gt 600) {
-        try { $tarProc.Kill() } catch { }
-        throw 'prebuilt-runtime-extract-failed'
+      if (-not $pyTarExe) {
+        $sysPyTar = @(Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -and $_.Source -notlike '*\WindowsApps\*' } | Select-Object -First 1)
+        if ($sysPyTar.Count -gt 0) { $pyTarExe = $sysPyTar[0].Source }
       }
     }
-    $tarExit = $tarProc.ExitCode
-    try { $tarProc.Dispose() } catch { }
-    if ($tarExit -ne 0) { throw 'prebuilt-runtime-extract-failed' }
+
+    if ($usePythonTar -and $pyTarExe) {
+      if ($StatusCallback) {
+        try { & $StatusCallback "Đang giải nén gói OpenClaw v$OpenClawVersion (hỗ trợ đường dẫn tiếng Việt Unicode)..." } catch { }
+      }
+      $pyTarScript = @'
+import os, sys, tarfile
+arch, dst = sys.argv[1], sys.argv[2]
+def wpath(p):
+    ap = os.path.abspath(p)
+    if os.name == 'nt' and not ap.startswith('\\\\?\\') and len(ap) >= 240:
+        return '\\\\?\\' + ap
+    return ap
+dst_abs = os.path.abspath(dst)
+with tarfile.open(wpath(arch), 'r:gz') as tf:
+    members = tf.getmembers()
+    if not members:
+        sys.exit(2)
+    for m in members:
+        name = m.name.replace('\\', '/').lstrip('./')
+        if not name or name.startswith('/') or ':' in name.split('/')[0] or '..' in name.split('/'):
+            sys.exit(3)
+        if m.issym() or m.islnk():
+            link_t = os.path.normpath(os.path.join(os.path.dirname(os.path.join(dst_abs, name)), m.linkname))
+            if not link_t.lower().startswith((dst_abs + os.sep).lower()) and link_t.lower() != dst_abs.lower():
+                sys.exit(3)
+        target_p = os.path.normpath(os.path.join(dst_abs, name))
+        if not target_p.lower().startswith((dst_abs + os.sep).lower()) and target_p.lower() != dst_abs.lower():
+            sys.exit(3)
+    for m in members:
+        name = m.name.replace('\\', '/').lstrip('./')
+        if not name:
+            continue
+        target_p = os.path.normpath(os.path.join(dst_abs, name))
+        if m.isdir():
+            os.makedirs(wpath(target_p), exist_ok=True)
+        elif m.isfile():
+            os.makedirs(wpath(os.path.dirname(target_p)), exist_ok=True)
+            src_f = tf.extractfile(m)
+            if src_f is not None:
+                with src_f, open(wpath(target_p), 'wb') as out_f:
+                    while True:
+                        buf = src_f.read(262144)
+                        if not buf:
+                            break
+                        out_f.write(buf)
+'@
+      $prevPyTarEap = $ErrorActionPreference
+      $pyTarExit = 1
+      try {
+        $ErrorActionPreference = 'Continue'
+        & $pyTarExe -X utf8 -c $pyTarScript $ArchivePath $staging *> $null
+        $pyTarExit = $LASTEXITCODE
+      } finally {
+        $ErrorActionPreference = $prevPyTarEap
+      }
+      if ($pyTarExit -eq 3) { throw 'prebuilt-runtime-unsafe-archive' }
+      if ($pyTarExit -ne 0) { throw 'prebuilt-runtime-extract-failed' }
+    } else {
+      $prevTarEap = $ErrorActionPreference
+      $entries = @()
+      $tarListExit = 1
+      try {
+        $ErrorActionPreference = 'Continue'
+        $entries = @(& $tarPath -tzf $tarArchiveArg 2>$null)
+        $tarListExit = $LASTEXITCODE
+      } finally {
+        $ErrorActionPreference = $prevTarEap
+      }
+      if ($tarListExit -ne 0 -or $entries.Count -eq 0) { throw 'prebuilt-runtime-archive-invalid' }
+      foreach ($entryRaw in $entries) {
+        $entry = ([string]$entryRaw).Replace('/', '\').Trim()
+        if ($entry.StartsWith('\') -or $entry.StartsWith('/') -or $entry -match '^[A-Za-z]:') {
+          throw 'prebuilt-runtime-unsafe-archive'
+        }
+        $entry = $entry.TrimStart('.\')
+        if ([string]::IsNullOrWhiteSpace($entry) -or $entry -match '(^|\\)\.\.(\\|$)' -or [IO.Path]::IsPathRooted($entry) -or $entry -match '^[A-Za-z]:') {
+          throw 'prebuilt-runtime-unsafe-archive'
+        }
+      }
+      if ($StatusCallback) {
+        try { & $StatusCallback "Đang giải nén gói OpenClaw v$OpenClawVersion (~30–90 giây, Windows Defender đang kiểm tra tệp an toàn)..." } catch { }
+      }
+      $tarPsi = New-Object System.Diagnostics.ProcessStartInfo
+      $tarPsi.FileName = $tarPath
+      $tarPsi.Arguments = '-xzf "' + $tarArchiveArg + '" -C "' + $tarStagingArg + '"'
+      $tarPsi.UseShellExecute = $false
+      $tarPsi.CreateNoWindow = $true
+      $tarPsi.RedirectStandardError = $true
+      $tarProc = [System.Diagnostics.Process]::Start($tarPsi)
+      $tarErrTask = $tarProc.StandardError.ReadToEndAsync()
+      $tarSw = [System.Diagnostics.Stopwatch]::StartNew()
+      $lastTarTick = 0
+      while (-not $tarProc.WaitForExit(1500)) {
+        $secNow = [int]$tarSw.Elapsed.TotalSeconds
+        if ($StatusCallback -and ($secNow - $lastTarTick) -ge 3) {
+          $lastTarTick = $secNow
+          try { & $StatusCallback "Đang giải nén hệ thống OpenClaw v$OpenClawVersion vào ổ cứng (đã chạy ${secNow}s · vui lòng không tắt cửa sổ)..." } catch { }
+        }
+        if ($secNow -gt 600) {
+          try { $tarProc.Kill() } catch { }
+          throw 'prebuilt-runtime-extract-failed'
+        }
+      }
+      try { [void]$tarErrTask.GetAwaiter().GetResult() } catch { }
+      $tarExit = $tarProc.ExitCode
+      try { $tarProc.Dispose() } catch { }
+      if ($tarExit -ne 0) { throw 'prebuilt-runtime-extract-failed' }
+    }
     $stagedRuntime = Test-OpenClawRuntimeArtifacts -RuntimeDir $staging
     if (-not $stagedRuntime.Ok) { throw 'prebuilt-runtime-artifacts-missing' }
     $package = Get-Content -LiteralPath $stagedRuntime.PackageJsonPath -Raw | ConvertFrom-Json
@@ -1723,10 +1820,25 @@ function Expand-PrebuiltOpenClawRuntime {
     [void][IO.Directory]::CreateDirectory($RuntimeDir)
     foreach ($name in @('node_modules', 'package.json')) {
       $target = Join-Path $RuntimeDir $name
-      if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue }
       $source = Join-Path $staging $name
       if (-not (Test-Path -LiteralPath $source)) { throw 'prebuilt-runtime-artifacts-missing' }
-      Move-Item -LiteralPath $source -Destination $target -Force
+      $movedOk = $false
+      $lastMoveErr = $null
+      for ($mvTry = 1; $mvTry -le 10; $mvTry++) {
+        try {
+          if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue }
+          Move-Item -LiteralPath $source -Destination $target -Force -ErrorAction Stop
+          $movedOk = $true
+          break
+        } catch {
+          $lastMoveErr = $_
+          if ($mvTry -lt 10) { Start-Sleep -Milliseconds ([Math]::Min(2000, 250 * $mvTry)) }
+        }
+      }
+      if (-not $movedOk) {
+        if ($lastMoveErr) { throw $lastMoveErr }
+        throw 'prebuilt-runtime-move-failed'
+      }
     }
     if ($StatusCallback) { try { & $StatusCallback "OpenClaw runtime $OpenClawVersion installed from prebuilt cache." } catch { } }
     return $true

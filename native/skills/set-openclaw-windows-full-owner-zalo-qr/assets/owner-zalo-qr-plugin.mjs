@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 
-const settings = JSON.parse(readFileSync(new URL("./settings.json", import.meta.url), "utf8"));
+const settings = JSON.parse(readFileSync(new URL("./settings.json", import.meta.url), "utf8").replace(/^\uFEFF/, ""));
 const stateRoot = settings.runtimeRoot;
 let loginActive = false;
 
@@ -88,7 +88,7 @@ export function zaloOwners(config) {
 }
 
 function currentConfig() {
-  return JSON.parse(readFileSync(path.join(stateRoot, "openclaw.json"), "utf8"));
+  return JSON.parse(readFileSync(path.join(stateRoot, "openclaw.json"), "utf8").replace(/^\uFEFF/, ""));
 }
 
 function isDirectChannelContext(context, sender, channelName = "telegram", expectedAccount = settings.telegramAccount) {
@@ -254,8 +254,13 @@ function readLocalTelegramToken() {
   }
   try {
     const cfg = currentConfig();
-    const accTok = cfg?.channels?.telegram?.accounts?.[settings.telegramAccount]?.botToken
-      ?? cfg?.channels?.telegram?.botToken;
+    const accCfg = cfg?.channels?.telegram?.accounts?.[settings.telegramAccount] ?? cfg?.channels?.telegram ?? {};
+    const tokFile = typeof accCfg.tokenFile === "string" ? accCfg.tokenFile.trim() : "";
+    if (tokFile && !tokFile.includes("${") && typeof existsSync === "function" && existsSync(tokFile)) {
+      const fv = readFileSync(tokFile, "utf8").replace(/^\uFEFF/, "").trim();
+      if (fv) return fv;
+    }
+    const accTok = accCfg.botToken ?? cfg?.channels?.telegram?.botToken;
     if (typeof accTok === "string" && accTok.trim() && !accTok.includes("${")) return accTok.trim();
   } catch { }
   return "";
@@ -487,7 +492,10 @@ export function applyFiveLayerOwnersToConfig(rawCfg, { addTelegramIds = [], addZ
   const senderMap = (agentTools.toolsBySender && typeof agentTools.toolsBySender === "object")
     ? { ...agentTools.toolsBySender }
     : {};
-  senderMap["*"] ??= { deny: NON_OWNER_DENY };
+  const existingWildcard = (senderMap["*"] && typeof senderMap["*"] === "object") ? { ...senderMap["*"] } : {};
+  delete existingWildcard.alsoAllow;
+  const existingDeny = Array.isArray(existingWildcard.deny) ? existingWildcard.deny : [];
+  senderMap["*"] = { ...existingWildcard, deny: [...new Set([...existingDeny, ...NON_OWNER_DENY])] };
   for (const id of tgList) {
     senderMap[`id:${id}`] = {};
     senderMap[`channel:telegram:${id}`] = {};
@@ -606,7 +614,7 @@ async function callGatewayRpc(method, params, timeoutMs, signal, logPath) {
 
 export async function syncOwnerPermissionsFiveLayers({ addTelegramIds = [], addZaloIds = [], syncAllowFrom = true, signal } = {}) {
   const cfgPath = path.join(stateRoot, "openclaw.json");
-  const originalRaw = readFileSync(cfgPath, "utf8");
+  const originalRaw = readFileSync(cfgPath, "utf8").replace(/^\uFEFF/, "");
   const originalCfg = JSON.parse(originalRaw);
   const { config: updatedCfg, telegramOwners: tgList, zaloOwners: zaloList } = applyFiveLayerOwnersToConfig(originalCfg, {
     addTelegramIds,
@@ -778,6 +786,9 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {
         const pngHeight = pngBytes.length >= 24 ? pngBytes.readUInt32BE(20) : 0;
         const directRes = await sendDirectTelegramPhoto(ownerId, pngBytes, qrCaption, signal);
         receipt = directRes.messageId;
+        if (!receipt && directRes.fatalHint) {
+          throw new Error(directRes.fatalHint);
+        }
         if (!receipt) {
           const mediaPath = stageOutboundMedia(pngBytes);
           const delivery = cliProcess(
@@ -839,6 +850,7 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {
 
         if (connected) {
           await callGatewayRpc("channels.start", { channel: "zalouser", accountId: settings.zaloAccount }, 15000, signal);
+          await autoPromoteConnectedZaloSelfToOwner(signal);
           writeGuiZaloStatusCache({ gatewayHealthy: true, linked: true, connected: true, running: true, telegramRunning: true });
         }
         assertCurrent();
@@ -895,6 +907,9 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {
 
     const directFallback = await sendDirectTelegramPhoto(ownerId, image, qrCaption, signal);
     receipt = directFallback.messageId;
+    if (!receipt && directFallback.fatalHint) {
+      throw new Error(directFallback.fatalHint);
+    }
     if (!receipt) {
       const mediaPath = stageOutboundMedia(image);
       const delivery = cliProcess(["message", "send", "--channel", "telegram", "--account", settings.telegramAccount,
@@ -920,6 +935,7 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {
     }
     const outcome = await login.done;
     if (outcome.code === 0) {
+      await autoPromoteConnectedZaloSelfToOwner(signal);
       writeGuiZaloStatusCache({ gatewayHealthy: true, linked: true, connected: true, running: true, telegramRunning: true });
     }
     assertCurrent();

@@ -24,6 +24,10 @@ param(
   [psobject]$CredentialData = $null
 )
 $ErrorActionPreference = 'Stop'
+$env:PYTHONUTF8 = '1'
+$sysPsExe = if ($env:SystemRoot -and (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -PathType Leaf)) {
+  Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+} else { 'powershell' }
 
 function Write-NativeInstallLog([string]$Entry, [string[]]$Secrets = @()) {
   if (-not $env:EMTROLY_INSTALL_LOG_FILE) { return }
@@ -353,13 +357,26 @@ $currentAccountPrincipal = try {
 } catch {
   [Security.Principal.WindowsIdentity]::GetCurrent().Name
 }
+function Test-VolumeSupportsNtfsAcl([string]$TargetPath) {
+  try {
+    $rootDrive = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($TargetPath))
+    if ($rootDrive -and $rootDrive.Length -ge 2 -and $rootDrive[1] -eq ':') {
+      $drvInfo = New-Object System.IO.DriveInfo($rootDrive.Substring(0, 1))
+      if ($drvInfo.DriveFormat -and $drvInfo.DriveFormat -ine 'NTFS' -and $drvInfo.DriveFormat -ine 'ReFS') {
+        return $false
+      }
+    }
+  } catch { }
+  return $true
+}
+$volumeSupportsAcl = Test-VolumeSupportsNtfsAcl -TargetPath $root
 $prevRootAclEap = $ErrorActionPreference
 try {
   $ErrorActionPreference = 'Continue'
-  & icacls $root /inheritance:r /grant:r "${currentAccountPrincipal}:(OI)(CI)(F)" '*S-1-5-18:(OI)(CI)(F)' *> $null
+  & icacls $root /inheritance:r /grant:r "${currentAccountPrincipal}:(OI)(CI)(F)" '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' *> $null
   $rootAclExit = $LASTEXITCODE
 } finally { $ErrorActionPreference = $prevRootAclEap }
-if ($rootAclExit -ne 0) { throw 'Unable to protect the private instance directory.' }
+if ($rootAclExit -ne 0 -and $volumeSupportsAcl) { throw 'Unable to protect the private instance directory.' }
 $runtime = Join-Path $root ('runtime\' + $OpenClawVersion)
 $logsDir = Join-Path $root 'logs'
 $npmCacheDir = Join-Path $root 'npm-cache'
@@ -441,10 +458,10 @@ foreach ($privateFile in @($tokenPath, $secretPath)) {
   $prevFileAclEap = $ErrorActionPreference
   try {
     $ErrorActionPreference = 'Continue'
-    & icacls $privateFile /inheritance:r /grant:r "${currentAccountPrincipal}:(F)" '*S-1-5-18:(F)' *> $null
+    & icacls $privateFile /inheritance:r /grant:r "${currentAccountPrincipal}:(F)" '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' *> $null
     $fileAclExit = $LASTEXITCODE
   } finally { $ErrorActionPreference = $prevFileAclEap }
-  if ($fileAclExit -ne 0) { throw 'Unable to protect customer credential files.' }
+  if ($fileAclExit -ne 0 -and $volumeSupportsAcl) { throw 'Unable to protect customer credential files.' }
 }
 if ($credentials) {
   $additional = @{ extra_secret=$credentials.extra_secret; module_credentials=$credentials.module_credentials } | ConvertTo-Json -Depth 20
@@ -453,12 +470,13 @@ if ($credentials) {
   $prevModAclEap = $ErrorActionPreference
   try {
     $ErrorActionPreference = 'Continue'
-    & icacls $additionalPath /inheritance:r /grant:r "${currentAccountPrincipal}:(F)" '*S-1-5-18:(F)' *> $null
+    & icacls $additionalPath /inheritance:r /grant:r "${currentAccountPrincipal}:(F)" '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' *> $null
     $modAclExit = $LASTEXITCODE
   } finally { $ErrorActionPreference = $prevModAclEap }
-  if ($modAclExit -ne 0) { throw 'Unable to protect module credential file.' }
+  if ($modAclExit -ne 0 -and $volumeSupportsAcl) { throw 'Unable to protect module credential file.' }
 }
-$initialSenderMap = @{ '*'=@{ alsoAllow=@('exec','process','group:fs') } }
+$nonOwnerDenyList = @('group:runtime','group:fs','group:memory','group:ui','group:automation','group:messaging','group:nodes','group:agents','group:plugins','sessions_list','sessions_history','sessions_send','sessions_spawn','sessions_yield','subagents','skill_workshop')
+$initialSenderMap = @{ '*'=@{ deny=$nonOwnerDenyList } }
 foreach ($ownerItem in $owners) {
   $initialSenderMap["id:$ownerItem"] = @{}
   $initialSenderMap["channel:telegram:$ownerItem"] = @{}
@@ -492,19 +510,19 @@ $env:OPENCLAW_WORKSPACE_DIR = $workspace
 $prevCfgAclEap = $ErrorActionPreference
 try {
   $ErrorActionPreference = 'Continue'
-  & icacls $configPath /inheritance:r /grant:r "${currentAccountPrincipal}:(F)" '*S-1-5-18:(F)' *> $null
+  & icacls $configPath /inheritance:r /grant:r "${currentAccountPrincipal}:(F)" '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' *> $null
   $cfgAclExit = $LASTEXITCODE
 } finally { $ErrorActionPreference = $prevCfgAclEap }
-if ($cfgAclExit -ne 0) { throw 'Unable to protect config.' }
+if ($cfgAclExit -ne 0 -and $volumeSupportsAcl) { throw 'Unable to protect config.' }
 Invoke-OpenClaw config validate --json
 if ($LASTEXITCODE -ne 0) { throw 'Generated OpenClaw config is invalid. Check the preceding validator output.' }
 $status = if ($zaloSelected) { 'Đang cài các kỹ năng trợ lý, Zalo và tiện ích QR…' } else { 'Đang cài các kỹ năng trợ lý, tạo ảnh và xử lý tài liệu…' }
 Write-NativeInstallStatus $status
 $managerInstaller = Join-Path $PSScriptRoot 'native\install-module-manager-windows.ps1'
-& powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $managerInstaller -OpenClawRoot $root
+& $sysPsExe -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $managerInstaller -OpenClawRoot $root
 if ($LASTEXITCODE -ne 0) { throw 'Module manager installation failed.' }
 if ($FullBundle) {
-  & powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File (Join-Path $PSScriptRoot 'native\sync-skills.ps1') -OpenClawRoot $root -BundleDir (Join-Path $PSScriptRoot 'native\skills')
+  & $sysPsExe -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File (Join-Path $PSScriptRoot 'native\sync-skills.ps1') -OpenClawRoot $root -BundleDir (Join-Path $PSScriptRoot 'native\skills')
 } else {
   $manager = Join-Path $root 'module-manager.ps1'
   $hadSkipRestart = Test-Path Env:OPENCLAW_SKIP_MODULE_RESTART
@@ -631,7 +649,7 @@ if ($zaloSelected) {
   $prevErrZ = $ErrorActionPreference
   try {
     $ErrorActionPreference = 'Continue'
-    & powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $zaloOnboard -Root $root -TelegramAccount $Name -OwnerId $QrOwnerId -ConfigureScript $zaloConfigure -QrScript $zaloQr -Quick -PreGateway *> $zaloLogFile
+    & $sysPsExe -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $zaloOnboard -Root $root -TelegramAccount $Name -OwnerId $QrOwnerId -ConfigureScript $zaloConfigure -QrScript $zaloQr -Quick -PreGateway *> $zaloLogFile
     $zaloExit = $LASTEXITCODE
   } finally { $ErrorActionPreference = $prevErrZ }
   if ($zaloExit -ne 0) {

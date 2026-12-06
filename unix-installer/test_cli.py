@@ -22,15 +22,17 @@ class TerminalInstallerTests(unittest.TestCase):
         cli.settings.validate(values)
 
     def test_defaults_are_visible_before_full_exec_consent(self):
-        inputs = iter(["", "", "", "-12345", "123456:" + "x" * 30,
+        inputs = iter(["", "", "12345", "-12345", "123456:" + "x" * 30,
                        "test-only-key", "", "DONGY"])
         output = io.StringIO()
         with patch("builtins.input", side_effect=lambda _: next(inputs)), \
                 redirect_stdout(output):
             values = cli.collect()
-        self.assertEqual(values["owner_ids"], cli.DEFAULT_OWNERS)
-        self.assertEqual(values["qr_owner_id"], cli.DEFAULT_OWNERS.split(",")[0])
-        self.assertIn(cli.DEFAULT_OWNERS, output.getvalue())
+        self.assertEqual(values["member"], "member01")
+        self.assertEqual(values["owner_ids"], "12345")
+        self.assertEqual(values["qr_owner_id"], "12345")
+        self.assertEqual(cli.DEFAULT_OWNERS, "")
+        self.assertIn(cli.DEFAULT_BASE_URL, output.getvalue())
         cli.settings.validate(values)
 
     def test_advanced_settings_remain_editable(self):
@@ -67,13 +69,13 @@ class TerminalInstallerTests(unittest.TestCase):
 
     def test_root_or_missing_user_service_fails_before_prompts(self):
         with patch.object(cli.platform, "system", return_value="Linux"), \
-                patch.object(cli.os, "geteuid", return_value=0), \
+                patch.object(cli.os, "geteuid", return_value=0, create=True), \
                 patch.object(cli, "collect") as collect, redirect_stderr(io.StringIO()):
             self.assertEqual(cli.main([]), 1)
         collect.assert_not_called()
 
         with patch.object(cli.platform, "system", return_value="Linux"), \
-                patch.object(cli.os, "geteuid", return_value=1000), \
+                patch.object(cli.os, "geteuid", return_value=1000, create=True), \
                 patch.object(cli.service, "check_linux_user_service", side_effect=RuntimeError()), \
                 redirect_stderr(io.StringIO()):
             self.assertEqual(cli.main(["--check"]), 1)
@@ -122,7 +124,7 @@ class TerminalInstallerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "exec called"):
                 cli.bootstrap_python()
         self.assertEqual(execute.call_args.args[0], str(target))
-        self.assertTrue(execute.call_args.args[2]["PATH"].startswith(str(target.parent) + ":"))
+        self.assertTrue(execute.call_args.args[2]["PATH"].startswith(str(target.parent) + cli.os.pathsep))
 
 
 if __name__ == "__main__":

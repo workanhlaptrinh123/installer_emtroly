@@ -5,7 +5,34 @@ from __future__ import annotations
 
 import argparse
 import copy
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    import msvcrt
+
+    class _WinFcntl:
+        LOCK_SH = 1
+        LOCK_EX = 2
+        LOCK_NB = 4
+        LOCK_UN = 8
+
+        @staticmethod
+        def flock(fd, operation):
+            fileno = fd if isinstance(fd, int) else fd.fileno()
+            os.lseek(fileno, 0, os.SEEK_SET)
+            if operation & 8:
+                try:
+                    msvcrt.locking(fileno, msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+                return
+            mode = msvcrt.LK_NBLCK if (operation & 4) else msvcrt.LK_LOCK
+            try:
+                msvcrt.locking(fileno, mode, 1)
+            except OSError as exc:
+                raise BlockingIOError(str(exc)) from exc
+
+    fcntl = _WinFcntl()
 import hashlib
 import json
 import os
@@ -310,7 +337,8 @@ class Runtime:
                 stream.write(payload)
             metadata = (self.root / "openclaw.json").stat()
             os.chmod(temporary, 0o600)
-            os.chown(temporary, metadata.st_uid, metadata.st_gid)
+            if hasattr(os, "chown"):
+                os.chown(temporary, metadata.st_uid, metadata.st_gid)
             self.run(["config", "validate"], self.runtime_root / temporary.name)
         finally:
             temporary.unlink(missing_ok=True)
@@ -322,7 +350,7 @@ def encode(config):
 
 @contextmanager
 def target_lock(root):
-    descriptor = os.open(root / ".compaction-recovery.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    descriptor = os.open(root / ".compaction-recovery.lock", os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -343,7 +371,8 @@ def atomic_write(path, payload, expected_hash):
             stream.flush()
             os.fsync(stream.fileno())
         os.chmod(temporary, metadata.st_mode & 0o777)
-        os.chown(temporary, metadata.st_uid, metadata.st_gid)
+        if hasattr(os, "chown"):
+            os.chown(temporary, metadata.st_uid, metadata.st_gid)
         if path.is_symlink() or digest(path.read_bytes()) != expected_hash:
             raise GuardError("Config changed concurrently; refusing to overwrite")
         os.replace(temporary, path)
@@ -395,7 +424,7 @@ def apply_target(root, runtime, expected_hash, backup_root=BACKUP_ROOT):
 
 
 def rollback_target(root, runtime, backup):
-    if backup.is_symlink() or backup.stat().st_mode & 0o077 or backup.stat().st_uid != os.geteuid():
+    if backup.is_symlink() or (os.name != "nt" and (backup.stat().st_mode & 0o077 or backup.stat().st_uid != os.geteuid())):
         raise GuardError("Backup must be a private directory owned by the current user")
     manifest_path, original_path = backup / "manifest.json", backup / "openclaw.json"
     if manifest_path.is_symlink() or original_path.is_symlink():

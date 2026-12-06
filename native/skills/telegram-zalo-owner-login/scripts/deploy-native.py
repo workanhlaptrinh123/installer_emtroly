@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 
@@ -81,6 +82,29 @@ def selected_settings(config, root, home, node, cli_entry, telegram_account, zal
             "cliCommand": str(node), "cliPrefix": [str(cli_entry)]}
 
 
+def _is_link_or_junction(path):
+    if path.is_symlink():
+        return True
+    if not path.exists():
+        return False
+    try:
+        st = os.lstat(path)
+        attrs = getattr(st, "st_file_attributes", 0)
+        if not (attrs & 0x400):
+            return False
+        tag = getattr(st, "st_reparse_tag", 0)
+        if tag:
+            if (tag & 0xF000FFFF) == 0x9000001A:
+                return False
+            return tag in (
+                getattr(stat, "IO_REPARSE_TAG_SYMLINK", 0xA000000C),
+                getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003),
+            )
+        return True
+    except OSError:
+        return True
+
+
 def has_reparse_point(path, stop_at=None):
     current = Path(path)
     stop_resolved = None
@@ -90,20 +114,14 @@ def has_reparse_point(path, stop_at=None):
         except OSError:
             stop_resolved = None
     while True:
-        if current.is_symlink():
-            return True
-        if current.exists():
-            try:
-                if getattr(os.lstat(current), "st_file_attributes", 0) & 0x400:
-                    return True
-            except OSError:
-                return True
         if stop_resolved is not None and current.exists():
             try:
                 if current.resolve() == stop_resolved:
                     break
             except OSError:
                 pass
+        if _is_link_or_junction(current):
+            return True
         parent = current.parent
         if parent == current:
             break
@@ -128,9 +146,8 @@ def main():
     for item in raw_items:
         if not item.is_absolute() or item.is_symlink() or not item.exists():
             raise ValueError("Require existing absolute, non-symlink paths")
-    if (has_reparse_point(args.home, stop_at=args.home.parent)
-            or has_reparse_point(args.root, stop_at=args.home)
-            or has_reparse_point(args.node, stop_at=args.node.parent)
+    if (has_reparse_point(args.root, stop_at=args.home)
+            or _is_link_or_junction(args.node)
             or has_reparse_point(args.cli_entry, stop_at=args.root)):
         raise ValueError("Require existing absolute, non-symlink paths")
     root, home, node, cli_entry = (item.resolve() for item in raw_items)
@@ -152,14 +169,14 @@ def main():
 
     def run(arguments):
         result = subprocess.run([str(node), str(cli_entry), *arguments], env=environment,
-                                capture_output=True, text=True, timeout=120)
+                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
         if result.returncode:
             raise RuntimeError("Native QR plugin CLI step failed; existing secrets must not be printed")
         return result.stdout
 
     def run_doctor():
         result = subprocess.run([str(node), str(cli_entry), "plugins", "doctor", "--json"], env=environment,
-                                capture_output=True, text=True, timeout=120)
+                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
         if result.returncode == 0:
             return
         try:
@@ -179,10 +196,10 @@ def main():
     supported_core_version(run(["--version"]))
     expected_package = package_metadata(PLUGIN_ID)
     if args.ensure and (plugin / "settings.json").is_file() and (plugin / "index.mjs").is_file():
-        matching = json.loads((plugin / "settings.json").read_text()) == settings
+        matching = json.loads((plugin / "settings.json").read_text(encoding="utf-8-sig")) == settings
         matching = matching and (plugin / "index.mjs").read_bytes() == (SKILL_ROOT / "assets/index.mjs").read_bytes()
         matching = matching and (plugin / "package.json").is_file()
-        matching = matching and json.loads((plugin / "package.json").read_text()) == expected_package
+        matching = matching and json.loads((plugin / "package.json").read_text(encoding="utf-8-sig")) == expected_package
         if matching and config.get("plugins", {}).get("entries", {}).get(PLUGIN_ID, {}).get("enabled"):
             sync_workspace_guidance(root)
             validate_loaded_plugin(run, PLUGIN_ID)
@@ -193,9 +210,9 @@ def main():
         print("native_owner_qr=ready_no_changes")
         return
     if args.check:
-        if json.loads((plugin / "package.json").read_text()) != expected_package:
+        if json.loads((plugin / "package.json").read_text(encoding="utf-8-sig")) != expected_package:
             raise ValueError("Native QR package compatibility metadata is outdated")
-        if json.loads((plugin / "settings.json").read_text()) != settings:
+        if json.loads((plugin / "settings.json").read_text(encoding="utf-8-sig")) != settings:
             raise ValueError("Native QR settings do not match the selected instance")
         if (plugin / "index.mjs").read_bytes() != (SKILL_ROOT / "assets/index.mjs").read_bytes():
             raise ValueError("Native QR asset differs from manifest")

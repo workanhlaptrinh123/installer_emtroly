@@ -382,6 +382,16 @@ def _free_stale_port_listener(port: int) -> None:
                     pid = int(parts[-1])
                     if pid > 4 and pid != os.getpid():
                         subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
+        elif sys.platform == "darwin":
+            import signal
+            res = subprocess.run(["lsof", "-ti", f"tcp:{port}"], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
+            for tok in (res.stdout or "").split():
+                try:
+                    pid = int(tok)
+                    if pid > 1 and pid != os.getpid():
+                        os.kill(pid, signal.SIGTERM)
+                except (ValueError, OSError):
+                    pass
         else:
             subprocess.run(["fuser", "-k", f"{port}/tcp"], capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
     except Exception:

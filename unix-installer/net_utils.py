@@ -75,7 +75,35 @@ def _is_transient_error(exc: BaseException) -> bool:
     )
 
 
-def urlopen_with_retry(request_or_url, *, timeout: int = 60, retries: int | None = None, backoff: float | None = None, opener=None):
+def ensure_process_ssl_ca_env(candidates=SYSTEM_CA_BUNDLES) -> None:
+    if os.environ.get("SSL_CERT_FILE", "").strip():
+        return
+    try:
+        verify_paths = ssl.get_default_verify_paths()
+        has_default_ca = bool(
+            (verify_paths.cafile and Path(verify_paths.cafile).is_file())
+            or (verify_paths.capath and Path(verify_paths.capath).is_dir())
+        )
+        if not has_default_ca:
+            fallback_ca = find_system_ca_bundle(candidates)
+            if fallback_ca:
+                os.environ["SSL_CERT_FILE"] = fallback_ca
+    except Exception:
+        pass
+
+
+ensure_process_ssl_ca_env()
+
+
+def urlopen_with_retry(
+    request_or_url,
+    *,
+    timeout: int = 60,
+    retries: int | None = None,
+    backoff: float | None = None,
+    opener=None,
+    handlers: tuple = (),
+):
     if retries is None:
         env_retries = os.environ.get("EMTROLY_DOWNLOAD_RETRIES", "").strip()
         retries = int(env_retries) if env_retries.isdigit() and 1 <= int(env_retries) <= 5 else 3
@@ -91,15 +119,25 @@ def urlopen_with_retry(request_or_url, *, timeout: int = 60, retries: int | None
     for attempt in range(1, max(1, retries) + 1):
         try:
             if opener is not None:
+                if use_custom_ssl and handlers:
+                    ssl_opener = urllib.request.build_opener(
+                        *handlers, urllib.request.HTTPSHandler(context=build_ssl_context())
+                    )
+                    return ssl_opener.open(request_or_url, timeout=timeout)
                 return opener.open(request_or_url, timeout=timeout)
             if use_custom_ssl:
                 return urllib.request.urlopen(request_or_url, timeout=timeout, context=build_ssl_context())
             return urllib.request.urlopen(request_or_url, timeout=timeout)
         except Exception as exc:
             last_error = exc
-            if opener is None and not use_custom_ssl and _is_ssl_cert_error(exc) and find_system_ca_bundle():
+            if (opener is None or handlers) and not use_custom_ssl and _is_ssl_cert_error(exc) and find_system_ca_bundle():
                 use_custom_ssl = True
                 try:
+                    if opener is not None and handlers:
+                        ssl_opener = urllib.request.build_opener(
+                            *handlers, urllib.request.HTTPSHandler(context=build_ssl_context())
+                        )
+                        return ssl_opener.open(request_or_url, timeout=timeout)
                     return urllib.request.urlopen(request_or_url, timeout=timeout, context=build_ssl_context())
                 except Exception as ssl_exc:
                     last_error = ssl_exc

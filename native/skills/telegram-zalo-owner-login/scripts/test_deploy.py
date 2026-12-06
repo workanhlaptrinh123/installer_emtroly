@@ -29,7 +29,7 @@ class CompatibilityTests(unittest.TestCase):
             with self.subTest(plugin_id=plugin_id):
                 package = deploy.package_metadata(plugin_id)
                 self.assertEqual(package["name"], plugin_id)
-                self.assertEqual(package["version"], "1.3.0")
+                self.assertEqual(package["version"], deploy.PLUGIN_VERSION)
                 self.assertEqual(package["openclaw"]["extensions"], ["./index.mjs"])
                 self.assertEqual(package["openclaw"]["compat"], {
                     "pluginApi": ">=2026.9.9 <=2026.12.1", "minGatewayVersion": "2026.9.9"})
@@ -57,7 +57,7 @@ class DeploymentChecks(unittest.TestCase):
 
     def save(self, destination, value):
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(json.dumps(value))
+        destination.write_text(json.dumps(value), encoding="utf-8")
 
     def execute(self, arguments, log_path=None, timeout=120):
         if arguments[:2] == ["docker", "inspect"]:
@@ -93,8 +93,8 @@ class DeploymentChecks(unittest.TestCase):
         (directory / "index.mjs").write_bytes((deploy.SKILL_ROOT / "assets" / "index.mjs").read_bytes())
         skill = self.workspace / "skills" / deploy.PLUGIN_ID / "SKILL.md"
         skill.parent.mkdir(parents=True)
-        skill.write_text((deploy.SKILL_ROOT / "references" / "runtime-SKILL.md").read_text())
-        (self.workspace / "AGENTS.md").write_text(deploy.START_MARKER + "\n" + deploy.END_MARKER)
+        skill.write_text((deploy.SKILL_ROOT / "references" / "runtime-SKILL.md").read_text(encoding="utf-8"), encoding="utf-8")
+        (self.workspace / "AGENTS.md").write_text(deploy.START_MARKER + "\n" + deploy.END_MARKER, encoding="utf-8")
         return directory
 
     def test_dry_run_supports_both_releases_without_writes(self):

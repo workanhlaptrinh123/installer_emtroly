@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 
-const settings = JSON.parse(readFileSync(new URL("./settings.json", import.meta.url), "utf8"));
+const settings = JSON.parse(readFileSync(new URL("./settings.json", import.meta.url), "utf8").replace(/^\uFEFF/, ""));
 const stateRoot = settings.runtimeRoot;
 let loginActive = false;
 
@@ -88,7 +88,7 @@ export function zaloOwners(config) {
 }
 
 function currentConfig() {
-  return JSON.parse(readFileSync(path.join(stateRoot, "openclaw.json"), "utf8"));
+  return JSON.parse(readFileSync(path.join(stateRoot, "openclaw.json"), "utf8").replace(/^\uFEFF/, ""));
 }
 
 function isDirectChannelContext(context, sender, channelName = "telegram", expectedAccount = settings.telegramAccount) {
@@ -254,9 +254,17 @@ function readLocalTelegramToken() {
   }
   try {
     const cfg = currentConfig();
-    const accTok = cfg?.channels?.telegram?.accounts?.[settings.telegramAccount]?.botToken
-      ?? cfg?.channels?.telegram?.botToken;
+    const accObj = cfg?.channels?.telegram?.accounts?.[settings.telegramAccount] ?? cfg?.channels?.telegram;
+    const accTok = accObj?.botToken ?? cfg?.channels?.telegram?.botToken;
     if (typeof accTok === "string" && accTok.trim() && !accTok.includes("${")) return accTok.trim();
+    const tokFileRaw = accObj?.tokenFile ?? cfg?.channels?.telegram?.tokenFile;
+    if (typeof tokFileRaw === "string" && tokFileRaw.trim()) {
+      const cand = path.isAbsolute(tokFileRaw.trim()) ? tokFileRaw.trim() : path.join(stateRoot, tokFileRaw.trim());
+      if (existsSync(cand)) {
+        const tfVal = readFileSync(cand, "utf8").trim();
+        if (tfVal) return tfVal;
+      }
+    }
   } catch { }
   return "";
 }
@@ -487,7 +495,9 @@ export function applyFiveLayerOwnersToConfig(rawCfg, { addTelegramIds = [], addZ
   const senderMap = (agentTools.toolsBySender && typeof agentTools.toolsBySender === "object")
     ? { ...agentTools.toolsBySender }
     : {};
-  senderMap["*"] ??= { deny: NON_OWNER_DENY };
+  if (!senderMap["*"] || typeof senderMap["*"] !== "object" || Array.isArray(senderMap["*"].alsoAllow)) {
+    senderMap["*"] = { deny: NON_OWNER_DENY };
+  }
   for (const id of tgList) {
     senderMap[`id:${id}`] = {};
     senderMap[`channel:telegram:${id}`] = {};
@@ -779,6 +789,9 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {
         const directRes = await sendDirectTelegramPhoto(ownerId, pngBytes, qrCaption, signal);
         receipt = directRes.messageId;
         if (!receipt) {
+          if (directRes.fatalHint) {
+            throw new Error(directRes.fatalHint);
+          }
           const mediaPath = stageOutboundMedia(pngBytes);
           const delivery = cliProcess(
             ["message", "send", "--channel", "telegram", "--account", settings.telegramAccount, "--target", ownerId, "--media", mediaPath, "--message", qrCaption, "--json"],
@@ -839,6 +852,7 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {
 
         if (connected) {
           await callGatewayRpc("channels.start", { channel: "zalouser", accountId: settings.zaloAccount }, 15000, signal);
+          await autoPromoteConnectedZaloSelfToOwner(signal);
           writeGuiZaloStatusCache({ gatewayHealthy: true, linked: true, connected: true, running: true, telegramRunning: true });
         }
         assertCurrent();
@@ -896,6 +910,9 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {
     const directFallback = await sendDirectTelegramPhoto(ownerId, image, qrCaption, signal);
     receipt = directFallback.messageId;
     if (!receipt) {
+      if (directFallback.fatalHint) {
+        throw new Error(directFallback.fatalHint);
+      }
       const mediaPath = stageOutboundMedia(image);
       const delivery = cliProcess(["message", "send", "--channel", "telegram", "--account", settings.telegramAccount,
         "--target", ownerId, "--media", mediaPath, "--message", qrCaption, "--json"],
@@ -920,6 +937,10 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {
     }
     const outcome = await login.done;
     if (outcome.code === 0) {
+      if (useGatewayRpcFastPath) {
+        await callGatewayRpc("channels.start", { channel: "zalouser", accountId: settings.zaloAccount }, 15000, signal).catch(() => null);
+      }
+      await autoPromoteConnectedZaloSelfToOwner(signal);
       writeGuiZaloStatusCache({ gatewayHealthy: true, linked: true, connected: true, running: true, telegramRunning: true });
     }
     assertCurrent();
@@ -935,7 +956,7 @@ export async function loginAndSendQr(ownerId, assertCurrent, signal, options = {
       status: outcome.code === 0 ? "login_completed" : "qr_sent_not_logged_in",
       telegramMessageId: receipt,
       message: outcome.code === 0
-        ? "✅ Đăng nhập Zalo cá nhân thành công! Em Trợ Lý đã kết nối Zalo và sẵn sàng hoạt động."
+        ? "✅ Đăng nhập Zalo cá nhân thành công! Kênh Zalo đang bật chế độ: Chat riêng (DM) = Pairing (cần xác thực ID / duyệt mã bằng /zalopair <MÃ>), Group = Open (bất kỳ nhóm nào tag @tên thì trả lời)."
         : "Đã gửi ảnh QR có biên nhận, nhưng chưa xác minh đăng nhập; QR có thể hết hạn hoặc chưa được xác nhận.",
     };
   } catch (error) {

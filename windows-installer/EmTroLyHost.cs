@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Management.Automation;
 using System.Management.Automation.Runspaces;
@@ -57,6 +57,9 @@ public static class Program {
         for (int i = 0; i < args.Length; i++) {
             if (string.Equals(args[i], "-PayloadRoot", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length) {
                 root = args[++i];
+                if (root.Length > 3) {
+                    root = root.TrimEnd('\\', '/');
+                }
                 wizard = Path.Combine(root, "windows-installer", "wizard.ps1");
             } else if (string.Equals(args[i], "-CodexMode", StringComparison.OrdinalIgnoreCase)) {
                 codexMode = true;

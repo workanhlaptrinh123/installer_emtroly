@@ -21,7 +21,7 @@ END_MARKER = "<!-- telegram-zalo-owner-login:end -->"
 
 
 def supported_core_version(output):
-    match = re.fullmatch(r"(?:OpenClaw )?(\d{4}\.\d+\.\d+)(?: \([0-9a-f]+\))?", output.strip())
+    match = re.fullmatch(r"(?:OpenClaw )?(\d{4}\.\d+\.\d+)(?: \([^\r\n]+\))?", output.strip())
     if not match or match.group(1) not in SUPPORTED_CORE_VERSIONS:
         supported = ", ".join(SUPPORTED_CORE_VERSIONS)
         raise RuntimeError(f"Only tested OpenClaw releases {supported} are supported; validate SDK/CLI before porting.")
@@ -37,9 +37,9 @@ def package_metadata(plugin_id):
 
 
 def execute(arguments, log_path=None, timeout=120):
-    result = subprocess.run(arguments, capture_output=True, text=True, timeout=timeout)
+    result = subprocess.run(arguments, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     if log_path:
-        log_path.write_text(result.stdout + result.stderr)
+        log_path.write_text(result.stdout + result.stderr, encoding="utf-8")
         log_path.chmod(0o600)
     if result.returncode:
         raise RuntimeError(f"Command failed (exit {result.returncode}); inspect the private deployment log.")
@@ -50,7 +50,7 @@ def atomic_write(destination, content):
     destination.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(dir=destination.parent, prefix=".owner-login-")
     try:
-        with os.fdopen(descriptor, "w") as handle:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             handle.write(content)
         os.chmod(temporary, 0o600)
         os.replace(temporary, destination)
@@ -88,7 +88,7 @@ def cli_json(output, key):
 
 def validate_runtime(base, backup=None):
     validated = execute(base + ["openclaw", "config", "validate", "--json"], backup / "validate.log" if backup else None)
-    doctor = subprocess.run(base + ["openclaw", "plugins", "doctor", "--json"], capture_output=True, text=True, timeout=120)
+    doctor = subprocess.run(base + ["openclaw", "plugins", "doctor", "--json"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     if backup:
         atomic_write(backup / "doctor.log", doctor.stdout + doctor.stderr)
     if cli_json(validated, "valid").get("valid") is not True:
@@ -225,17 +225,17 @@ def main():
     runtime_skill = workspace / "skills" / PLUGIN_ID / "SKILL.md"
     instructions = workspace / "AGENTS.md"
     if args.check:
-        deployed_package = json.loads((plugin_directory / "package.json").read_text())
+        deployed_package = json.loads((plugin_directory / "package.json").read_text(encoding="utf-8-sig"))
         expected_package = package_metadata(plugin_id)
         if any(deployed_package.get(key) != expected_package[key] for key in ["name", "version", "openclaw"]):
             raise RuntimeError("Deployed package version or compatibility metadata is outdated; review --dry-run before --apply.")
-        if json.loads((plugin_directory / "settings.json").read_text()) != settings:
+        if json.loads((plugin_directory / "settings.json").read_text(encoding="utf-8-sig")) != settings:
             raise RuntimeError("Deployed settings differ from the selected runtime.")
         if (plugin_directory / "index.mjs").read_bytes() != (SKILL_ROOT / "assets" / "index.mjs").read_bytes():
             raise RuntimeError("Deployed plugin differs from skill asset.")
         if not config.get("plugins", {}).get("entries", {}).get(plugin_id, {}).get("enabled"):
             raise RuntimeError("Plugin not enabled.")
-        if not runtime_skill.is_file() or START_MARKER not in instructions.read_text():
+        if not runtime_skill.is_file() or START_MARKER not in instructions.read_text(encoding="utf-8"):
             raise RuntimeError("Runtime skill or managed guidance missing.")
         validate_runtime(base)
         validate_loaded_plugin(lambda arguments: execute(base + ["openclaw", *arguments]), plugin_id)
@@ -258,7 +258,7 @@ def main():
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         originals = {}
         for destination in affected:
-            originals[destination] = destination.read_text() if destination.is_file() else None
+            originals[destination] = destination.read_text(encoding="utf-8") if destination.is_file() else None
             if destination.is_file():
                 saved = backup / destination.relative_to(root)
                 saved.parent.mkdir(parents=True, exist_ok=True)
@@ -275,7 +275,7 @@ def main():
             if state.is_file():
                 snapshot_database(state, backup / "state-before.sqlite")
             write_json(plugin_directory / "settings.json", settings)
-            atomic_write(plugin_directory / "index.mjs", (SKILL_ROOT / "assets" / "index.mjs").read_text())
+            atomic_write(plugin_directory / "index.mjs", (SKILL_ROOT / "assets" / "index.mjs").read_text(encoding="utf-8"))
             write_json(plugin_directory / "package.json", package_metadata(plugin_id))
             write_json(plugin_directory / "openclaw.plugin.json", {"id": plugin_id, "name": "Telegram Owner Zalo QR Login",
                 "description": "Private Zalo QR login and 5-layer co-owner access for every configured owner.", "categories": ["other"],
@@ -287,7 +287,7 @@ def main():
                 ],
                 "activation": {"onStartup": True}, "contracts": {"tools": ["telegram_zalo_login_qr", "emtroly_owner_grant"]},
                 "configSchema": {"type": "object", "additionalProperties": False, "properties": {}}})
-            atomic_write(runtime_skill, (SKILL_ROOT / "references" / "runtime-SKILL.md").read_text())
+            atomic_write(runtime_skill, (SKILL_ROOT / "references" / "runtime-SKILL.md").read_text(encoding="utf-8"))
             managed = START_MARKER + "\n## Telegram Zalo Owner QR Login & Cross-Channel Full Owner Access\n\n" + (
                 "This section supersedes earlier owner-specific QR instructions. Every verified Owner / Co-owner (both Telegram and Zalo Personal) has full 5-layer authority (`ownerAllowFrom`, `allowFrom`, `toolsBySender`, `elevated`, `approvals`). "
                 "Zalo Personal (`zalouser`) runs with `dmPolicy: \"pairing\"` (private DM with Zalo bot requires ID verification via pairing code `/zalopair <CODE>` or `openclaw pairing approve --notify zalouser <CODE>`) and `groupPolicy: \"open\"` with `groups[\"*\"].requireMention = true` (open to any Zalo group, replying whenever someone tags/mentions the bot). "

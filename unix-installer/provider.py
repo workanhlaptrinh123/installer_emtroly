@@ -12,7 +12,7 @@ def verify(base_url, api_key, model):
                                      headers={"Authorization": "Bearer " + api_key})
     try:
         opener = urllib.request.build_opener(_NoRedirect())
-        with net_utils.urlopen_with_retry(request, timeout=45, opener=opener) as response:
+        with net_utils.urlopen_with_retry(request, timeout=45, opener=opener, handlers=(_NoRedirect(),)) as response:
             document = json.loads(response.read(4 * 1024 * 1024))
     except Exception:
         raise RuntimeError("Provider model check failed; verify URL, key and connection") from None

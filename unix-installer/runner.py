@@ -447,6 +447,9 @@ def upgrade_openclaw_runtime(root: Path, home: Path, source: Path, progress=lamb
     import subprocess
     from python_exec import command as python_command
 
+    root = Path(root).resolve()
+    home = Path(home).resolve()
+    source = Path(source).resolve()
     ver_info = get_openclaw_version_info(root, source, home=home)
     if ver_info.get("is_higher"):
         progress(

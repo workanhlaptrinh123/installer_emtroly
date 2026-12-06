@@ -273,6 +273,57 @@ def _stage_user_image(src_img: Path, out_jpg: Path, aspect: str) -> bool:
         return False
 
 
+def _probe_clip_duration(src_clip: Path) -> float:
+    res = subprocess.run(
+        [
+            find_media_bin("ffprobe"), "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            str(src_clip),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        stdin=subprocess.DEVNULL,
+    )
+    try:
+        return max(0.0, float((res.stdout or "").strip()))
+    except ValueError:
+        return 0.0
+
+
+def _stage_user_video_segment(
+    src_clip: Path,
+    out_mp4: Path,
+    aspect: str,
+    duration_sec: float,
+    start_sec: float = 0.0,
+) -> bool:
+    if not src_clip.is_file():
+        return False
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    w, h = (1080, 1920) if aspect == "9:16" else ((1080, 1080) if aspect == "1:1" else (1920, 1080))
+    clip_len = max(2.5, min(18.0, float(duration_sec) + 1.2))
+    vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30"
+    cmd = [
+        find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
+        "-stream_loop", "-1",
+    ]
+    if start_sec > 0.05:
+        cmd.extend(["-ss", f"{start_sec:.2f}"])
+    cmd.extend([
+        "-i", str(src_clip),
+        "-t", f"{clip_len:.2f}",
+        "-vf", vf,
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-pix_fmt", "yuv420p", "-r", "30", "-g", "30", "-keyint_min", "30",
+        "-movflags", "+faststart", "-an",
+        str(out_mp4),
+    ])
+    res = subprocess.run(cmd, capture_output=True, timeout=90, stdin=subprocess.DEVNULL)
+    return res.returncode == 0 and out_mp4.is_file() and out_mp4.stat().st_size > 12_000
+
+
 def harvest_scene_visuals(
     scenes: list[dict[str, Any]],
     scene_durations: list[float],
@@ -281,21 +332,51 @@ def harvest_scene_visuals(
     ai_cfg: dict[str, str] | None,
     env_vars: dict[str, str],
     user_images: list[Path] | None = None,
+    user_clips: list[Path] | None = None,
 ) -> list[dict[str, Any]]:
-    """Harvest B-Roll MP4s, User Photos, and/or AI Scene Images across scenes in parallel."""
+    """Harvest User B-Roll Clips, User Photos, Stock B-Roll MP4s, and/or AI Scene Images across scenes in parallel."""
     public_dir.mkdir(parents=True, exist_ok=True)
     used_ids: set[str] = set()
     has_stock_keys = bool((env_vars.get("PEXELS_API_KEY") or "").strip() or (env_vars.get("PIXABAY_API_KEY") or "").strip())
 
-    # Stage any user-supplied photos first so real personal/product photos take top priority!
+    valid_user_clips = [Path(c) for c in (user_clips or []) if Path(c).is_file()]
+    clip_durations = [_probe_clip_duration(c) for c in valid_user_clips]
+
+    # Stage any user-supplied photos
     staged_user_photos: list[str] = []
     for u_idx, u_path in enumerate(user_images or [], 1):
         fname = f"user_photo_{u_idx}.jpg"
         if _stage_user_image(Path(u_path), public_dir / fname, aspect):
             staged_user_photos.append(fname)
 
+    pinned_video_by_scene: dict[int, str] = {}
     pinned_photo_by_scene: dict[int, str] = {}
-    if staged_user_photos and scenes:
+
+    if valid_user_clips and scenes:
+        # Slice sequential real-footage segments across Studio Pro scenes so the user's attached video leads the visual story
+        optional_photo_slot = 1 if (staged_user_photos and len(scenes) >= 4) else -1
+        if optional_photo_slot >= 0:
+            pinned_photo_by_scene[optional_photo_slot] = staged_user_photos[0]
+
+        clip_scene_indices = [i for i in range(len(scenes)) if i not in pinned_photo_by_scene]
+        n_assign = max(1, len(clip_scene_indices))
+        for order_idx, sc_idx in enumerate(clip_scene_indices):
+            c_i = order_idx % len(valid_user_clips)
+            src_clip = valid_user_clips[c_i]
+            src_dur = clip_durations[c_i]
+            sc_dur = scene_durations[sc_idx] if sc_idx < len(scene_durations) else 4.0
+            start_offset = 0.0
+            if len(valid_user_clips) == 1 and src_dur > sc_dur + 1.0 and n_assign > 1:
+                usable_span = max(0.0, src_dur - min(src_dur * 0.35, sc_dur))
+                start_offset = round((order_idx / float(n_assign)) * usable_span, 2)
+            elif len(valid_user_clips) > 1 and order_idx >= len(valid_user_clips) and src_dur > sc_dur + 1.5:
+                start_offset = round((src_dur * 0.45) % max(0.5, src_dur - 1.0), 2)
+
+            v_fname = f"user_broll_{sc_idx + 1}.mp4"
+            if _stage_user_video_segment(src_clip, public_dir / v_fname, aspect, sc_dur, start_sec=start_offset):
+                pinned_video_by_scene[sc_idx] = v_fname
+
+    elif staged_user_photos and scenes:
         if len(staged_user_photos) == 1:
             pinned_photo_by_scene[0] = staged_user_photos[0]
             if len(scenes) >= 3:
@@ -314,7 +395,7 @@ def harvest_scene_visuals(
     ai_used = 0
 
     for idx, sc in enumerate(scenes):
-        if idx in pinned_photo_by_scene:
+        if idx in pinned_video_by_scene or idx in pinned_photo_by_scene:
             continue
         dur = scene_durations[idx] if idx < len(scene_durations) else 4.0
         archetype = str(sc.get("kind") or "split_showcase")
@@ -367,6 +448,11 @@ def harvest_scene_visuals(
         return idx, "none", ""
 
     enriched = [dict(s) for s in scenes]
+    for v_idx, v_fname in pinned_video_by_scene.items():
+        enriched[v_idx].pop("imageFile", None)
+        enriched[v_idx].pop("imageDataUrl", None)
+        enriched[v_idx]["videoFile"] = v_fname
+
     for p_idx, p_fname in pinned_photo_by_scene.items():
         enriched[p_idx].pop("videoFile", None)
         enriched[p_idx]["imageFile"] = p_fname

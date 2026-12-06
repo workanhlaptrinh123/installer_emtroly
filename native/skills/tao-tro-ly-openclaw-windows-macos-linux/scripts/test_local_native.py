@@ -298,6 +298,32 @@ class WindowsCliTests(unittest.TestCase):
         self.assertEqual(list(outside.iterdir()), [])
         self.registry.SetValueEx.assert_not_called()
 
+    def test_nvm_junction_parent_and_onedrive_reparse_allowed_and_python3_shim_created(self):
+        fake_py_dir = self.localappdata / "MemberInstaller" / "dependencies" / "python312"
+        fake_py_dir.mkdir(parents=True, exist_ok=True)
+        fake_py_exe = fake_py_dir / "python.exe"
+        fake_py_exe.write_text("stub-python", encoding="utf-8")
+
+        nvm_parent = self.home / "nvm-nodejs-junction"
+        nvm_parent.mkdir(parents=True, exist_ok=True)
+        nvm_node = nvm_parent / "node.exe"
+        nvm_node.write_text("stub-node", encoding="utf-8")
+
+        orig_is_link = install_windows_cli._is_link_or_junction
+
+        def fake_is_link(path: Path) -> bool:
+            # Simulate nvm-windows junction on node's parent AND OS profile junction on self.home
+            if path == nvm_parent or path == self.home:
+                return True
+            return orig_is_link(path)
+
+        with patch.object(install_windows_cli, "_is_link_or_junction", side_effect=fake_is_link):
+            result = install_windows_cli.install(self.state, self.home, nvm_node, self.entry, 23456)
+        self.assertTrue(Path(result["cli_path"]).is_file())
+        py3_shim = Path(result["user_bin"]) / "python3.cmd"
+        self.assertTrue(py3_shim.is_file())
+        self.assertIn("python.exe", py3_shim.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -227,22 +227,36 @@ def resolve_target_runtime(raw_editor: Path | None = None, explicit_runtime: Pat
 
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
-    with path.open("rb") as f:
+    with open(_win_fs_path(path), "rb") as f:
         while chunk := f.read(4 * 1024 * 1024):
             h.update(chunk)
     return h.hexdigest().lower()
 
 
+def _win_fs_path(path: Path) -> str:
+    resolved = str(path.resolve())
+    if os.name != "nt" or resolved.startswith("\\\\?\\"):
+        return resolved
+    if resolved.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + resolved[2:]
+    return "\\\\?\\" + resolved
+
+
 def _find_base_python312() -> str:
     _prepend_toolchain_path()
-    candidates: list[Path] = []
+    preferred: list[Path] = []
+    fallback_313: list[Path] = []
     local_app = os.environ.get("LOCALAPPDATA", "").strip()
     if os.name == "nt" and local_app:
         dep_base = Path(local_app) / "MemberInstaller" / "dependencies"
-        candidates.extend([
+        preferred.extend([
             dep_base / "python312" / "python.exe",
             Path(local_app) / "Programs" / "Python" / "Python312" / "python.exe",
             Path(r"C:\Program Files\Python312\python.exe"),
+            Path(local_app) / "Programs" / "Python" / "Python311" / "python.exe",
+            Path(r"C:\Program Files\Python311\python.exe"),
+        ])
+        fallback_313.extend([
             dep_base / "python313" / "python.exe",
             Path(local_app) / "Programs" / "Python" / "Python313" / "python.exe",
         ])
@@ -250,13 +264,47 @@ def _find_base_python312() -> str:
         unix_dep = Path.home() / ".local" / "share" / "installer_emtroly" / "dependencies"
         if unix_dep.is_dir():
             for d in sorted(unix_dep.glob("python*"), reverse=True):
-                candidates.extend([d / "bin" / "python3.12", d / "bin" / "python3"])
+                preferred.extend([d / "bin" / "python3.12", d / "bin" / "python3.11"])
+                fallback_313.append(d / "bin" / "python3")
 
-    for cand in candidates:
+    for cand in preferred:
         if cand.is_file() and "windowsapps" not in str(cand).lower():
             try:
                 r = subprocess.run(
-                    [str(cand), "-c", "import sys, venv; sys.exit(0 if sys.version_info >= (3, 11) else 1)"],
+                    [str(cand), "-c", "import struct, sys, venv; sys.exit(0 if struct.calcsize('P') == 8 and (3, 11) <= sys.version_info < (3, 13) else 1)"],
+                    capture_output=True,
+                    timeout=15,
+                    stdin=subprocess.DEVNULL,
+                )
+                if r.returncode == 0:
+                    return str(cand)
+            except (OSError, subprocess.SubprocessError):
+                continue
+
+    probe_preferred: list[list[str]] = []
+    if os.name == "nt":
+        probe_preferred.extend([
+            ["py", "-3.12", "-c", "import struct, sys, venv; assert struct.calcsize('P') == 8; print(sys.executable)"],
+            ["py", "-3.11", "-c", "import struct, sys, venv; assert struct.calcsize('P') == 8; print(sys.executable)"],
+        ])
+    probe_preferred.extend([
+        ["python3.12", "-c", "import struct, sys, venv; assert struct.calcsize('P') == 8; print(sys.executable)"],
+        ["python3.11", "-c", "import struct, sys, venv; assert struct.calcsize('P') == 8; print(sys.executable)"],
+    ])
+    for cmd in probe_preferred:
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+            exe = r.stdout.strip()
+            if r.returncode == 0 and exe and "windowsapps" not in exe.lower() and Path(exe).is_file():
+                return exe
+        except (OSError, subprocess.SubprocessError):
+            continue
+
+    for cand in fallback_313:
+        if cand.is_file() and "windowsapps" not in str(cand).lower():
+            try:
+                r = subprocess.run(
+                    [str(cand), "-c", "import struct, sys, venv; sys.exit(0 if struct.calcsize('P') == 8 and sys.version_info >= (3, 11) else 1)"],
                     capture_output=True,
                     timeout=15,
                     stdin=subprocess.DEVNULL,
@@ -268,14 +316,8 @@ def _find_base_python312() -> str:
 
     probe_cmds: list[list[str]] = []
     if os.name == "nt":
-        probe_cmds.extend([
-            ["py", "-3.12", "-c", "import sys, venv; print(sys.executable)"],
-            ["py", "-3", "-c", "import sys, venv; assert sys.version_info >= (3, 11); print(sys.executable)"],
-        ])
-    probe_cmds.extend([
-        ["python3.12", "-c", "import sys, venv; print(sys.executable)"],
-        ["python3", "-c", "import sys, venv; assert sys.version_info >= (3, 11); print(sys.executable)"],
-    ])
+        probe_cmds.append(["py", "-3", "-c", "import struct, sys, venv; assert struct.calcsize('P') == 8 and sys.version_info >= (3, 11); print(sys.executable)"])
+    probe_cmds.append(["python3", "-c", "import struct, sys, venv; assert struct.calcsize('P') == 8 and sys.version_info >= (3, 11); print(sys.executable)"])
     for cmd in probe_cmds:
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
@@ -293,7 +335,7 @@ def _find_base_python312() -> str:
         if base_exe.is_file():
             return str(base_exe)
         return str(cur)
-    raise RuntimeError("Không tìm thấy Python 3.11+ để khởi tạo môi trường khẩu hình Ditto (ditto-env).")
+    raise RuntimeError("Không tìm thấy Python 3.11/3.12 (64-bit) để khởi tạo môi trường khẩu hình Ditto (ditto-env).")
 
 
 def _apply_ditto_compat_patches(ditto_dir: Path) -> None:
@@ -457,16 +499,17 @@ def ensure_ditto_source(runtime: Path, raw_editor: Path) -> Path:
 
     if bundle_zip.is_file() and (need_extract or not cfg_pkl.is_file() or cfg_pkl.stat().st_size < 8192):
         _log("Đang giải nén mã nguồn khẩu hình Ditto chuẩn hóa (CPU/GPU/Unicode)...")
+        ditto_resolved = ditto_dir.resolve()
         with zipfile.ZipFile(bundle_zip, "r") as zf:
             for item in zf.infolist():
-                dest = (ditto_dir / item.filename).resolve()
-                if not dest.is_relative_to(ditto_dir.resolve()):
+                dest = (ditto_resolved / item.filename).resolve()
+                if not dest.is_relative_to(ditto_resolved):
                     raise RuntimeError("ditto_bundle.pack chứa đường dẫn không an toàn.")
                 if item.is_dir() or item.filename.endswith("/"):
-                    dest.mkdir(parents=True, exist_ok=True)
+                    os.makedirs(_win_fs_path(dest), exist_ok=True)
                 else:
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    with zf.open(item, "r") as src, dest.open("wb") as dst:
+                    os.makedirs(_win_fs_path(dest.parent), exist_ok=True)
+                    with zf.open(item, "r") as src, open(_win_fs_path(dest), "wb") as dst:
                         shutil.copyfileobj(src, dst)
     elif need_extract:
         _log("Đang tải mã nguồn Ditto từ GitHub...")
@@ -1077,6 +1120,16 @@ def ensure_ditto_runtime(
             pass
 
     def _install_once() -> dict:
+        if os.environ.get("MC_VIDEO_SKIP_DISK_CHECK", "").strip() != "1" and not has_valid_ditto_checkpoints(target_runtime / "ditto", verify_sha256=False):
+            try:
+                free_bytes = shutil.disk_usage(target_runtime).free
+                if free_bytes < 7 * 1024 * 1024 * 1024:
+                    free_gb = free_bytes / (1024 ** 3)
+                    raise RuntimeError(
+                        f"Ổ đĩa chứa {target_runtime} chỉ còn trống {free_gb:.1f} GB (cần tối thiểu 7.0 GB cho PyTorch & 12 model Ditto)."
+                    )
+            except OSError:
+                pass
         ditto_dir = ensure_ditto_source(target_runtime, editor_dir)
         ensure_ditto_venv(target_runtime)
         ensure_ditto_checkpoints(ditto_dir)

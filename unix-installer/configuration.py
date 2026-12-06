@@ -1,12 +1,17 @@
 """Build an isolated OpenClaw configuration without embedding provider secrets."""
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 
 def create_config(settings, root, port):
-    root = Path(root)
-    if not root.is_absolute() or not 1024 <= port <= 65000:
+    raw_root = str(root)
+    is_win_drive = len(raw_root) >= 2 and raw_root[1] == ":"
+    norm_posix = raw_root.replace("\\", "/") if not is_win_drive else raw_root
+    is_posix_abs = norm_posix.startswith("/")
+    root_path = PurePosixPath(norm_posix) if is_posix_abs else Path(root)
+    if (not is_posix_abs and not Path(root).is_absolute()) or not 1024 <= port <= 65000:
         raise ValueError("Invalid instance root or port")
+    root = root_path
     owners = settings["owner_ids"]
     member = settings["member"]
     model = settings["model"]
@@ -28,7 +33,25 @@ def create_config(settings, root, port):
         }
         for gid in group_ids
     }
-    sender_map = {"*": {"alsoAllow": ["exec", "process", "group:fs"]}}
+    non_owner_deny = [
+        "group:runtime",
+        "group:fs",
+        "group:memory",
+        "group:ui",
+        "group:automation",
+        "group:messaging",
+        "group:nodes",
+        "group:agents",
+        "group:plugins",
+        "sessions_list",
+        "sessions_history",
+        "sessions_send",
+        "sessions_spawn",
+        "sessions_yield",
+        "subagents",
+        "skill_workshop",
+    ]
+    sender_map = {"*": {"deny": non_owner_deny}}
     for owner in owners:
         sender_map[f"id:{owner}"] = {}
         sender_map[f"channel:telegram:{owner}"] = {}

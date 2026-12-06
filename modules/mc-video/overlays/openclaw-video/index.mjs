@@ -8,8 +8,10 @@ import { fileURLToPath } from "node:url";
 import { MAX_BRIEF, MAX_SCRIPT, plain, splitGenerationRequest } from "./generation-request.mjs";
 import {
   classifyContextualIntent,
+  noteInstantTurnMedia,
   readUnifiedSession,
   recordInboundTurn,
+  resolveMediaPath,
   shouldConsultAiRouter,
   stripReplyAndMediaTags,
   updateUnifiedSession,
@@ -118,7 +120,9 @@ function editorStarter(dir, port, logger) {
 }
 
 async function readAttachment(root, file, limit) {
-  const [base, target] = await Promise.all([realpath(root), realpath(file)]).catch(() => []);
+  const stateDir = path.dirname(path.dirname(root));
+  const resolvedInput = resolveMediaPath(stateDir, file);
+  const [base, target] = await Promise.all([realpath(root), realpath(resolvedInput)]).catch(() => []);
   if (!base || !target) throw new Error("Tệp đính kèm đã hết hạn. Anh gửi lại tệp qua Telegram nhé.");
   const relative = path.relative(base, target);
   if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
@@ -307,7 +311,9 @@ export default {
         ...(Array.isArray(staged.videos) ? staged.videos.filter((x) => x.expires > now).map((x) => x.path) : []),
         ...(staged.video?.expires > now ? [staged.video.path] : []),
         ...((unified?.clips ?? []).map((c) => c.path)),
-      ].filter(Boolean);
+      ]
+        .map((p) => resolveMediaPath(state, p))
+        .filter(Boolean);
       return [...new Set(rawPaths)].slice(0, 6);
     }
 
@@ -502,19 +508,24 @@ export default {
 
       const now = Date.now();
       const videos = (event.media ?? [])
+        .map((m) => ({ m, p: resolveMediaPath(state, typeof m?.path === "string" ? m.path : m?.url) }))
         .filter(
-          (m) =>
-            typeof m?.path === "string" &&
-            (m.kind === "video" || m.contentType?.startsWith("video/") || /\.(?:mp4|mov|mkv|webm|m4v|avi)$/i.test(m.path))
+          ({ m, p }) =>
+            p && (m.kind === "video" || m.contentType?.startsWith("video/") || /\.(?:mp4|mov|mkv|webm|m4v|avi)$/i.test(p))
         )
-        .map((m) => m.path);
+        .map(({ p }) => p);
       const images = (event.media ?? [])
+        .map((m) => ({ m, p: resolveMediaPath(state, typeof m?.path === "string" ? m.path : m?.url) }))
         .filter(
-          (m) =>
-            typeof m?.path === "string" &&
-            (m.kind === "image" || m.contentType?.startsWith("image/") || /\.(?:jpe?g|png|webp)$/i.test(m.path))
+          ({ m, p }) =>
+            p && (m.kind === "image" || m.contentType?.startsWith("image/") || /\.(?:jpe?g|png|webp)$/i.test(p))
         )
-        .map((m) => m.path);
+        .map(({ p }) => p);
+
+      noteInstantTurnMedia(state, accountId, sender, event.messageId ?? ctx?.messageId, {
+        images,
+        clips: videos,
+      });
 
       recordInboundTurn(state, accountId, sender, {
         text: event.content ?? "",
@@ -664,8 +675,6 @@ export default {
         stage: "rendering",
         jobId: result.generationId,
         topic: payload.brief,
-        images: [],
-        clips: [],
         recentMessages: [],
         handoff: null,
       });

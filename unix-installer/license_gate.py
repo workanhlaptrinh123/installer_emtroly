@@ -362,10 +362,15 @@ def verify_license_key(
         },
         method="GET",
     )
-    open_fn = opener or urllib.request.urlopen
     try:
-        with open_fn(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        if opener is not None:
+            with opener(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        else:
+            import net_utils
+
+            with net_utils.urlopen_with_retry(req, timeout=15, retries=2) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
         ids = [str(item.get("id", "")).strip() for item in data.get("data", []) if isinstance(item, dict) and item.get("id")]
         if not ids:
             return {

@@ -31,6 +31,19 @@ function Test-UserGatewayWshDisabled {
       if ($null -ne $prop -and [int]$prop.Enabled -eq 0) { return $true }
     } catch { }
   }
+  if ($env:SystemRoot) {
+    $wscriptCand = Join-Path $env:SystemRoot 'System32\wscript.exe'
+    $vbDllCand = Join-Path $env:SystemRoot 'System32\vbscript.dll'
+    if (-not (Test-Path -LiteralPath $wscriptCand -PathType Leaf) -or -not (Test-Path -LiteralPath $vbDllCand -PathType Leaf)) {
+      return $true
+    }
+  }
+  try {
+    $userChoice = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.vbs\UserChoice' -Name 'ProgId' -ErrorAction SilentlyContinue
+    if ($userChoice -and $userChoice.ProgId -and ([string]$userChoice.ProgId -notmatch '^(?i)VBSFile|Applications\\wscript\.exe$')) {
+      return $true
+    }
+  } catch { }
   return $false
 }
 
@@ -62,13 +75,23 @@ exit $LASTEXITCODE
   $startup = [Environment]::GetFolderPath([Environment+SpecialFolder]::Startup)
   if (-not $startup) { throw 'Windows user Startup directory is unavailable.' }
   $startupFile = Join-Path $startup ("OpenClaw-$($manifest.profile).vbs")
-  $command = '"' + (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') + '" -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $Root 'openclaw-instance.ps1') + '" gateway start'
-  $body = 'CreateObject("WScript.Shell").Run "' + $command.Replace('"','""') + '", 0, False'
-  [IO.File]::WriteAllText($startupFile, $body, [Text.Encoding]::Unicode)
-  if (Test-UserGatewayWshDisabled) {
-    $startupCmdFile = Join-Path $startup ("OpenClaw-$($manifest.profile).cmd")
-    $cmdBody = "@echo off`r`nchcp 65001 >nul`r`nstart `"`" /min $command`r`n"
+  $startupCmdFile = Join-Path $startup ("OpenClaw-$($manifest.profile).cmd")
+  $psExePath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $command = '"' + $psExePath + '" -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $Root 'openclaw-instance.ps1') + '" gateway start'
+  $wshDisabled = Test-UserGatewayWshDisabled
+  if ($wshDisabled) {
+    if (Test-Path -LiteralPath $startupFile -PathType Leaf) {
+      Remove-Item -LiteralPath $startupFile -Force -ErrorAction SilentlyContinue
+    }
+    $escapedCmd = $command.Replace('%', '%%')
+    $cmdBody = "@echo off`r`nchcp 65001 >nul`r`nstart `"`" /min $escapedCmd`r`n"
     [IO.File]::WriteAllText($startupCmdFile, $cmdBody, [Text.UTF8Encoding]::new($false))
+  } else {
+    if (Test-Path -LiteralPath $startupCmdFile -PathType Leaf) {
+      Remove-Item -LiteralPath $startupCmdFile -Force -ErrorAction SilentlyContinue
+    }
+    $body = 'CreateObject("WScript.Shell").Run "' + $command.Replace('"','""') + '", 0, False'
+    [IO.File]::WriteAllText($startupFile, $body, [Text.Encoding]::Unicode)
   }
   $ensureVbs = Join-Path $Root 'user-gateway-ensure.vbs'
   $ensureCmd = '"' + $resolvedNode + '" "' + (Join-Path $Root 'user-gateway.cjs') + '" ensure'
@@ -76,14 +99,19 @@ exit $LASTEXITCODE
   [IO.File]::WriteAllText($ensureVbs, $ensureBody, [Text.Encoding]::Unicode)
   $tempPrefix = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
   $rootFull = [IO.Path]::GetFullPath($Root)
-  if ($env:EMTROLY_SKIP_WATCHDOG_TASK -ne '1' -and -not $rootFull.StartsWith($tempPrefix, [StringComparison]::OrdinalIgnoreCase) -and -not (Test-UserGatewayWshDisabled)) {
+  if ($env:EMTROLY_SKIP_WATCHDOG_TASK -ne '1' -and -not $rootFull.StartsWith($tempPrefix, [StringComparison]::OrdinalIgnoreCase)) {
     try {
       $taskName = "OpenClaw-Watchdog-$($manifest.profile)"
       $wscriptExe = Join-Path $env:SystemRoot 'System32\wscript.exe'
       $schtasksExe = Join-Path $env:SystemRoot 'System32\schtasks.exe'
-      if ((Test-Path -LiteralPath $wscriptExe -PathType Leaf) -and (Test-Path -LiteralPath $schtasksExe -PathType Leaf)) {
-        $tr = "`"$wscriptExe`" //B //NoLogo `"$ensureVbs`""
-        & $schtasksExe /Create /F /SC MINUTE /MO 2 /TN $taskName /TR $tr *> $null
+      if (Test-Path -LiteralPath $schtasksExe -PathType Leaf) {
+        if (-not $wshDisabled -and (Test-Path -LiteralPath $wscriptExe -PathType Leaf)) {
+          $tr = "`"$wscriptExe`" //B //NoLogo `"$ensureVbs`""
+        } else {
+          $cjsWatch = Join-Path $Root 'user-gateway.cjs'
+          $tr = "`"$psExePath`" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command `"& '$($resolvedNode.Replace('''',''''''))' '$($cjsWatch.Replace('''',''''''))' ensure`""
+        }
+        & $schtasksExe /Create /F /RL LIMITED /SC MINUTE /MO 2 /TN $taskName /TR $tr *> $null
       }
     } catch { }
   }
@@ -202,6 +230,13 @@ function Invoke-InstanceCli {
       [IO.File]::WriteAllText($manualStopSentinel, 'manual-stop', [Text.UTF8Encoding]::new($false))
     }
     [IO.File]::WriteAllText($stopSentinel, 'stop', [Text.UTF8Encoding]::new($false))
+    # Give supervisor up to 2.5s to self-terminate gracefully via stopSentinel (crucial if started under UAC Admin)
+    for ($graceIdx = 0; $graceIdx -lt 10; $graceIdx++) {
+      $supAlive = $supervisorProc -and (Get-Process -Id ([int]$record.supervisorPid) -ErrorAction SilentlyContinue)
+      $gwAlive = $target -and (Get-Process -Id ([int]$record.pid) -ErrorAction SilentlyContinue)
+      if (-not $supAlive -and -not $gwAlive) { break }
+      Start-Sleep -Milliseconds 250
+    }
     if ($supervisorProc) {
       Stop-Process -Id ([int]$record.supervisorPid) -Force -ErrorAction SilentlyContinue
       Wait-Process -Id ([int]$record.supervisorPid) -Timeout 10 -ErrorAction SilentlyContinue

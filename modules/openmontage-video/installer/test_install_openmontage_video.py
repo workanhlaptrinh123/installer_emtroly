@@ -126,6 +126,9 @@ class OpenMontageVideoModuleTests(unittest.TestCase):
             self.assertIn("tình bạn", clean_t)
             self.assertNotIn("dùng ảnh này", clean_t.lower())
 
+            ios_topic, _, _ = om_studio.parse_brief_options("dùng video đồ hoạ edit nói về cuộc sống thoải mái với video này e nja")
+            self.assertEqual(ios_topic.lower(), "cuộc sống thoải mái")
+
             plan_sample = om_studio.build_fallback_pro_storyboard(clean_t, 20, "16:9", "cinematic_broll")
             formatted_txt = om_studio.format_studio_plan_for_approval(clean_t, 20, "16:9", plan_sample, image_count=1)
             self.assertIn("Đã gắn 1 ảnh đính kèm", formatted_txt)
@@ -258,10 +261,15 @@ class OpenMontageVideoModuleTests(unittest.TestCase):
             router_url = om_router.resolve().as_uri()
             js_test = f"""
 import assert from "node:assert/strict";
+import path from "node:path";
 import {{
   classifyContextualIntent,
+  getInstantTurnMedia,
+  hasMediaDownloadFailure,
+  noteInstantTurnMedia,
   readUnifiedSession,
   recordInboundTurn,
+  resolveMediaPath,
   shouldConsultAiRouter,
   stripReplyAndMediaTags,
   updateUnifiedSession,
@@ -269,6 +277,24 @@ import {{
 
 const stateRoot = {json.dumps(str(state_dir))};
 assert.equal(stripReplyAndMediaTags("[Replying to bot]\\n> 📝 KỊCH BẢN...\\nA DUYỆT NHÉ"), "A DUYỆT NHÉ");
+assert.equal(
+  stripReplyAndMediaTags("[Telegram Nguyễn Nhuần (@altnhuan113) id:6980864856 +1m Sun 2026-12-06 12:04:44 GMT+7] Nguyễn Nhuần (@altnhuan113): <media:video>"),
+  ""
+);
+assert.equal(
+  stripReplyAndMediaTags("[Telegram Nguyễn Nhuần (@altnhuan113) id:6980864856 +1m] Nguyễn Nhuần (@altnhuan113): Tạo video 9:16 dọc"),
+  "Tạo video 9:16 dọc"
+);
+assert.equal(hasMediaDownloadFailure("[media unavailable: download failed]"), true);
+assert.equal(
+  resolveMediaPath(stateRoot, "media://inbound/sample-clip.mp4"),
+  path.join(stateRoot, "media", "inbound", "sample-clip.mp4")
+);
+noteInstantTurnMedia(stateRoot, "emtroly", "1001", "msg-99", {{ clips: ["media://inbound/sample-clip.mp4"] }});
+assert.equal(
+  getInstantTurnMedia("emtroly", "1001", "msg-99").clips[0],
+  path.join(stateRoot, "media", "inbound", "sample-clip.mp4")
+);
 
 // 1. Multi-plugin inbound media deduplication
 await recordInboundTurn(stateRoot, "emtroly", "1001", {{ text: "tạo video tình bạn 3 người", images: ["a.jpg"] }});
@@ -454,6 +480,485 @@ console.log("AI_ROUTER_SUITE_OK");
         self.assertNotIn("\\", summary)
         self.assertIn("delayRender()", summary)
         self.assertLessEqual(len(summary), 240)
+
+    def test_media_uri_resolution_and_pro_broll_clip_harvesting(self):
+        import subprocess
+        import media_harvester
+
+        with tempfile.TemporaryDirectory(prefix="om-media-uri-") as td:
+            oc_root = Path(td) / "openclaw"
+            inbound = oc_root / "media" / "inbound"
+            inbound.mkdir(parents=True)
+            clip_file = inbound / "cafe-morning.mp4"
+            img_file = inbound / "photo-1.jpg"
+            img_file.write_bytes(b"\xff\xd8\xff\xe0" + b"0" * 1024)
+
+            if shutil.which("ffmpeg"):
+                subprocess.run(
+                    [
+                        audio_studio.find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y",
+                        "-f", "lavfi", "-i", "color=c=#2b1d14:s=360x640:r=30:d=4",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                        str(clip_file),
+                    ],
+                    check=True,
+                    timeout=30,
+                    stdin=subprocess.DEVNULL,
+                )
+            else:
+                clip_file.write_bytes(b"0000")
+
+            resolved_clip = om_studio.resolve_local_media_path("media://inbound/cafe-morning.mp4", oc_root=oc_root)
+            resolved_img = om_studio.resolve_local_media_path("media://inbound/photo-1.jpg", oc_root=oc_root)
+            self.assertEqual(resolved_clip, clip_file.resolve())
+            self.assertEqual(resolved_img, img_file.resolve())
+
+            extracted_from_uri = om_studio.extract_clips_from_prompt(
+                "Tạo video đồ họa từ media://inbound/cafe-morning.mp4", oc_root=oc_root
+            )
+            self.assertEqual(extracted_from_uri, [clip_file.resolve()])
+
+            if shutil.which("ffmpeg"):
+                # Portrait clip without explicit aspect keyword should auto-select 9:16
+                inferred_aspect = om_studio.infer_aspect_from_clips("Kể về một buổi sáng đi cà phê", "16:9", [clip_file])
+                self.assertEqual(inferred_aspect, "9:16")
+
+                mode, _ = om_studio.classify_clip_production_mode(
+                    "Dùng phong cách video đồ họa kể về một buổi sáng đi cà phê",
+                    [clip_file],
+                    Path(td) / "stt_work",
+                )
+                self.assertEqual(mode, "pro_broll")
+
+                plan = om_studio.build_fallback_pro_storyboard("Buổi sáng đi cà phê", 16, "9:16", "cinematic_broll")
+                draft_text = om_studio.format_studio_plan_for_approval(
+                    "Buổi sáng đi cà phê", 16, "9:16", plan, image_count=0, clip_count=1
+                )
+                self.assertIn("Đã gắn 1 video đính kèm", draft_text)
+
+                pub = Path(td) / "pub_broll"
+                enriched = media_harvester.harvest_scene_visuals(
+                    plan["scenes"],
+                    [3.5] * len(plan["scenes"]),
+                    "9:16",
+                    pub,
+                    ai_cfg=None,
+                    env_vars={},
+                    user_images=[],
+                    user_clips=[clip_file],
+                )
+                self.assertEqual(enriched[0].get("videoFile"), "user_broll_1.mp4")
+                self.assertTrue((pub / "user_broll_1.mp4").is_file())
+                self.assertEqual(enriched[-1].get("videoFile"), f"user_broll_{len(plan['scenes'])}.mp4")
+
+    def test_end_to_end_telegram_plugin_video_simulation_all_9_scenarios(self):
+        """Full E2E simulation driving the real OpenClaw plugin (`index.mjs`) + Python runner across all 9 Telegram video scenarios."""
+        import subprocess
+
+        node_bin = shutil.which("node.exe" if os.name == "nt" else "node") or shutil.which("node")
+        if not node_bin or not shutil.which("ffmpeg"):
+            self.skipTest("node and ffmpeg are required for full E2E plugin simulation")
+
+        plugin_entry = (ROOT / "modules/openmontage-video/openclaw-plugin/index.mjs").resolve()
+        self.assertTrue(plugin_entry.is_file())
+
+        with tempfile.TemporaryDirectory(prefix="om-e2e-sim-") as td:
+            sim_root = Path(td)
+            state_dir = sim_root / "openclaw"
+            inbound_dir = state_dir / "media" / "inbound"
+            inbound_dir.mkdir(parents=True)
+
+            # Isolated OpenMontage app dir with repo `STUDIO_DIR` and lightweight `.venv` linked via `.pth` (zero junctions)
+            fake_om_dir = sim_root / "om-app"
+            shutil.copytree(STUDIO_DIR, fake_om_dir / "studio")
+            subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(fake_om_dir / ".venv")], check=True, timeout=60)
+            real_installed_om = om_installer.app_root()
+            for sp_cand in (
+                real_installed_om / ".venv/Lib/site-packages",
+                *sorted((real_installed_om / ".venv/lib").glob("python*/site-packages")),
+            ):
+                if sp_cand.is_dir():
+                    target_sp = fake_om_dir / ".venv" / ("Lib/site-packages" if os.name == "nt" else f"lib/python{sys.version_info.major}.{sys.version_info.minor}/site-packages")
+                    target_sp.mkdir(parents=True, exist_ok=True)
+                    (target_sp / "shared_om.pth").write_text(str(sp_cand.resolve()) + "\n", encoding="utf-8")
+                    break
+
+            # Synthesize 3 distinct real vertical 720x1280 test videos in media/inbound
+            ffmpeg_bin = audio_studio.find_media_bin("ffmpeg")
+            clip_old = inbound_dir / "IMG_4060---11111111-2222-3333-4444-555555555555.mp4"
+            clip_new_mov = inbound_dir / "IMG_4062---aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.mov"
+            clip_disk_fallback = inbound_dir / "IMG_4099---99999999-8888-7777-6666-555555555555.mp4"
+
+            for color_hex, out_vid in (
+                ("#3b2314", clip_old),
+                ("#123524", clip_new_mov),
+                ("#1b2a4a", clip_disk_fallback),
+            ):
+                subprocess.run(
+                    [
+                        ffmpeg_bin, "-nostdin", "-hide_banner", "-v", "error", "-y",
+                        "-f", "lavfi", "-i", f"color=c={color_hex}:s=720x1280:r=30:d=5",
+                        "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono",
+                        "-shortest",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac",
+                        str(out_vid),
+                    ],
+                    check=True,
+                    timeout=30,
+                    stdin=subprocess.DEVNULL,
+                )
+
+            (state_dir / "member-provider.secret").write_text("sk-sim-secret", encoding="utf-8")
+            oc_cfg = {
+                "commands": {"ownerAllowFrom": ["6980864856"]},
+                "channels": {
+                    "telegram": {
+                        "enabled": True,
+                        "defaultAccount": "emtroly",
+                        "dmPolicy": "allowlist",
+                        "allowFrom": ["6980864856"],
+                        "accounts": {
+                            "emtroly": {
+                                "enabled": True,
+                                "dmPolicy": "allowlist",
+                                "allowFrom": ["6980864856"],
+                            }
+                        },
+                    }
+                },
+                "plugins": {
+                    "enabled": True,
+                    "entries": {
+                        "openmontage-video": {
+                            "enabled": True,
+                            "config": {"accountId": "emtroly", "openmontageDir": str(fake_om_dir)},
+                        }
+                    },
+                },
+                "models": {
+                    "providers": {
+                        "customer": {
+                            "baseUrl": "https://mock.sim.local/v1",
+                            "apiKey": "${MEMBER_SECRET}",
+                            "models": [{"id": "gpt-6.2-astra"}],
+                        }
+                    }
+                },
+            }
+            (state_dir / "openclaw.json").write_text(json.dumps(oc_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            sim_js = f"""
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import plugin from {json.dumps(plugin_entry.as_uri())};
+
+const stateRoot = {json.dumps(str(state_dir))};
+const omDir = {json.dumps(str(fake_om_dir))};
+const clipOldName = {json.dumps(clip_old.name)};
+const clipOldPath = {json.dumps(str(clip_old.resolve()))};
+const clipNewMovName = {json.dumps(clip_new_mov.name)};
+const clipNewMovPath = {json.dumps(str(clip_new_mov.resolve()))};
+const clipFallbackPath = {json.dumps(str(clip_disk_fallback.resolve()))};
+const ocCfg = JSON.parse(await fs.readFile(path.join(stateRoot, "openclaw.json"), "utf8"));
+
+// Mock AI Context Router LLM endpoint deterministically
+globalThis.__EMTROLY_AI_FETCH = async (_url, init) => {{
+  const body = JSON.parse(init.body);
+  const usr = body.messages[1].content;
+  let out = {{ intent: "general_chat", target_app: "other" }};
+  if (usr.includes("cuộc sống thoải mái")) {{
+    out = {{
+      intent: "create_new",
+      target_app: "openmontage-video",
+      merged_topic: "dùng video đồ hoạ edit nói về cuộc sống thoải mái với video này e nja",
+    }};
+  }} else if (usr.includes("buổi sáng cà phê")) {{
+    out = {{
+      intent: "create_new",
+      target_app: "openmontage-video",
+      merged_topic: "Tạo video đồ họa 15s về buổi sáng cà phê",
+    }};
+  }} else if (usr.includes("A duyệt nhé")) {{
+    out = {{ intent: "approve", target_app: "openmontage-video" }};
+  }}
+  return {{
+    ok: true,
+    async json() {{
+      return {{ choices: [{{ message: {{ content: JSON.stringify(out) }} }}] }};
+    }},
+  }};
+}};
+
+const hooks = new Map();
+const commands = new Map();
+let scheduledJob = null;
+let outboundSends = 0;
+
+const mockApi = {{
+  pluginConfig: {{ accountId: "emtroly", openmontageDir: omDir }},
+  logger: {{ warn() {{}}, error(m) {{ console.error("PLUGIN_ERR:", m); }} }},
+  runtime: {{
+    state: {{ resolveStateDir: () => stateRoot }},
+    config: {{ current: () => ocCfg }},
+    channel: {{
+      media: {{
+        async saveMediaBuffer(buf, _mime, _dir, _limit, name) {{
+          const p = path.join(stateRoot, "media", "outbound", name);
+          await fs.mkdir(path.dirname(p), {{ recursive: true }});
+          await fs.writeFile(p, buf);
+          return {{ path: p }};
+        }},
+      }},
+      outbound: {{
+        async loadAdapter() {{
+          return {{
+            async sendMedia() {{ outboundSends += 1; return {{ messageId: "sim-out-1" }}; }},
+            async sendText() {{ outboundSends += 1; return {{ messageId: "sim-out-2" }}; }},
+          }};
+        }},
+      }},
+    }},
+  }},
+  on(eventName, fn) {{ hooks.set(eventName, fn); }},
+  registerCommand(cmd) {{ commands.set(cmd.name, cmd); }},
+  registerService(svc) {{
+    svc.start({{
+      scheduler: {{
+        signal: new AbortController().signal,
+        schedule(spec) {{ scheduledJob = spec; }},
+      }},
+    }});
+  }},
+}};
+
+plugin.register(mockApi);
+const onMessageReceived = hooks.get("message_received");
+const onBeforeDispatch = hooks.get("before_dispatch");
+assert.ok(onMessageReceived && onBeforeDispatch && scheduledJob);
+
+const baseCtx = (msgId) => ({{
+  channelId: "telegram",
+  accountId: "emtroly",
+  conversationId: "6980864856",
+  sessionKey: "agent:main:main",
+  senderId: "6980864856",
+  messageId: String(msgId),
+}});
+
+// SCENARIO 1: Captionless video with `media://inbound/...` URI + mismatched full vs numeric messageId + `[Video attachment not analyzed...]`
+onMessageReceived(
+  {{
+    from: "telegram:6980864856",
+    senderId: "6980864856",
+    sessionKey: "agent:main:main",
+    messageId: "telegram:emtroly:6980864856:101",
+    content: "[Telegram Nguyễn Nhuần (@altnhuan113) id:6980864856 +1m] Nguyễn Nhuần (@altnhuan113): <media:video>",
+    media: [{{ path: `media://inbound/${{clipOldName}}`, kind: "video", contentType: "video/mp4" }}],
+  }},
+  baseCtx("telegram:emtroly:6980864856:101")
+);
+const r1 = await onBeforeDispatch(
+  {{
+    messageId: "101",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "[Telegram Nguyễn Nhuần (@altnhuan113) id:6980864856 +1m] Nguyễn Nhuần (@altnhuan113): <media:video>\\n[Video attachment not analyzed: no video-understanding model is configured]",
+  }},
+  baseCtx("101")
+);
+assert.equal(r1?.handled, true, "Scenario 1 must intercept captionless video");
+assert.match(r1.text, /IMG_4060\\.mp4/);
+
+// SCENARIO 2: Follow-up iOS Vietnamese text prompt ("đồ hoạ", "edit", "với video này e nja") -> real Python `--plan-only`
+onMessageReceived(
+  {{
+    from: "telegram:6980864856",
+    senderId: "6980864856",
+    sessionKey: "agent:main:main",
+    messageId: "102",
+    content: "dùng video đồ hoạ edit nói về cuộc sống thoải mái với video này e nja",
+    media: [],
+  }},
+  baseCtx("102")
+);
+const r2 = await onBeforeDispatch(
+  {{
+    messageId: "102",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "[Telegram Nguyễn Nhuần (@altnhuan113) id:6980864856 +1m] Nguyễn Nhuần (@altnhuan113): dùng video đồ hoạ edit nói về cuộc sống thoải mái với video này e nja",
+  }},
+  baseCtx("102")
+);
+assert.equal(r2?.handled, true, "Scenario 2 must generate storyboard draft");
+assert.match(r2.text, /9:16 \\(1080×1920\\)/);
+assert.match(r2.text, /Đã gắn 1 video đính kèm/);
+assert.match(r2.text, /Chủ đề: cuộc sống thoải mái/i);
+
+// SCENARIO 3: User uploads brand new `.mov` (`IMG_4062.mov`) WITH verification question ("ý là video này e nhận dc ko  ?")
+onMessageReceived(
+  {{
+    from: "telegram:6980864856",
+    senderId: "6980864856",
+    sessionKey: "agent:main:main",
+    messageId: "telegram:emtroly:6980864856:103",
+    content: "ý là video này e nhận dc ko  ?",
+    media: [{{ path: `media://inbound/${{clipNewMovName}}`, kind: "document", contentType: "video/quicktime" }}],
+  }},
+  baseCtx("telegram:emtroly:6980864856:103")
+);
+const r3 = await onBeforeDispatch(
+  {{
+    messageId: "103",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "[Telegram Nguyễn Nhuần (@altnhuan113) id:6980864856 +1m] Nguyễn Nhuần (@altnhuan113): ý là video này e nhận dc ko  ?\\n\\n[Video attachment not analyzed: no video-understanding model is configured]",
+  }},
+  baseCtx("103")
+);
+assert.equal(r3?.handled, true, "Scenario 3 must intercept .mov + question without hitting broken embedded agent");
+assert.match(r3.text, /IMG_4062\\.mov/);
+
+// SCENARIO 4: Follow-up receipt question WITHOUT media ("video này e ko nhận dc hả") -> must report newest clip IMG_4062.mov
+const r4 = await onBeforeDispatch(
+  {{
+    messageId: "104",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "[Telegram Nguyễn Nhuần (@altnhuan113) id:6980864856 +1m] Nguyễn Nhuần (@altnhuan113): video này e ko nhận dc hả",
+  }},
+  baseCtx("104")
+);
+assert.equal(r4?.handled, true, "Scenario 4 must answer receipt question directly");
+assert.match(r4.text, /IMG_4062\\.mov/);
+
+// SCENARIO 5: Layer-2 filesystem fallback when `message_received` NEVER fired at all!
+const now = new Date();
+await fs.utimes(clipFallbackPath, now, now);
+const r5 = await onBeforeDispatch(
+  {{
+    messageId: "9999",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "[Telegram Nguyễn Nhuần (@altnhuan113) id:6980864856 +1m] Nguyễn Nhuần (@altnhuan113): <media:video>",
+    body: "[Video attachment not analyzed: no video-understanding model is configured]",
+  }},
+  baseCtx("9999")
+);
+assert.equal(r5?.handled, true, "Scenario 5 must recover IMG_4099.mp4 directly from media/inbound even if message_received never fired");
+assert.match(r5.text, /IMG_4099\\.mp4/);
+
+// SCENARIO 6: Telegram cloud download timeout `[media unavailable: download failed]` WITH caption -> clears old clips & saves topic!
+const r6 = await onBeforeDispatch(
+  {{
+    messageId: "106",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "[Telegram Nguyễn Nhuần (@altnhuan113) id:6980864856 +2m] Nguyễn Nhuần (@altnhuan113): Làm video đồ họa du lịch Đà Lạt\\n[media unavailable: download failed]",
+  }},
+  baseCtx("106")
+);
+assert.equal(r6?.handled, true, "Scenario 6 must intercept media download timeout");
+assert.match(r6.text, /du lịch Đà Lạt/);
+const unifiedAfterTimeout = JSON.parse(await fs.readFile(path.join(stateRoot, "unified-app-context.json"), "utf8"));
+assert.equal(unifiedAfterTimeout.sessions["emtroly:6980864856"].clips.length, 0, "Stale clips must be cleared on download failure");
+
+// SCENARIO 7: Single-message video (`IMG_4062.mov`) + caption ("Tạo video đồ họa 15s về buổi sáng cà phê") sent together!
+onMessageReceived(
+  {{
+    from: "telegram:6980864856",
+    senderId: "6980864856",
+    sessionKey: "agent:main:main",
+    messageId: "107",
+    content: "Tạo video đồ họa 15s về buổi sáng cà phê",
+    media: [{{ path: `media://inbound/${{clipNewMovName}}`, kind: "video", contentType: "video/quicktime" }}],
+  }},
+  baseCtx("107")
+);
+const r7 = await onBeforeDispatch(
+  {{
+    messageId: "107",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "[Telegram Nguyễn Nhuần (@altnhuan113) id:6980864856 +1m] Nguyễn Nhuần (@altnhuan113): Tạo video đồ họa 15s về buổi sáng cà phê\\n[Video attachment not analyzed: no video-understanding model is configured]",
+  }},
+  baseCtx("107")
+);
+assert.equal(r7?.handled, true, "Scenario 7 must build draft from single-message video + caption");
+assert.match(r7.text, /Đã gắn 1 video đính kèm/);
+assert.match(r7.text, /9:16 \\(1080×1920\\)/);
+
+// Verify awaiting file stores exact resolved IMG_4062.mov path!
+const omStateDir = path.join(stateRoot, "openmontage-video");
+const omFiles = await fs.readdir(omStateDir);
+const awaitingName = omFiles.find((f) => f.endsWith(".awaiting.json"));
+assert.ok(awaitingName, "Awaiting draft file must exist before approval");
+const awaitingData = JSON.parse(await fs.readFile(path.join(omStateDir, awaitingName), "utf8"));
+assert.deepEqual(awaitingData.clips, [clipNewMovPath], "Awaiting draft MUST point to exact IMG_4062.mov path");
+
+// SCENARIO 9: Duplicate-delivery lock check on delivery service scheduler
+const hashPrefix = awaitingName.split(".")[0];
+const fakeJobId = "om-simdup01";
+const pendFile = path.join(omStateDir, `${{hashPrefix}}.${{fakeJobId}}.pending`);
+const stFile = path.join(omStateDir, `${{fakeJobId}}.status.json`);
+await fs.writeFile(pendFile, "");
+await fs.writeFile(stFile, JSON.stringify({{ job_id: fakeJobId, state: "done", direct_delivery: "sending", mp4_path: clipOldPath }}));
+await scheduledJob.run();
+assert.equal(outboundSends, 0, "Scheduler must NOT duplicate-send while Python direct_delivery is sending");
+await fs.writeFile(stFile, JSON.stringify({{ job_id: fakeJobId, state: "done", direct_delivery: "sent", mp4_path: clipOldPath }}));
+await scheduledJob.run();
+assert.equal(outboundSends, 0, "Scheduler must NOT duplicate-send after Python direct_delivery already sent");
+const remainingFiles = await fs.readdir(omStateDir);
+assert.equal(remainingFiles.includes(`${{hashPrefix}}.${{fakeJobId}}.pending`), false, "Pending marker must be cleaned up once direct_delivery=sent");
+
+console.log("ALL_E2E_PLUGIN_SCENARIOS_PASSED");
+""";
+
+            sim_env = {**os.environ, "USERPROFILE": str(sim_root), "HOME": str(sim_root), "OPENCLAW_STATE_DIR": str(state_dir)}
+            res = subprocess.run(
+                [node_bin, "--input-type=module", "-e", sim_js],
+                env=sim_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=120,
+            )
+            self.assertEqual(res.returncode, 0, f"STDOUT:\\n{res.stdout}\\nSTDERR:\\n{res.stderr}")
+            self.assertIn("ALL_E2E_PLUGIN_SCENARIOS_PASSED", res.stdout)
+
+            # SCENARIO 8: Real Studio Pro precheck render verification with `.mov` clip -> verify real B-Roll MP4 segments + 1080x1920 Remotion PNG frames!
+            real_om = om_installer.app_root()
+            if (real_installed_check := real_om / "remotion-composer/node_modules/@remotion/cli/remotion-cli.js").is_file():
+                precheck_rep = om_studio.run_studio_job(
+                    om_root=real_om,
+                    job_id="om-sim-precheck-mov",
+                    prompt="Tạo video đồ họa 15s về buổi sáng cà phê",
+                    review_only=True,
+                    clips=[clip_new_mov],
+                )
+                self.assertTrue(precheck_rep["ok"])
+                self.assertEqual(precheck_rep["composition"], "StudioProReel")
+                self.assertEqual(precheck_rep["resolution"], "1080x1920")
+                self.assertGreaterEqual(len(precheck_rep["review_frames"]), 4)
+                proj_pub = real_om / "projects/om-sim-precheck-mov/public"
+                self.assertTrue((proj_pub / "user_broll_1.mp4").is_file())
+                shutil.rmtree(real_om / "projects/om-sim-precheck-mov", ignore_errors=True)
 
 
 if __name__ == "__main__":

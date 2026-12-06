@@ -11,7 +11,7 @@ class MediaDeliveryTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.state = self.root / 'instance'
         self.workspace = self.state / 'workspace'
         self.workspace.mkdir(parents=True)
@@ -57,17 +57,17 @@ class MediaDeliveryTests(unittest.TestCase):
 
     def test_policy_preserves_existing_and_is_idempotent(self):
         agents = self.workspace / 'AGENTS.md'
-        agents.write_text('# Customer instructions\n')
+        agents.write_text('# Customer instructions\n', encoding='utf-8')
         persist_policy(self.workspace, self.state)
-        original = agents.read_text()
+        original = agents.read_text(encoding='utf-8')
         persist_policy(self.workspace, self.state)
-        self.assertEqual(original, agents.read_text())
+        self.assertEqual(original, agents.read_text(encoding='utf-8'))
         self.assertTrue(original.startswith('# Customer instructions'))
         self.assertEqual(original.count(START), 1)
         self.assertEqual(original.count(END), 1)
 
     def test_rejects_ambiguous_policy(self):
-        (self.workspace / 'AGENTS.md').write_text(START)
+        (self.workspace / 'AGENTS.md').write_text(START, encoding='utf-8')
         with self.assertRaises(ValueError):
             persist_policy(self.workspace, self.state)
 

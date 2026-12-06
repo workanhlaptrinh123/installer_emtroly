@@ -9,6 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+$env:PYTHONUTF8 = '1'
 $expectedVersion = '2026.12.1'
 $manifestPathInit = Join-Path $PayloadRoot 'MANIFEST.txt'
 if (Test-Path -LiteralPath $manifestPathInit -PathType Leaf) {
@@ -147,7 +148,54 @@ function Invoke-TelegramApi {
     $parameters.ContentType = 'application/json; charset=utf-8'
     $parameters.Body = ($Body | ConvertTo-Json -Depth 8 -Compress)
   }
-  return Invoke-RestMethod @parameters
+  $irmCmd = Get-Command Invoke-RestMethod -ErrorAction SilentlyContinue
+  $isMockedIrm = ($irmCmd -and $irmCmd.CommandType -eq 'Function')
+  if ($isMockedIrm) {
+    return Invoke-RestMethod @parameters
+  }
+  $lastTgErr = $null
+  for ($tgTry = 1; $tgTry -le 3; $tgTry++) {
+    try {
+      return Invoke-RestMethod @parameters
+    } catch {
+      $lastTgErr = $_
+      $httpCode = 0
+      try { if ($_.Exception.Response) { $httpCode = [int]$_.Exception.Response.StatusCode } } catch { }
+      if ($httpCode -in @(400, 401, 404)) { throw }
+      if ($tgTry -lt 3) { Start-Sleep -Milliseconds (700 * $tgTry) }
+    }
+  }
+  $curlExeTg = if ($env:SystemRoot) { Join-Path $env:SystemRoot 'System32\curl.exe' } else { '' }
+  if ($curlExeTg -and (Test-Path -LiteralPath $curlExeTg -PathType Leaf)) {
+    $tmpBodyFile = ''
+    try {
+      $curlArgs = @('--silent', '--show-error', '--ipv4', '--tlsv1.2', '--max-redirs', '0', '--connect-timeout', '15', '--max-time', '40')
+      if ($null -ne $Body) {
+        $tmpBodyFile = Join-Path $env:TEMP ('emtroly-tg-' + [guid]::NewGuid().ToString('N') + '.json')
+        [IO.File]::WriteAllText($tmpBodyFile, [string]$parameters.Body, (New-Object System.Text.UTF8Encoding($false)))
+        $curlArgs += @('-X', 'POST', '-H', 'Content-Type: application/json; charset=utf-8', '--data-binary', "@$tmpBodyFile")
+      }
+      $curlArgs += $parameters.Uri
+      $prevCurlEap = $ErrorActionPreference
+      $curlOut = ''
+      $curlExit = 1
+      try {
+        $ErrorActionPreference = 'Continue'
+        $curlOut = (& $curlExeTg @curlArgs 2>$null | Out-String).Trim()
+        $curlExit = $LASTEXITCODE
+      } finally {
+        $ErrorActionPreference = $prevCurlEap
+      }
+      if ($curlExit -eq 0 -and $curlOut.StartsWith('{')) {
+        return ($curlOut | ConvertFrom-Json)
+      }
+    } catch { } finally {
+      if ($tmpBodyFile -and (Test-Path -LiteralPath $tmpBodyFile -PathType Leaf)) {
+        Remove-Item -LiteralPath $tmpBodyFile -Force -ErrorAction SilentlyContinue
+      }
+    }
+  }
+  throw $lastTgErr
 }
 
 function Ensure-TelegramCommandMenu {
@@ -392,8 +440,11 @@ function Test-InstallDiskFreeSpace([string]$TargetPath, [bool]$SkipEditor) {
   $hasSimFree = ($env:EMTROLY_SIMULATE_FREE_BYTES -match '^[0-9]+$')
   if (-not $hasCustomMin -and -not $hasSimFree -and -not [string]::IsNullOrEmpty($env:TEST_MODE)) { return }
 
-  $emComplete = $env:LOCALAPPDATA -and (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'EmTroLy\installer-job.txt') -PathType Leaf) -and
+  $stdAgSettings = if ($env:APPDATA) { Join-Path $env:APPDATA 'Antigravity IDE\User\settings.json' } else { '' }
+  $emComplete = $env:LOCALAPPDATA -and (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'EmTroLy\installer-job.txt') -PathType Leaf) -and (
+    ($stdAgSettings -and (Test-Path -LiteralPath $stdAgSettings -PathType Leaf)) -or
     (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'EmTroLy\Antigravity\UserData\User\settings.json') -PathType Leaf)
+  )
   $defaultMin = if ($SkipEditor -or $emComplete) { 1200000000L } else { 2500000000L }
   $minBytes = if ($hasCustomMin) { [long]$env:EMTROLY_MIN_FREE_BYTES } else { $defaultMin }
 
@@ -483,9 +534,12 @@ try {
     # Seamless reuse when Antigravity IDE + Codex Extension in %LOCALAPPDATA%\EmTroLy are already complete (e.g. reinstalling OpenClaw)
     $emBaseExisting = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'EmTroLy' } else { '' }
     $repairScript = Join-Path $PayloadRoot 'windows-installer\repair-antigravity-shortcut.ps1'
+    $stdAgSettingsReuse = if ($env:APPDATA) { Join-Path $env:APPDATA 'Antigravity IDE\User\settings.json' } else { '' }
     if (-not $EditorOnly -and -not $AllowUpdateExisting -and $ComponentMode -eq 'all' -and $env:TEST_MODE -ne 'editor-existing' -and $emBaseExisting -and
-        (Test-Path -LiteralPath (Join-Path $emBaseExisting 'installer-job.txt') -PathType Leaf) -and
-        (Test-Path -LiteralPath (Join-Path $emBaseExisting 'Antigravity\UserData\User\settings.json') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $emBaseExisting 'installer-job.txt') -PathType Leaf) -and (
+          ($stdAgSettingsReuse -and (Test-Path -LiteralPath $stdAgSettingsReuse -PathType Leaf)) -or
+          (Test-Path -LiteralPath (Join-Path $emBaseExisting 'Antigravity\UserData\User\settings.json') -PathType Leaf)
+        ) -and
         (Test-Path -LiteralPath $repairScript -PathType Leaf)) {
       try {
         Write-SafeStatus 'Đã phát hiện Antigravity IDE & Codex Extension sẵn sàng — đang đồng bộ khóa API, Model và lối tắt...'
@@ -674,10 +728,13 @@ requires_openai_auth = true
           throw 'instance-exists'
         }
       } elseif ($ocVerCheck -and $ocVerCheck.PSObject.Properties['ExternalInstalled'] -and $ocVerCheck.ExternalInstalled) {
-        if ($ocVerCheck.NeedsUpgrade) {
-          $openClawUpgradeMode = $true
-        } else {
-          $openClawSkipUpToDate = $true
+        $hasForeignConfiguredState = (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.openclaw\openclaw.json') -PathType Leaf)
+        if ($hasForeignConfiguredState -or ($isModularRun -and [string]::IsNullOrWhiteSpace([string]$settings.telegram_token))) {
+          if ($ocVerCheck.NeedsUpgrade) {
+            $openClawUpgradeMode = $true
+          } else {
+            $openClawSkipUpToDate = $true
+          }
         }
       }
       if (-not $openClawUpgradeMode -and -not $openClawSkipUpToDate -and -not $openClawSyncExistingMode) {
@@ -686,6 +743,23 @@ requires_openai_auth = true
         if ($env:OS -eq 'Windows_NT') {
           $ownShimDir = if ($env:LOCALAPPDATA) { Resolve-SafeCanonicalPath (Join-Path $env:LOCALAPPDATA 'OpenClaw\bin') } else { '' }
           $npmRoamingDir = if ($env:APPDATA) { Resolve-SafeCanonicalPath (Join-Path $env:APPDATA 'npm') } else { '' }
+          $quarantinableShimDirs = @()
+          if ($npmRoamingDir) { $quarantinableShimDirs += $npmRoamingDir }
+          foreach ($extraShimRoot in @(
+            $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Programs\nodejs' }),
+            $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Volta\bin' }),
+            $(if ($env:USERPROFILE) { Join-Path $env:USERPROFILE 'scoop\shims' }),
+            $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'nodejs' })
+          )) {
+            if ($extraShimRoot -and (Test-Path -LiteralPath $extraShimRoot -PathType Container)) {
+              $quarantinableShimDirs += (Resolve-SafeCanonicalPath $extraShimRoot)
+            }
+          }
+          if ($env:APPDATA -and (Test-Path -LiteralPath (Join-Path $env:APPDATA 'nvm') -PathType Container)) {
+            foreach ($nvmSub in @(Get-ChildItem -LiteralPath (Join-Path $env:APPDATA 'nvm') -Directory -Filter 'v*' -ErrorAction SilentlyContinue)) {
+              $quarantinableShimDirs += (Resolve-SafeCanonicalPath $nvmSub.FullName)
+            }
+          }
           $rootHasComplete = (Test-Path -LiteralPath (Join-Path $root 'openclaw-instance.ps1') -PathType Leaf)
           $foreignLegacyConfigured = (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.openclaw\openclaw.json') -PathType Leaf)
           foreach ($cmdHit in @(Get-Command openclaw -All -ErrorAction Ignore)) {
@@ -695,17 +769,17 @@ requires_openai_auth = true
               foreach ($staleShim in @(Get-ChildItem -LiteralPath $cmdSrcDir -Filter 'openclaw*.cmd' -ErrorAction SilentlyContinue)) {
                 Remove-Item -LiteralPath $staleShim.FullName -Force -ErrorAction SilentlyContinue
               }
-            } elseif ($npmRoamingDir -and $cmdSrcDir -ieq $npmRoamingDir -and (-not $foreignLegacyConfigured)) {
-              $shimBackupDir = Join-Path $npmRoamingDir ('backup-openclaw-shims-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+            } elseif ((-not $foreignLegacyConfigured) -and (@($quarantinableShimDirs | Where-Object { $_ -and ($_ -ieq $cmdSrcDir) }).Count -gt 0)) {
+              $shimBackupDir = Join-Path $cmdSrcDir ('backup-openclaw-shims-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
               try {
                 [void][IO.Directory]::CreateDirectory($shimBackupDir)
-                foreach ($shimName in @('openclaw', 'openclaw.cmd', 'openclaw.ps1')) {
-                  $shimCand = Join-Path $npmRoamingDir $shimName
+                foreach ($shimName in @('openclaw', 'openclaw.cmd', 'openclaw.ps1', 'openclaw.exe')) {
+                  $shimCand = Join-Path $cmdSrcDir $shimName
                   if (Test-Path -LiteralPath $shimCand -PathType Leaf) {
                     Move-Item -LiteralPath $shimCand -Destination (Join-Path $shimBackupDir $shimName) -Force -ErrorAction Stop
                   }
                 }
-                Write-RedactedInstallLog -Entry "Moved unconfigured user npm global openclaw shims to $shimBackupDir"
+                Write-RedactedInstallLog -Entry "Moved unconfigured openclaw shims from $cmdSrcDir to $shimBackupDir"
               } catch { }
             }
           }

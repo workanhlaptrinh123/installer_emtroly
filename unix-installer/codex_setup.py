@@ -333,7 +333,7 @@ def fetch_latest_npm_codex_version(timeout: float = 5.0) -> str:
         return ""
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "AnhLapTrinh-EmTroLy-Installer/1.0", "Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with net_utils.urlopen_with_retry(req, timeout=int(max(3, timeout)), retries=2) as resp:
             payload = json.loads(resp.read(262144).decode("utf-8", errors="ignore"))
         ver = str((payload or {}).get("version") or "").strip()
         if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?", ver):

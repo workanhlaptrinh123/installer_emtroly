@@ -332,16 +332,22 @@ def resolve_source(lock: dict, temp_root: Path, allow_local_override: bool = Tru
 
 
 def copy_source(source: Path, target: Path) -> None:
-    target.mkdir(parents=True, exist_ok=True)
-    excluded = ignore_runtime(str(source), [item.name for item in source.iterdir()])
-    for item in source.iterdir():
-        if item.name in excluded:
-            continue
-        destination = target / item.name
-        if item.is_dir():
-            shutil.copytree(item, destination, dirs_exist_ok=True, ignore=ignore_runtime)
-        else:
-            shutil.copy2(item, destination)
+    os.makedirs(_win_fs_path(target), exist_ok=True)
+    source_resolved = source.resolve()
+    target_resolved = target.resolve()
+    for src_root, dir_names, file_names in os.walk(_win_fs_path(source_resolved)):
+        clean_root = src_root[4:] if src_root.startswith("\\\\?\\") and not src_root.startswith("\\\\?\\UNC\\") else src_root
+        rel_root = Path(clean_root).resolve().relative_to(source_resolved)
+        excluded_dirs = ignore_runtime(clean_root, dir_names)
+        dir_names[:] = [d for d in dir_names if d not in excluded_dirs]
+        excluded_files = ignore_runtime(clean_root, file_names)
+        for fname in file_names:
+            if fname in excluded_files:
+                continue
+            src_file = Path(clean_root) / fname
+            dst_file = target_resolved / rel_root / fname
+            os.makedirs(_win_fs_path(dst_file.parent), exist_ok=True)
+            shutil.copy2(_win_fs_path(src_file), _win_fs_path(dst_file))
 
 
 def _local_installer_version_key() -> tuple[int, ...]:
@@ -454,6 +460,46 @@ def _ensure_host_media_prereqs() -> None:
                 stdin=subprocess.DEVNULL,
                 check=False,
             )
+        if not all((sys_root / d).is_file() for d in vc_dlls) and os.environ.get("MC_VIDEO_SKIP_VC_DOWNLOAD") != "1":
+            ps_exe = sys_root / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+            if ps_exe.is_file():
+                try:
+                    with tempfile.TemporaryDirectory(prefix="mc-vcredist-") as vctd:
+                        vc_exe = Path(vctd) / "vc_redist.x64.exe"
+                        req = urllib.request.Request(
+                            "https://aka.ms/vs/17/release/vc_redist.x64.exe",
+                            headers={"User-Agent": "EmTroLy-MCVideo/1.0"},
+                        )
+                        with urllib.request.urlopen(req, timeout=120) as resp, vc_exe.open("wb") as out:
+                            shutil.copyfileobj(resp, out)
+                        sig_res = subprocess.run(
+                            [
+                                str(ps_exe), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                                "$s = Get-AuthenticodeSignature -LiteralPath $args[0]; "
+                                "if ($s.SignerCertificate -and $s.SignerCertificate.Subject -match 'Microsoft Corporation') { exit 0 } else { exit 1 }",
+                                str(vc_exe),
+                            ],
+                            capture_output=True,
+                            timeout=30,
+                            stdin=subprocess.DEVNULL,
+                            check=False,
+                        )
+                        if sig_res.returncode == 0:
+                            subprocess.run(
+                                [str(vc_exe), "/install", "/quiet", "/norestart"],
+                                capture_output=True,
+                                timeout=300,
+                                stdin=subprocess.DEVNULL,
+                                check=False,
+                            )
+                except Exception as exc:
+                    print(f"[Lưu ý] Tự tải VC++ Redistributable không hoàn tất ({exc}).", flush=True)
+            if not all((sys_root / d).is_file() for d in vc_dlls):
+                print(
+                    "[Cảnh báo] Máy chưa có đủ Microsoft Visual C++ Redistributable x64 (vcruntime140_1.dll). "
+                    "Hãy cài tại https://aka.ms/vs/17/release/vc_redist.x64.exe để giọng đọc Piper & ONNX hoạt động ổn định.",
+                    flush=True,
+                )
         if not shutil.which("ffmpeg") and shutil.which("winget"):
             print("Đang cài đặt FFmpeg chuẩn Studio qua winget...", flush=True)
             subprocess.run(
@@ -568,7 +614,7 @@ def _write_app_ditto_ready_marker(target: Path) -> None:
     )
 
 
-def find_openclaw_config() -> Path:
+def find_openclaw_config_optional() -> Path | None:
     configured = os.environ.get("OPENCLAW_CONFIG_PATH", "").strip()
     candidates = [Path(configured)] if configured else []
     home = Path.home()
@@ -577,6 +623,13 @@ def find_openclaw_config() -> Path:
     for candidate in candidates:
         if candidate.is_file():
             return candidate.resolve()
+    return None
+
+
+def find_openclaw_config() -> Path:
+    found = find_openclaw_config_optional()
+    if found:
+        return found
     raise RuntimeError("Không tìm thấy openclaw.json để đăng ký plugin MC Video.")
 
 
@@ -730,6 +783,25 @@ def main() -> int:
     args = parser.parse_args()
     lock = read_lock()
     target = app_root()
+    if (
+        os.environ.get("MC_VIDEO_SKIP_DISK_CHECK", "").strip() != "1"
+        and os.environ.get("MC_VIDEO_SKIP_DEPENDENCIES", "").strip() != "1"
+        and os.environ.get("MC_VIDEO_SKIP_DITTO", "").strip() != "1"
+        and not _is_ditto_ready_on_target(target)
+    ):
+        probe_dir = target if target.exists() else target.parent
+        while not probe_dir.exists() and probe_dir.parent != probe_dir:
+            probe_dir = probe_dir.parent
+        try:
+            free_bytes = shutil.disk_usage(probe_dir).free
+            if free_bytes < 8 * 1024 * 1024 * 1024:
+                free_gb = free_bytes / (1024 ** 3)
+                raise RuntimeError(
+                    f"Ổ đĩa chứa {target} chỉ còn trống {free_gb:.1f} GB (cần tối thiểu 8.0 GB để tải PyTorch & bộ khẩu hình Ditto). "
+                    "Hãy giải phóng dung lượng ổ đĩa rồi bấm cài đặt lại."
+                )
+        except OSError:
+            pass
     if args.update:
         latest = fetch_latest_release(lock)
         current_path = target / "mc-video.runtime.json"
@@ -758,7 +830,15 @@ def main() -> int:
     apply_module_overlays(target, resolved_ver, prefer_remote=bool(args.update))
     raw_editor = target / "raw-editor"
     install_dependencies(raw_editor)
-    merge_plugin_config(find_openclaw_config(), target, lock)
+    oc_cfg_path = find_openclaw_config_optional()
+    if oc_cfg_path:
+        merge_plugin_config(oc_cfg_path, target, lock)
+    else:
+        print(
+            "[Lưu ý] Chưa tìm thấy openclaw.json trên máy — đã cài xong MC Video độc lập; "
+            "plugin Telegram sẽ được gắn tự động sau khi cài Em Trợ Lý.",
+            flush=True,
+        )
     _write_app_ditto_ready_marker(target)
     (target / "mc-video.runtime.json").write_text(
         json.dumps(
@@ -786,7 +866,7 @@ def main() -> int:
 
 
 def _notify_telegram_owners_direct(*, is_update: bool = False) -> None:
-    cfg_path = find_openclaw_config()
+    cfg_path = find_openclaw_config_optional()
     if not cfg_path or not cfg_path.is_file():
         return
     oc_root = cfg_path.parent

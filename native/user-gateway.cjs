@@ -224,11 +224,19 @@ if (action === 'start') {
     if (activeChild && activeChild.pid) {
       try { activeChild.kill('SIGTERM'); } catch {}
     }
+    try { if (fs.existsSync(pidFile)) fs.unlinkSync(pidFile); } catch {}
     try { if (fs.existsSync(stopFile)) fs.unlinkSync(stopFile); } catch {}
     process.exit(0);
   };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
+
+  const stopWatcher = setInterval(() => {
+    if (fs.existsSync(stopFile) || fs.existsSync(manualStopFile)) {
+      shutdown();
+    }
+  }, 400);
+  if (typeof stopWatcher.unref === 'function') stopWatcher.unref();
 
   const probeHealthAsync = () =>
     new Promise((resolve) => {

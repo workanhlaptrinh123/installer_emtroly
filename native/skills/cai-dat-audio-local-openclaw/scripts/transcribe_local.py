@@ -1,9 +1,35 @@
 #!/usr/bin/env python3
 import argparse
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    import msvcrt, os as _os_lock
+
+    class _WinFcntl:
+        LOCK_SH, LOCK_EX, LOCK_NB, LOCK_UN = 1, 2, 4, 8
+
+        @staticmethod
+        def flock(fd, operation):
+            fileno = fd if isinstance(fd, int) else fd.fileno()
+            _os_lock.lseek(fileno, 0, _os_lock.SEEK_SET)
+            if operation & 8:
+                try:
+                    msvcrt.locking(fileno, msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+                return
+            try:
+                msvcrt.locking(fileno, msvcrt.LK_NBLCK if (operation & 4) else msvcrt.LK_LOCK, 1)
+            except OSError as exc:
+                raise BlockingIOError(str(exc)) from exc
+
+    fcntl = _WinFcntl()
 import json
 import os
-import resource
+try:
+    import resource
+except ImportError:
+    resource = None
 import subprocess
 import sys
 import tempfile
@@ -117,7 +143,7 @@ def main():
     finally:
         wall_seconds = max(time.monotonic() - started_wall, 0.001)
         cpu_seconds = max(time.process_time() - started_cpu, 0.0)
-        max_rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+        max_rss_mb = (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024) if resource is not None else 0.0
         append_metrics(metrics_path, {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "status": status,

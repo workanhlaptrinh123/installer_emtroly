@@ -113,10 +113,11 @@ class RecoveryTests(unittest.TestCase):
         metadata = self.path.stat()
         result = self.apply()
         backup = Path(result["backupDir"])
-        self.assertEqual(self.path.stat().st_mode & 0o777, 0o640)
-        self.assertEqual(self.path.stat().st_uid, metadata.st_uid)
-        self.assertEqual(backup.stat().st_mode & 0o777, 0o700)
-        self.assertEqual((backup / "openclaw.json").stat().st_mode & 0o777, 0o600)
+        if os.name != "nt":
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o640)
+            self.assertEqual(self.path.stat().st_uid, metadata.st_uid)
+            self.assertEqual(backup.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((backup / "openclaw.json").stat().st_mode & 0o777, 0o600)
         self.assertEqual((backup / "openclaw.json").read_bytes(), self.original)
         restored = guard.rollback_target(self.root, self.runtime, backup)
         self.assertEqual(restored["action"], "rolled-back")
@@ -174,9 +175,14 @@ class RecoveryTests(unittest.TestCase):
     def test_config_file_symlink_and_ambiguous_json_are_refused(self):
         alternate = self.root / "other.json"
         self.path.rename(alternate)
-        self.path.symlink_to(alternate)
-        with self.assertRaises(guard.GuardError):
-            guard.read_config(self.root)
+        try:
+            self.path.symlink_to(alternate)
+        except OSError as err:
+            if getattr(err, "winerror", None) != 1314:
+                raise
+        else:
+            with self.assertRaises(guard.GuardError):
+                guard.read_config(self.root)
         for payload in [b'{"same":1,"same":2}', b'{"value": NaN}', b'{"apiKey": "PRIVATE-FIXTURE", invalid}']:
             with self.subTest(payload=payload):
                 with self.assertRaises(guard.GuardError) as result:

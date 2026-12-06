@@ -15,6 +15,7 @@ Skill này kết nối Em Trợ Lý với ứng dụng **Video Đồ Họa Studi
 ### Chế độ A — Tạo Mới Từ Ý Tưởng / Kịch Bản (`StudioProReel`)
 - **5 Phong cách Studio**: Giải thích Công nghệ & AI (`tech_explainer`), Điện ảnh B-Roll Vox (`cinematic_broll`), Quảng cáo Khóa học/Sản phẩm (`course_promo`), Số liệu Infographic (`data_infographic`), Bản tin nhanh (`fast_news`).
 - **8 Loại cảnh Remotion chuyển động** kèm `@remotion/transitions` (Slide, Wipe, Fade): `hero_cinematic`, `split_showcase`, `workflow_steps`, `metric_chart` (nhảy số live counter + biểu đồ cột động), `terminal_ui` (gõ lệnh trực tiếp), `before_after`, `broll_quote_focus`, `cta_outro` gắn **Brand Kit** (Logo bo góc giữ nguyên tỷ lệ).
+- **Ưu tiên lồng ghép Video B-Roll / Ảnh đính kèm của người dùng**: Nếu người dùng gửi kèm video cảnh quay (B-Roll không lời thoại như cảnh quán cafe, văn phòng, sản phẩm) hoặc yêu cầu lồng tiếng AI trên video đính kèm, truyền `--clips "<clip1.mp4>"` để hệ thống tự cắt các phân đoạn video thật của người dùng làm nền chuyển động Full HD xuyên suốt các cảnh đồ họa.
 - **Giọng đọc & Âm thanh Studio**: Mặc định luôn sử dụng **Giọng Piper Quang Huy** (`vi_VN-csa-voice-piper-v3-medium.onnx`, `speaker_id = 2`, căn chỉnh mốc từng chữ qua `faster-whisper`, kèm tùy chọn ElevenLabs / Neural khi người dùng yêu cầu riêng); hòa âm nhạc nền đa nhạc cụ + hiệu ứng âm thanh SFX (`whoosh`, `pop`, `riser_hit`, `tick`) + `sidechaincompress` tự dìm nhạc dưới giọng đọc chuẩn `-14 LUFS`.
 
 ### Chế độ B — Biên Tập & Ghép Nối Nhiều Video Quay Sẵn (`StudioFootageReel`)
@@ -33,7 +34,7 @@ Skill này kết nối Em Trợ Lý với ứng dụng **Video Đồ Họa Studi
    $omDir = "$env:LOCALAPPDATA\EmTroLy\Apps\openmontage-video"
    & "$omDir\.venv\Scripts\python.exe" -X utf8 "$omDir\studio\telegram_studio_render.py" --job-id "om-<slug>" --prompt "<yeu_cau>" --plan-only
    ```
-   *(Nếu người dùng cung cấp danh sách file video quay sẵn hoặc ảnh tư liệu đính kèm trong phiên làm việc, truyền thêm `--clips "<clip1.mp4>"` hoặc `--images "<anh1.jpg>"`)*
+   *(Luôn kiểm tra file ngữ cảnh đúng đường dẫn `$env:USERPROFILE\openclaw\unified-app-context.json` — tuyệt đối KHÔNG tìm ở `$env:LOCALAPPDATA\OpenClaw` — cùng thư mục `$env:USERPROFILE\openclaw\media\inbound`. Nếu có video hoặc ảnh đính kèm, BẮT BUỘC truyền `--clips "<clip1.mp4>"` và/hoặc `--images "<anh1.jpg>"`; hỗ trợ tự động cả đường dẫn ổ đĩa thật lẫn URI `media://inbound/...`)*
    - Gửi nội dung `formatted_script` cho người dùng xem và mời nhắn **“Duyệt”**.
 
 2. **Lượt 2 — AI Hiểu Ngữ Cảnh Tự Nhiên (Duyệt 1 lần hoặc Vừa sửa nhẹ vừa chốt xuất luôn)**:
