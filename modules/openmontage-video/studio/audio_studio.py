@@ -18,7 +18,10 @@ import wave
 from pathlib import Path
 from typing import Any
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:  # pragma: no cover - optional outside studio venv
+    np = None  # type: ignore[assignment]
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 

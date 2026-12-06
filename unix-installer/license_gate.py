@@ -10,12 +10,26 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
+import unicodedata
 import urllib.error
 import urllib.request
 import uuid
 
 OFFICIAL_AUTHORITY_BASE = "https://codex.anhlaptrinh.vn/v1"
+
+
+def normalize_license_key(raw_key: str | None) -> str:
+    if not raw_key:
+        return ""
+    s = str(raw_key)
+    s = "".join(ch for ch in s if unicodedata.category(ch) not in ("Cf", "Cc") or ch in ("\t", "\n", "\r"))
+    s = s.replace("\u00a0", " ").strip()
+    s = re.sub(r"^['\"“”‘’\s]+|['\"“”‘’\s]+$", "", s).strip()
+    s = re.sub(r"^(?:authorization\s*:\s*)?bearer\s+", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"['\"“”‘’\s]+", "", s)
+    return s.strip()
 
 
 def get_machine_binding_id() -> str:
@@ -79,7 +93,7 @@ def _derive_keystream(machine_id: str, nonce: bytes, length: int) -> bytes:
 
 
 def seal_machine_activation(api_key: str, machine_id: str | None = None) -> str:
-    clean = (api_key or "").strip()
+    clean = normalize_license_key(api_key)
     if not clean:
         raise ValueError("missing-api-key")
     mid = (machine_id or get_machine_binding_id()).strip()
@@ -331,7 +345,7 @@ def verify_license_key(
     authority_base_url: str | None = None,
     opener=None,
 ) -> dict:
-    clean = (api_key or "").strip()
+    clean = normalize_license_key(api_key)
     if not clean:
         return {
             "valid": False,
@@ -339,6 +353,14 @@ def verify_license_key(
             "network_error": False,
             "models": [],
             "message": "Vui lòng nhập Khóa kích hoạt (Provider API Key) do Anh Lập Trình cấp.",
+        }
+    if any(ord(c) < 0x21 or ord(c) > 0x7E for c in clean):
+        return {
+            "valid": False,
+            "revoked": True,
+            "network_error": False,
+            "models": [],
+            "message": "Khóa kích hoạt chứa ký tự lạ không hợp lệ. Vui lòng sao chép lại đúng mã sk-... trên codex.anhlaptrinh.vn.",
         }
 
     env_base = os.environ.get("EMTROLY_LICENSE_API_BASE", "").strip()

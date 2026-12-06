@@ -11,10 +11,16 @@ from unittest import mock
 
 
 RELEASE = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(RELEASE.parents[1] / "installer-web"))
-import app as installer_web
-from local_prompt import skill_install_guide
-from telegram_automation import POLICY_READ_SCRIPT
+WEB_DIR = RELEASE.parents[1] / "installer-web"
+if WEB_DIR.is_dir():
+    sys.path.insert(0, str(WEB_DIR))
+    import app as installer_web
+    from local_prompt import skill_install_guide
+    from telegram_automation import POLICY_READ_SCRIPT
+else:
+    installer_web = None
+    skill_install_guide = None
+    POLICY_READ_SCRIPT = None
 
 
 class TelegramGroupAllowlistTests(unittest.TestCase):
@@ -84,9 +90,10 @@ class TelegramGroupAllowlistTests(unittest.TestCase):
         self.assertEqual(group["tools"]["allow"], ["*"])
         self.assertEqual(account["dmPolicy"], "allowlist")
         self.assertEqual(account["allowFrom"], ["123456789"])
-        checks, message = self.healthcheck(document)
-        check = next(item for item in checks if item["name"] == "telegram_group_allowlist_full_tools")
-        self.assertEqual(check["group_ids"], [self.settings["group_id"]])
+        if installer_web is not None:
+            checks, message = self.healthcheck(document)
+            check = next(item for item in checks if item["name"] == "telegram_group_allowlist_full_tools")
+            self.assertEqual(check["group_ids"], [self.settings["group_id"]])
 
     def test_optional_missing_group_creates_empty_allowlist_without_wildcard(self):
         for payload in (
@@ -109,6 +116,7 @@ class TelegramGroupAllowlistTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("group allowlist", result.stderr)
 
+    @unittest.skipIf(installer_web is None, "External installer-web repository is not present")
     def test_healthcheck_rejects_legacy_open_wildcard_and_undeclared_groups(self):
         original = self.generated_config()
         for mutation in ("open", "wildcard", "extra", "missing", "restricted"):
@@ -129,6 +137,7 @@ class TelegramGroupAllowlistTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     self.healthcheck(document)
 
+    @unittest.skipIf(skill_install_guide is None, "External installer-web repository is not present")
     def test_local_prompt_keeps_zalo_policy_separate_and_requires_rejection_checks(self):
         guide = skill_install_guide(dict(self.settings, modules=["zalo-personal"]), None,
                                    RELEASE, "https://installer.example")
@@ -142,8 +151,8 @@ class TelegramGroupAllowlistTests(unittest.TestCase):
         self.assertNotIn("KHÔNG tự khóa wildcard group lại", prompt)
 
     def test_windows_installer_does_not_fall_back_to_any_group(self):
-        installer = (RELEASE / "install-native-windows.ps1").read_text()
-        self.assertIn("$targetGroup = $GroupId", installer)
+        installer = (RELEASE / "install-native-windows.ps1").read_text(encoding="utf-8-sig")
+        self.assertIn("foreach ($targetGroup in $groupIds)", installer)
         self.assertIn("groupPolicy='allowlist'; groupAllowFrom=@('*')", installer)
         self.assertNotIn("else { '*' }", installer)
         self.assertNotIn("groupPolicy='open'", installer)

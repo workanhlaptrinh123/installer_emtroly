@@ -5,10 +5,15 @@ import unittest
 
 
 RELEASE = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(RELEASE.parents[1] / "installer-web"))
-from local_prompt import skill_install_guide
+WEB_DIR = RELEASE.parents[1] / "installer-web"
+if WEB_DIR.is_dir():
+    sys.path.insert(0, str(WEB_DIR))
+    from local_prompt import skill_install_guide
+else:
+    skill_install_guide = None
 
 
+@unittest.skipIf(skill_install_guide is None, "External installer-web repository is not present")
 class LocalPromptTests(unittest.TestCase):
     def guide(self, modules):
         return skill_install_guide({"name": "fixture", "modules": modules}, None, RELEASE, "https://installer.example")

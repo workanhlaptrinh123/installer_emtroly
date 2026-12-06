@@ -147,6 +147,7 @@ class OpenMontageVideoModuleTests(unittest.TestCase):
             self.assertEqual(enriched[0].get("imageFile"), "user_photo_1.jpg")
             self.assertEqual(enriched[-1].get("imageFile"), "user_photo_1.jpg")
 
+    @unittest.skipIf(audio_studio.np is None, "numpy is required for raw audio synthesis")
     def test_bgm_and_sfx_audio_synthesis(self):
         if not shutil.which("ffmpeg"):
             self.skipTest("ffmpeg not installed")
@@ -529,6 +530,17 @@ console.log("AI_ROUTER_SUITE_OK");
                     Path(td) / "stt_work",
                 )
                 self.assertEqual(mode, "pro_broll")
+                for pro_cue in (
+                    "tạo video nói về anh lập trình em nhé",
+                    "Tạo video dọc 20s giới thiệu Anh Lập Trình, giọng Piper Quang Huy, B-Roll",
+                    "Lời thoại: Anh Lập Trình là đơn vị chuyên xây dựng trợ lý AI",
+                ):
+                    self.assertIsNotNone(om_studio._PRO_VOICEOVER_CUE_RE.search(pro_cue), pro_cue)
+                self.assertIsNone(
+                    om_studio._RAW_MONTAGE_CUE_RE.search("Ưu tiên lồng ghép video người dùng gửi làm B-Roll nền"),
+                    "'lồng ghép video' must NEVER trigger raw footage montage!",
+                )
+                self.assertIsNotNone(om_studio._RAW_MONTAGE_CUE_RE.search("Ghép nhiều video tự quay này lại và cắt khoảng lặng"))
 
                 plan = om_studio.build_fallback_pro_storyboard("Buổi sáng đi cà phê", 16, "9:16", "cinematic_broll")
                 draft_text = om_studio.format_studio_plan_for_approval(
@@ -563,7 +575,7 @@ console.log("AI_ROUTER_SUITE_OK");
         self.assertTrue(plugin_entry.is_file())
 
         with tempfile.TemporaryDirectory(prefix="om-e2e-sim-") as td:
-            sim_root = Path(td)
+            sim_root = Path(td).resolve()
             state_dir = sim_root / "openclaw"
             inbound_dir = state_dir / "media" / "inbound"
             inbound_dir.mkdir(parents=True)
@@ -571,6 +583,10 @@ console.log("AI_ROUTER_SUITE_OK");
             # Isolated OpenMontage app dir with repo `STUDIO_DIR` and lightweight `.venv` linked via `.pth` (zero junctions)
             fake_om_dir = sim_root / "om-app"
             shutil.copytree(STUDIO_DIR, fake_om_dir / "studio")
+            (fake_om_dir / ".env").write_text(
+                "OPENAI_API_KEY=sk-sim-local\nOPENAI_BASE_URL=http://127.0.0.1:1\n",
+                encoding="utf-8",
+            )
             subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(fake_om_dir / ".venv")], check=True, timeout=60)
             real_installed_om = om_installer.app_root()
             for sp_cand in (
@@ -927,6 +943,78 @@ assert.equal(outboundSends, 0, "Scheduler must NOT duplicate-send after Python d
 const remainingFiles = await fs.readdir(omStateDir);
 assert.equal(remainingFiles.includes(`${{hashPrefix}}.${{fakeJobId}}.pending`), false, "Pending marker must be cleaned up once direct_delivery=sent");
 
+// SCENARIO 10: Explicit user `resend_video` MUST still deliver MP4 even when `direct_delivery === "sent"`!
+const latestMarker = path.join(omStateDir, `${{hashPrefix}}.latest`);
+await fs.writeFile(latestMarker, fakeJobId);
+await fs.writeFile(
+  path.join(stateRoot, "unified-app-context.json"),
+  JSON.stringify({{
+    version: 1,
+    sessions: {{
+      "emtroly:6980864856": {{
+        activeApp: "openmontage-video",
+        stage: "done",
+        jobId: fakeJobId,
+        topic: "Tạo video đồ họa 15s về buổi sáng cà phê",
+        updatedAt: Date.now(),
+      }},
+    }},
+  }})
+);
+process.env.EMTROLY_AI_ROUTER_MOCK_JSON = JSON.stringify({{ intent: "resend_video", target_app: "openmontage-video" }});
+const r10 = await onBeforeDispatch(
+  {{
+    messageId: "110",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "Gửi lại video giúp anh nhé",
+  }},
+  baseCtx("110")
+);
+delete process.env.EMTROLY_AI_ROUTER_MOCK_JSON;
+assert.equal(r10?.handled, true, "Scenario 10 must handle resend_video");
+assert.equal(outboundSends, 1, "Scenario 10 must force-resend MP4 via sendMedia even when direct_delivery=sent");
+
+// SCENARIO 11: User uploaded a real video clip and says generic "tạo video nói về anh lập trình em nhé" (without typing "đồ họa")
+// MUST route to openmontage-video (NOT video-factory-ai) so the user's attached video is used!
+onMessageReceived(
+  {{
+    from: "telegram:6980864856",
+    senderId: "6980864856",
+    sessionKey: "agent:main:main",
+    messageId: "111",
+    content: "<media:video>",
+    media: [{{ path: `media://inbound/${{clipNewMovName}}`, kind: "video", contentType: "video/quicktime" }}],
+  }},
+  baseCtx("111")
+);
+await onBeforeDispatch(
+  {{
+    messageId: "111",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "<media:video>\\n[Video attachment not analyzed: no video-understanding model is configured]",
+  }},
+  baseCtx("111")
+);
+const r11 = await onBeforeDispatch(
+  {{
+    messageId: "112",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "tạo video nói về anh lập trình em nhé",
+  }},
+  baseCtx("112")
+);
+assert.equal(r11?.handled, true, "Scenario 11 must intercept generic video creation when user clip is staged");
+assert.match(r11.text, /Đã gắn 1 video đính kèm/);
+
 console.log("ALL_E2E_PLUGIN_SCENARIOS_PASSED");
 """;
 
@@ -944,14 +1032,26 @@ console.log("ALL_E2E_PLUGIN_SCENARIOS_PASSED");
 
             # SCENARIO 8: Real Studio Pro precheck render verification with `.mov` clip -> verify real B-Roll MP4 segments + 1080x1920 Remotion PNG frames!
             real_om = om_installer.app_root()
-            if (real_installed_check := real_om / "remotion-composer/node_modules/@remotion/cli/remotion-cli.js").is_file():
-                precheck_rep = om_studio.run_studio_job(
-                    om_root=real_om,
-                    job_id="om-sim-precheck-mov",
-                    prompt="Tạo video đồ họa 15s về buổi sáng cà phê",
-                    review_only=True,
-                    clips=[clip_new_mov],
-                )
+            import importlib.util as _imp_util
+            if (
+                (real_om / "remotion-composer/node_modules/@remotion/cli/remotion-cli.js").is_file()
+                and audio_studio.np is not None
+                and _imp_util.find_spec("jsonschema") is not None
+            ):
+                from unittest import mock
+
+                with mock.patch.dict(
+                    os.environ,
+                    {"OPENAI_API_KEY": "sk-sim-local", "OPENAI_BASE_URL": "http://127.0.0.1:1"},
+                    clear=False,
+                ):
+                    precheck_rep = om_studio.run_studio_job(
+                        om_root=real_om,
+                        job_id="om-sim-precheck-mov",
+                        prompt="Tạo video đồ họa 15s về buổi sáng cà phê",
+                        review_only=True,
+                        clips=[clip_new_mov],
+                    )
                 self.assertTrue(precheck_rep["ok"])
                 self.assertEqual(precheck_rep["composition"], "StudioProReel")
                 self.assertEqual(precheck_rep["resolution"], "1080x1920")

@@ -14,9 +14,14 @@ SPEC = importlib.util.spec_from_file_location("native_owner_qr", RELEASE / "nati
 NATIVE = importlib.util.module_from_spec(SPEC)
 sys.path.insert(0, str(Path(SPEC.origin).parent))
 SPEC.loader.exec_module(NATIVE)
-sys.path.insert(0, str(RELEASE.parents[1] / "installer-web"))
-from local_prompt import skill_install_guide
-import app
+WEB_DIR = RELEASE.parents[1] / "installer-web"
+if WEB_DIR.is_dir():
+    sys.path.insert(0, str(WEB_DIR))
+    from local_prompt import skill_install_guide
+    import app
+else:
+    skill_install_guide = None
+    app = None
 
 
 class OwnerQrTests(unittest.TestCase):
@@ -34,7 +39,7 @@ class OwnerQrTests(unittest.TestCase):
         config = self.config()
         original = json.dumps(config)
         settings = self.settings(config)
-        self.assertEqual(settings["cliPrefix"], ["/cli.mjs"])
+        self.assertEqual(settings["cliPrefix"], [str(Path("/cli.mjs"))])
         self.assertEqual(json.dumps(config), original)
 
     def test_public_allow_from_is_not_owner(self):
@@ -49,6 +54,7 @@ class OwnerQrTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.settings(config)
 
+    @unittest.skipIf(skill_install_guide is None, "External installer-web repository is not present")
     def test_web_prompt_has_native_helper_and_receipt_gates(self):
         guide = skill_install_guide({"modules": ["zalo-personal"]}, None, RELEASE, "https://installer.example")
         self.assertEqual(guide["prompt_revision"], "20261023-telegram-group-allowlist")
@@ -57,6 +63,7 @@ class OwnerQrTests(unittest.TestCase):
         modules = json.loads((RELEASE / "native/module-skills.json").read_text())
         self.assertIn("telegram-zalo-owner-login", modules["zalo-personal"])
 
+    @unittest.skipIf(app is None, "External installer-web repository is not present")
     def test_web_qr_refuses_missing_owner_tool_without_sending(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(app, "JOB_DIR", Path(directory)):
             job_id = "job-20261016-000000-abcdef"
@@ -67,6 +74,7 @@ class OwnerQrTests(unittest.TestCase):
             self.assertEqual(job["qr_status"], "failed")
             self.assertIn("owner Telegram", job["error"])
 
+    @unittest.skipIf(app is None, "External installer-web repository is not present")
     def test_web_never_equates_qr_send_with_login_success(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(app, "JOB_DIR", Path(directory)):
             job_id = "job-20261016-000000-abcdef"

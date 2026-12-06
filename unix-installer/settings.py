@@ -5,9 +5,10 @@ from urllib.parse import urlsplit
 
 
 MODELS = {"gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.2-astra"}
-INVISIBLE_CHARS_RE = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff\u00a0]")
+INVISIBLE_CHARS_RE = re.compile(r"[\u200b\u200c\u200d\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff\u00a0]")
 LEADING_DASH_RE = re.compile(r"^[\u2010\u2011\u2012\u2013\u2014\u2212]+")
 MARKDOWN_LINK_RE = re.compile(r"^\[[^\]]*\]\((https?://[^)\s]+)\)$")
+KNOWN_V1_HOSTS = {"codex.anhlaptrinh.vn", "cdx.anhlaptrinh.vn", "9router.anhlaptrinh.vn"}
 
 
 def clean_text(value) -> str:
@@ -45,15 +46,27 @@ def normalize(raw_settings: dict) -> dict:
     tok = out.get("telegram_token", "")
     if isinstance(tok, str) and tok:
         tok_no_space = re.sub(r"\s+", "", tok)
-        bot_match = re.fullmatch(r"(?i)bot([0-9]{5,}:[A-Za-z0-9_-]{20,})", tok_no_space)
-        out["telegram_token"] = bot_match.group(1) if bot_match else tok_no_space
+        url_match = re.search(r"(?i)(?:^|/)bot([0-9]{5,}:[A-Za-z0-9_-]{20,})(?:[/?#]|$)", tok_no_space)
+        if url_match:
+            out["telegram_token"] = url_match.group(1)
+        else:
+            bot_match = re.fullmatch(r"(?i)bot([0-9]{5,}:[A-Za-z0-9_-]{20,})", tok_no_space)
+            out["telegram_token"] = bot_match.group(1) if bot_match else tok_no_space
 
     if isinstance(out.get("ai_api_key"), str):
-        out["ai_api_key"] = re.sub(r"\s+", "", out["ai_api_key"])
+        stripped_bearer = re.sub(r"(?i)^(?:authorization\s*:\s*)?bearer\s+", "", out["ai_api_key"].strip())
+        out["ai_api_key"] = re.sub(r"\s+", "", stripped_bearer)
 
     raw_owners = out.get("owner_ids", "")
     if isinstance(raw_owners, str) and raw_owners:
-        parts = [p.strip() for p in re.split(r"[,;\s]+", raw_owners) if p.strip()]
+        parts = []
+        for raw_part in re.split(r"[,;\s]+", raw_owners):
+            p = INVISIBLE_CHARS_RE.sub("", raw_part).strip()
+            pref = re.fullmatch(r"(?i)(?:telegram|tg|user|id):([1-9][0-9]*)", p)
+            if pref:
+                p = pref.group(1)
+            if p:
+                parts.append(p)
         deduped = list(dict.fromkeys(parts))
         out["owner_ids"] = ",".join(deduped)
 
@@ -73,7 +86,15 @@ def normalize(raw_settings: dict) -> dict:
         md = MARKDOWN_LINK_RE.fullmatch(raw_url)
         if md:
             raw_url = md.group(1).strip()
-        out["base_url"] = raw_url.rstrip("/")
+        raw_url = raw_url.rstrip("/")
+        raw_url = re.sub(r"(?i)/(chat/completions|completions|responses|models)$", "", raw_url).rstrip("/")
+        try:
+            parsed_u = urlsplit(raw_url)
+            if parsed_u.hostname and parsed_u.hostname.lower() in KNOWN_V1_HOSTS and parsed_u.path in ("", "/"):
+                raw_url = f"{raw_url}/v1"
+        except ValueError:
+            pass
+        out["base_url"] = raw_url
 
     if isinstance(out.get("gateway_port"), str):
         port_compact = re.sub(r"\s+", "", out["gateway_port"])
@@ -82,7 +103,10 @@ def normalize(raw_settings: dict) -> dict:
     configure_zalo = out.get("configure_zalo", True) is not False
     qr_owner = out.get("qr_owner_id", "")
     if isinstance(qr_owner, str):
-        qr_owner = re.sub(r"\s+", "", qr_owner)
+        qr_owner = re.sub(r"\s+", "", INVISIBLE_CHARS_RE.sub("", qr_owner))
+        qr_pref = re.fullmatch(r"(?i)(?:telegram|tg|user|id):([1-9][0-9]*)", qr_owner)
+        if qr_pref:
+            qr_owner = qr_pref.group(1)
         out["qr_owner_id"] = qr_owner
     if configure_zalo and not out.get("qr_owner_id"):
         first_owner = (out.get("owner_ids", "").split(",", 1)[0] or "").strip()

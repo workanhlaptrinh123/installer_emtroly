@@ -106,7 +106,9 @@ def collect():
         })
     print(f"\nCấu hình áp dụng: instance={values['member']}, provider={values['base_url']}, model={values['model']}")
     print("Các Telegram ID sẽ được cấp Full Exec: " + values["owner_ids"])
-    print("Các ID này có thể chạy lệnh và truy cập tệp của user này, kể cả ID không phải của bạn.")
+    if values.get("group_id", "").strip():
+        print("Các nhóm Telegram được cấp Full Exec cho thành viên trong nhóm: " + values["group_id"])
+    print("Các ID/nhóm này có thể chạy lệnh và truy cập tệp của user này, kể cả người không phải là bạn.")
     print("Chỉ tiếp tục nếu bạn tin tưởng TẤT CẢ các ID; nhấn Ctrl+C và chạy lại để thay đổi.")
     values["accept_full_access"] = prompt("Nhập DONGY để cấp quyền cho các ID trên và bắt đầu") == "DONGY"
     return settings.normalize(values)

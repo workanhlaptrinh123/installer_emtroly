@@ -2519,9 +2519,16 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
     return result
 
 
+def _approval_state_bases() -> tuple[Path, ...]:
+    env_state = os.environ.get("OPENCLAW_STATE_DIR", "").strip()
+    if env_state:
+        return (Path(env_state).resolve(),)
+    return (OPENCLAW_DIR, Path.home() / "openclaw")
+
+
 def _write_pending_video_approval(app_id: str, script_path: Path, title: str, draft_summary: str = "") -> None:
     now_ms = int(time.time() * 1000)
-    for base in (OPENCLAW_DIR, Path.home() / "openclaw"):
+    for base in _approval_state_bases():
         try:
             if base.is_dir():
                 marker = base / "pending-video-approval.json"
@@ -2565,7 +2572,7 @@ def _write_pending_video_approval(app_id: str, script_path: Path, title: str, dr
 
 def _clear_pending_video_approval(app_id: str) -> None:
     now_ms = int(time.time() * 1000)
-    for base in (OPENCLAW_DIR, Path.home() / "openclaw"):
+    for base in _approval_state_bases():
         try:
             marker = base / "pending-video-approval.json"
             if marker.is_file():

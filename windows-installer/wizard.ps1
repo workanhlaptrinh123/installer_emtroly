@@ -2879,21 +2879,42 @@ $script:asyncTasks = New-Object System.Collections.ArrayList
 $asyncTimer = New-Object System.Windows.Threading.DispatcherTimer
 $asyncTimer.Interval = [TimeSpan]::FromMilliseconds(120)
 $asyncTimer.Add_Tick({
+  $nowUtc = [DateTime]::UtcNow
   for ($i = $script:asyncTasks.Count - 1; $i -ge 0; $i--) {
     $item = $script:asyncTasks[$i]
-    if ($item.Handle.IsCompleted) {
+    $isTimedOut = (-not $item.Handle.IsCompleted) -and
+      ($item.TimeoutMs -gt 0) -and
+      (($nowUtc - $item.StartedAt).TotalMilliseconds -ge $item.TimeoutMs)
+    if ($item.Handle.IsCompleted -or $isTimedOut) {
       $script:asyncTasks.RemoveAt($i)
       $res = $null
       $err = $null
-      try {
-        $out = $item.Ps.EndInvoke($item.Handle)
-        if ($out -and $out.Count -gt 0) { $res = $out[$out.Count - 1] }
-      } catch {
-        $err = $_
-      } finally {
-        try { $item.Ps.Dispose() } catch { }
+      if ($isTimedOut) {
+        $err = New-Object System.TimeoutException('Quá thời gian chờ phản hồi mạng.')
+        $stalePs = $item.Ps
+        [void][System.Threading.ThreadPool]::QueueUserWorkItem({
+          param($p)
+          try { $p.Stop() } catch { }
+          try { $p.Dispose() } catch { }
+        }, $stalePs)
+      } else {
+        try {
+          $out = $item.Ps.EndInvoke($item.Handle)
+          if ($out -and $out.Count -gt 0) { $res = $out[$out.Count - 1] }
+        } catch {
+          $err = $_
+        } finally {
+          try { $item.Ps.Dispose() } catch { }
+        }
       }
-      try { & $item.OnComplete $res $err } catch { }
+      try {
+        & $item.OnComplete $res $err
+      } catch {
+        if ($script:licenseCheckRunning) {
+          $script:licenseCheckRunning = $false
+          try { Show-LicenseGate ("Gặp sự cố khi mở khóa giao diện: " + $_.Exception.Message) } catch { }
+        }
+      }
     }
   }
   if ($script:asyncTasks.Count -eq 0) { $asyncTimer.Stop() }
@@ -2903,7 +2924,8 @@ function Start-AsyncUiTask {
   param(
     [Parameter(Mandatory=$true)][scriptblock]$Work,
     [hashtable]$Params = @{},
-    [Parameter(Mandatory=$true)][scriptblock]$OnComplete
+    [Parameter(Mandatory=$true)][scriptblock]$OnComplete,
+    [int]$TimeoutMs = 25000
   )
   $ps = [PowerShell]::Create()
   [void]$ps.AddScript($Work.ToString())
@@ -2911,7 +2933,13 @@ function Start-AsyncUiTask {
     [void]$ps.AddParameter($k, $Params[$k])
   }
   $handle = $ps.BeginInvoke()
-  [void]$script:asyncTasks.Add([pscustomobject]@{ Ps = $ps; Handle = $handle; OnComplete = $OnComplete })
+  [void]$script:asyncTasks.Add([pscustomobject]@{
+    Ps         = $ps
+    Handle     = $handle
+    OnComplete = $OnComplete
+    StartedAt  = [DateTime]::UtcNow
+    TimeoutMs  = $TimeoutMs
+  })
   if (-not $asyncTimer.IsEnabled) { $asyncTimer.Start() }
 }
 
@@ -4704,11 +4732,28 @@ function Show-LicenseGate([string]$ErrorMessage = '', [switch]$AllowCancel) {
 function Unlock-LicenseGate([string]$VerifiedKey, [switch]$SkipSave) {
   $script:licenseVerified = $true
   $script:licenseCanDismiss = $false
-  $cleanKey = if ($VerifiedKey) { $VerifiedKey.Trim() } else { '' }
+  $script:licenseCheckRunning = $false
+  $cleanKey = if (Get-Command Normalize-EmTroLyApiKey -ErrorAction SilentlyContinue) {
+    Normalize-EmTroLyApiKey $VerifiedKey
+  } elseif ($VerifiedKey) {
+    $VerifiedKey.Trim()
+  } else { '' }
+
+  # Unlock UI controls FIRST so storage/ACL/dashboard edge cases on VMs or Sandboxes can never leave the gate stuck!
+  $licenseActivateBtn.IsEnabled = $true
+  $licenseActivateBtn.Content = 'Kích hoạt & Mở khóa phần mềm'
+  try { $licenseKeyBox.Clear() } catch { }
+  if ($licenseSignOutBtn) { $licenseSignOutBtn.Visibility = [System.Windows.Visibility]::Collapsed }
+  if ($licenseResetAllBtn) { $licenseResetAllBtn.Visibility = [System.Windows.Visibility]::Collapsed }
+  $licenseMsgBanner.Visibility = [System.Windows.Visibility]::Collapsed
+  $licenseGateOverlay.Visibility = [System.Windows.Visibility]::Collapsed
+  $sidebarLicensePill.Visibility = [System.Windows.Visibility]::Visible
+  if ($sidebarSignOutLicenseBtn) { $sidebarSignOutLicenseBtn.Visibility = [System.Windows.Visibility]::Visible }
+
   if ($cleanKey) {
     $script:sessionApiKeyFallback = $cleanKey
     if (-not $SkipSave -and (Get-Command Save-EmTroLyLicenseKey -ErrorAction SilentlyContinue)) {
-      Save-EmTroLyLicenseKey -ApiKey $cleanKey
+      try { Save-EmTroLyLicenseKey -ApiKey $cleanKey } catch { }
     }
     if (-not $script:isManageMode) {
       $prevHydr = $script:draftHydrating
@@ -4720,25 +4765,20 @@ function Unlock-LicenseGate([string]$VerifiedKey, [switch]$SkipSave) {
         if ($apiKeyBox.Text.Trim() -ceq $cleanKey) {
           $apiKeyFieldLabel.Text = 'Provider API Key (✓ Đã tự động điền từ khóa kích hoạt trên máy)'
         }
+      } catch {
       } finally {
         $script:draftHydrating = $prevHydr
       }
     }
     if ($script:retryEditor -and [string]::IsNullOrWhiteSpace($retryKeyPwdBox.Password)) {
-      $retryKeyPwdBox.Password = $cleanKey
+      try { $retryKeyPwdBox.Password = $cleanKey } catch { }
     }
   }
-  $licenseKeyBox.Clear()
-  if ($licenseSignOutBtn) { $licenseSignOutBtn.Visibility = [System.Windows.Visibility]::Collapsed }
-  if ($licenseResetAllBtn) { $licenseResetAllBtn.Visibility = [System.Windows.Visibility]::Collapsed }
-  $licenseGateOverlay.Visibility = [System.Windows.Visibility]::Collapsed
-  $sidebarLicensePill.Visibility = [System.Windows.Visibility]::Visible
-  if ($sidebarSignOutLicenseBtn) { $sidebarSignOutLicenseBtn.Visibility = [System.Windows.Visibility]::Visible }
   if ($script:isManageMode) {
-    Update-DashboardCards
+    try { Update-DashboardCards } catch { }
   }
   if (-not $SkipSave -and $window.IsLoaded -and (Get-Command Invoke-StartupAutoOpenClawUpgradeIfNeeded -ErrorAction SilentlyContinue)) {
-    Invoke-StartupAutoOpenClawUpgradeIfNeeded
+    try { Invoke-StartupAutoOpenClawUpgradeIfNeeded } catch { }
   }
 }
 
@@ -5467,11 +5507,18 @@ function Start-ModularInstall([string[]]$SelectedList, [switch]$ForceReinstall) 
 
 function Invoke-LicenseVerifyFlow([string]$CandidateKey, [bool]$IsStartupAuto = $false) {
   if ($script:licenseCheckRunning) { return }
-  $keyToCheck = if ($null -ne $CandidateKey) { $CandidateKey.Trim() } else { '' }
+  $keyToCheck = if (Get-Command Normalize-EmTroLyApiKey -ErrorAction SilentlyContinue) {
+    Normalize-EmTroLyApiKey $CandidateKey
+  } elseif ($null -ne $CandidateKey) {
+    $CandidateKey.Trim()
+  } else { '' }
   if ([string]::IsNullOrWhiteSpace($keyToCheck)) {
     $emptyMsg = if ($IsStartupAuto) { '' } else { 'Vui lòng nhập Khóa kích hoạt (Provider API Key) do Anh Lập Trình cấp.' }
     Show-LicenseGate $emptyMsg
     return
+  }
+  if (-not $IsStartupAuto -and $CandidateKey -cne $keyToCheck) {
+    try { $licenseKeyBox.Text = $keyToCheck } catch { }
   }
 
   $script:licenseCheckRunning = $true
@@ -5482,16 +5529,51 @@ function Invoke-LicenseVerifyFlow([string]$CandidateKey, [bool]$IsStartupAuto = 
   $licenseActivateBtn.Content = 'Đang xác thực...'
   $licenseMsgBanner.Visibility = [System.Windows.Visibility]::Collapsed
 
-  Start-AsyncUiTask -Params @{ HelperPath = $wizardHelperPath; Key = $keyToCheck } -Work {
-    param($HelperPath, $Key)
-    . ([ScriptBlock]::Create([IO.File]::ReadAllText($HelperPath, [System.Text.Encoding]::UTF8)))
+  # Build a compact in-memory bootstrap with ONLY the license functions so the background runspace
+  # never re-reads or AMSI-scans the 183 KB wizard-helpers.ps1 file on disk!
+  $miniBootstrapParts = New-Object System.Collections.Generic.List[string]
+  foreach ($fnName in @(
+    'Set-EmTroLyTlsSecurityProtocol',
+    'Remove-EmTroLyInvisibleChars',
+    'Normalize-EmTroLyApiKey',
+    'Set-EmTroLyPrivateFileAcl',
+    'Test-EmTroLyPinnedLetsEncryptChain',
+    'Resolve-EmTroLyPublicIpv4Fallback',
+    'Invoke-EmTroLyDirectTlsModelsProbe',
+    'Invoke-EmTroLyCurlModelsProbe',
+    'Test-EmTroLyLicenseKey'
+  )) {
+    $fnCmd = Get-Command -Name $fnName -CommandType Function -ErrorAction SilentlyContinue
+    if ($fnCmd -and $fnCmd.Definition) {
+      [void]$miniBootstrapParts.Add("function $fnName {`n$($fnCmd.Definition)`n}")
+    }
+  }
+  $miniBootstrapCode = ($miniBootstrapParts -join "`n`n")
+
+  Start-AsyncUiTask -TimeoutMs 25000 -Params @{
+    MiniBootstrap = $miniBootstrapCode
+    HelperPath    = $wizardHelperPath
+    Key           = $keyToCheck
+  } -Work {
+    param($MiniBootstrap, $HelperPath, $Key)
+    $ProgressPreference = 'SilentlyContinue'
+    if (-not [string]::IsNullOrWhiteSpace($MiniBootstrap)) {
+      . ([ScriptBlock]::Create($MiniBootstrap))
+    } elseif ($HelperPath -and (Test-Path -LiteralPath $HelperPath -PathType Leaf)) {
+      . ([ScriptBlock]::Create([IO.File]::ReadAllText($HelperPath, [System.Text.Encoding]::UTF8)))
+    }
     $chk = Test-EmTroLyLicenseKey -ApiKey $Key
     return [pscustomobject]@{ Result = $chk; Key = $Key }
   } -OnComplete {
     param($payload, $err)
     $script:licenseCheckRunning = $false
     if ($err -or -not $payload -or -not $payload.Result) {
-      Show-LicenseGate 'Không thể kết nối máy chủ xác thực codex.anhlaptrinh.vn. Hãy kiểm tra mạng và thử lại.'
+      $errHint = if ($err -and $err.Exception -is [System.TimeoutException]) {
+        'Máy chủ xác thực phản hồi quá lâu (nghẽn mạng hoặc Proxy hệ thống). Bạn hãy kiểm tra mạng/tắt VPN rồi bấm Kích hoạt lại.'
+      } else {
+        'Không thể kết nối máy chủ xác thực codex.anhlaptrinh.vn. Hãy kiểm tra mạng và thử lại.'
+      }
+      Show-LicenseGate $errHint
       return
     }
     $r = $payload.Result

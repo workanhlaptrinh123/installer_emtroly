@@ -27,6 +27,8 @@ class PublicChatTests(unittest.TestCase):
 
     def test_local_prompt_public_zalo_and_private_telegram(self):
         source = RELEASE.parents[1] / 'installer-web/local_prompt.py'
+        if not source.is_file():
+            self.skipTest('External installer-web repository is not present')
         spec = importlib.util.spec_from_file_location('local_prompt', source)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)

@@ -174,7 +174,9 @@ test("private delivery metadata persists atomically and survives a fresh guard",
     const raw = readFileSync(statePath, "utf8");
     assert(!raw.includes(fixture.params.threadId));
     assert(!raw.includes("synthetic-private-content"));
-    assert.equal(statSync(statePath).mode & 0o777, 0o600);
+    if (process.platform !== "win32") {
+      assert.equal(statSync(statePath).mode & 0o777, 0o600);
+    }
     const fresh = createTextDeliveryGuard({ statePath, log: () => {} });
     assert.match(fresh.context(fixture.params.threadId), /gửi lỗi/);
     assert.equal(JSON.parse(raw).version, 1);

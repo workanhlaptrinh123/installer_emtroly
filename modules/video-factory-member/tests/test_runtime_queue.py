@@ -191,7 +191,7 @@ class RuntimeQueueTests(unittest.TestCase):
             )
             make_reel_py = MODULE_DIR / "video_factory" / "make_reel.py"
             job_queue_py = MODULE_DIR / "video_factory" / "job_queue.py"
-            env = {**os.environ, "PYTHONUTF8": "1"}
+            env = {**os.environ, "PYTHONUTF8": "1", "OPENCLAW_STATE_DIR": str(state_dir)}
             env.pop("VIDEO_FACTORY_AUTO_APPROVE", None)
 
             # 1) --draft-only returns formatted script immediately with exit 0

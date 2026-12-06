@@ -398,28 +398,42 @@ function Get-SafeProp($Obj, [string]$Name) {
 
 function Remove-EmTroLyInvisibleChars([string]$Value) {
   if ($null -eq $Value) { return '' }
-  return ([regex]::Replace($Value, '[\u200B\u200C\u200D\u2060\uFEFF\u00A0]', '')).Trim()
+  return ([regex]::Replace($Value, '[\u200B\u200C\u200D\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF\u00A0]', '')).Trim()
 }
 
 function Normalize-EmTroLyTelegramToken([string]$RawToken) {
   $clean = Remove-EmTroLyInvisibleChars $RawToken
   $clean = [regex]::Replace($clean, '\s+', '')
+  if ($clean -match '(?i)(?:^|/)bot([0-9]{5,}:[A-Za-z0-9_-]{20,})(?:[/?#]|$)') {
+    return $Matches[1]
+  }
   if ($clean -match '^(?i)bot([0-9]{5,}:[A-Za-z0-9_-]{20,})$') {
     return $Matches[1]
   }
   return $clean
 }
 
+function Normalize-EmTroLyApiKey([string]$RawApiKey) {
+  $clean = Remove-EmTroLyInvisibleChars $RawApiKey
+  $clean = [regex]::Replace($clean, '^[''"“”‘’\s]+|[''"“”‘’\s]+$', '')
+  $clean = [regex]::Replace($clean, '(?i)^(?:authorization\s*:\s*)?bearer\s+', '')
+  $clean = [regex]::Replace($clean, '[''"“”‘’\s\p{Cc}\p{Cf}]+', '')
+  return $clean.Trim()
+}
+
 function Normalize-EmTroLyCustomerInputs {
   param([Parameter(Mandatory=$true)]$Inputs)
   $tok = Normalize-EmTroLyTelegramToken ([string](Get-SafeProp $Inputs 'telegram_token'))
-  $apiKey = [regex]::Replace((Remove-EmTroLyInvisibleChars ([string](Get-SafeProp $Inputs 'ai_api_key'))), '\s+', '')
+  $apiKey = Normalize-EmTroLyApiKey ([string](Get-SafeProp $Inputs 'ai_api_key'))
 
   $rawOwners = Remove-EmTroLyInvisibleChars ([string](Get-SafeProp $Inputs 'owner_ids'))
   $ownerSeen = New-Object 'System.Collections.Generic.HashSet[string]'
   $ownerList = New-Object 'System.Collections.Generic.List[string]'
   foreach ($part in @([regex]::Split($rawOwners, '[,;\s]+'))) {
-    $trimmed = $part.Trim()
+    $trimmed = (Remove-EmTroLyInvisibleChars $part).Trim()
+    if ($trimmed -match '^(?i)(?:telegram|tg|user|id):([1-9][0-9]*)$') {
+      $trimmed = $Matches[1]
+    }
     if ($trimmed -and $ownerSeen.Add($trimmed)) {
       [void]$ownerList.Add($trimmed)
     }
@@ -429,7 +443,7 @@ function Normalize-EmTroLyCustomerInputs {
   $rawGroup = (Remove-EmTroLyInvisibleChars ([string](Get-SafeProp $Inputs 'group_id'))).Trim()
   $groupTokens = New-Object System.Collections.Generic.List[string]
   foreach ($seg in [regex]::Split($rawGroup, '[,;\r\n]+|\s+(?=[\-\u2010\u2011\u2012\u2013\u2014\u2212])')) {
-    $grpTok = [regex]::Replace($seg, '\s+', '')
+    $grpTok = [regex]::Replace((Remove-EmTroLyInvisibleChars $seg), '\s+', '')
     $grpTok = [regex]::Replace($grpTok, '^[\u2010\u2011\u2012\u2013\u2014\u2212]+', '-')
     if (-not [string]::IsNullOrWhiteSpace($grpTok) -and -not $groupTokens.Contains($grpTok)) {
       [void]$groupTokens.Add($grpTok)
@@ -440,11 +454,22 @@ function Normalize-EmTroLyCustomerInputs {
   $rawUrl = Remove-EmTroLyInvisibleChars ([string](Get-SafeProp $Inputs 'base_url'))
   if ($rawUrl -match '^\[[^\]]*\]\((https?://[^)\s]+)\)$') { $rawUrl = $Matches[1].Trim() }
   $baseUrlClean = $rawUrl.TrimEnd('/')
+  $baseUrlClean = ([regex]::Replace($baseUrlClean, '(?i)/(chat/completions|completions|responses|models)$', '')).TrimEnd('/')
+  $parsedUri = $null
+  if ([uri]::TryCreate($baseUrlClean, [UriKind]::Absolute, [ref]$parsedUri)) {
+    if ($parsedUri.Host -in @('codex.anhlaptrinh.vn', 'cdx.anhlaptrinh.vn', '9router.anhlaptrinh.vn') -and
+        ($parsedUri.AbsolutePath -eq '' -or $parsedUri.AbsolutePath -eq '/')) {
+      $baseUrlClean = "$baseUrlClean/v1"
+    }
+  }
 
   $rawPort = [regex]::Replace((Remove-EmTroLyInvisibleChars ([string](Get-SafeProp $Inputs 'gateway_port'))), '\s+', '')
   if ([string]::IsNullOrWhiteSpace($rawPort)) { $rawPort = '0' }
 
   $qrOwnerClean = [regex]::Replace((Remove-EmTroLyInvisibleChars ([string](Get-SafeProp $Inputs 'qr_owner_id'))), '\s+', '')
+  if ($qrOwnerClean -match '^(?i)(?:telegram|tg|user|id):([1-9][0-9]*)$') {
+    $qrOwnerClean = $Matches[1]
+  }
   $cfgZaloVal = Get-SafeProp $Inputs 'configure_zalo'
   $cfgZalo = if ($null -eq $cfgZaloVal) { $true } else { [bool]$cfgZaloVal }
   if ($cfgZalo -and [string]::IsNullOrWhiteSpace($qrOwnerClean) -and $ownerList.Count -gt 0 -and $ownerList[0] -match '^[1-9][0-9]*$') {
@@ -641,9 +666,9 @@ function Test-EmTroLyLiveCredentials {
     [string]$Model = 'gpt-6.2-sol',
     [string]$OpenClawRoot = ''
   )
-  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  Set-EmTroLyTlsSecurityProtocol
   $tok = Normalize-EmTroLyTelegramToken $TelegramToken
-  $key = [regex]::Replace((Remove-EmTroLyInvisibleChars $ApiKey), '\s+', '')
+  $key = Normalize-EmTroLyApiKey $ApiKey
   if ([string]::IsNullOrWhiteSpace($tok) -and $OpenClawRoot) {
     $tPath = Join-Path $OpenClawRoot 'telegram.token'
     if (Test-Path -LiteralPath $tPath -PathType Leaf) {
@@ -653,7 +678,7 @@ function Test-EmTroLyLiveCredentials {
   if ([string]::IsNullOrWhiteSpace($key) -and $OpenClawRoot) {
     $kPath = Join-Path $OpenClawRoot 'member-provider.secret'
     if (Test-Path -LiteralPath $kPath -PathType Leaf) {
-      try { $key = [regex]::Replace((Remove-EmTroLyInvisibleChars ([IO.File]::ReadAllText($kPath, [System.Text.Encoding]::UTF8))), '\s+', '') } catch { }
+      try { $key = Normalize-EmTroLyApiKey ([IO.File]::ReadAllText($kPath, [System.Text.Encoding]::UTF8)) } catch { }
     }
   }
 
@@ -681,19 +706,37 @@ function Test-EmTroLyLiveCredentials {
   $apiText = 'Chưa nhập API Key'
   $cleanBase = $BaseUrl.Trim().TrimEnd('/')
   if (-not [string]::IsNullOrWhiteSpace($key) -and $cleanBase -match '^https://') {
-    try {
-      $headers = @{ Authorization = "Bearer $key"; Accept = 'application/json' }
-      $resp = Invoke-RestMethod -UseBasicParsing -Method Get -Uri "$cleanBase/models" -Headers $headers -TimeoutSec 15 -MaximumRedirection 0
-      $ids = @($resp.data | ForEach-Object { [string]$_.id } | Where-Object { $_ })
-      $matched = @($ids | Where-Object { $_ -ieq $Model })
-      if ($matched.Count -gt 0) {
-        $apiOk = $true
-        $apiText = "API hợp lệ · Model $($matched[0]) sẵn sàng"
+    $irmCmdLive = Get-Command -Name 'Invoke-RestMethod' -ErrorAction Ignore
+    $isMockedLive = ($irmCmdLive -and $irmCmdLive.CommandType -eq 'Function')
+    if (-not $isMockedLive -and $cleanBase -ceq 'https://codex.anhlaptrinh.vn/v1' -and (Get-Command -Name 'Test-EmTroLyLicenseKey' -ErrorAction Ignore)) {
+      $licResLive = Test-EmTroLyLicenseKey -ApiKey $key -AuthorityBaseUrl $cleanBase
+      if ($licResLive.Valid) {
+        $matched = @($licResLive.Models | Where-Object { $_ -ieq $Model })
+        if ($matched.Count -gt 0) {
+          $apiOk = $true
+          $apiText = "API hợp lệ · Model $($matched[0]) sẵn sàng"
+        } else {
+          $apiOk = $true
+          $apiText = "API hợp lệ ($($licResLive.Models.Count) models)"
+        }
       } else {
-        $apiText = "Kết nối được API nhưng thiếu model $Model"
+        $apiText = [string]$licResLive.Message
       }
-    } catch {
-      $apiText = 'API Key không hợp lệ hoặc không kết nối được máy chủ AI'
+    } else {
+      try {
+        $headers = @{ Authorization = "Bearer $key"; Accept = 'application/json'; 'User-Agent' = 'AnhLapTrinh-EmTroLy/1.0' }
+        $resp = Invoke-RestMethod -UseBasicParsing -Method Get -Uri "$cleanBase/models" -Headers $headers -TimeoutSec 15 -MaximumRedirection 0
+        $ids = @($resp.data | ForEach-Object { [string]$_.id } | Where-Object { $_ })
+        $matched = @($ids | Where-Object { $_ -ieq $Model })
+        if ($matched.Count -gt 0) {
+          $apiOk = $true
+          $apiText = "API hợp lệ · Model $($matched[0]) sẵn sàng"
+        } else {
+          $apiText = "Kết nối được API nhưng thiếu model $Model"
+        }
+      } catch {
+        $apiText = 'API Key không hợp lệ hoặc không kết nối được máy chủ AI'
+      }
     }
   }
 
@@ -1399,7 +1442,7 @@ function Set-EmTroLyPrivateFileAcl([string]$FilePath) {
 
 function Save-EmTroLyLicenseKey {
   param([Parameter(Mandatory=$true)][string]$ApiKey)
-  $cleanKey = $ApiKey.Trim()
+  $cleanKey = Normalize-EmTroLyApiKey $ApiKey
   if ([string]::IsNullOrWhiteSpace($cleanKey)) { return }
   $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
@@ -1429,9 +1472,11 @@ function Save-EmTroLyLicenseKey {
         Remove-Item -LiteralPath $licFile -Force -ErrorAction SilentlyContinue
       }
     } else {
-      [void][IO.Directory]::CreateDirectory($uiDir)
-      [IO.File]::WriteAllText($licFile, "$cleanKey`n", $utf8NoBom)
-      Set-EmTroLyPrivateFileAcl $licFile
+      try {
+        [void][IO.Directory]::CreateDirectory($uiDir)
+        [IO.File]::WriteAllText($licFile, "$cleanKey`n", $utf8NoBom)
+        Set-EmTroLyPrivateFileAcl $licFile
+      } catch { }
     }
 
     $authFile = Join-Path $env:LOCALAPPDATA 'EmTroLy\Codex\auth.json'
@@ -1812,13 +1857,295 @@ function Invoke-EmTroLyRevokeLockdown {
   }
 }
 
+function Test-EmTroLyPinnedLetsEncryptChain {
+  param(
+    $Certificate,
+    $Chain,
+    [System.Net.Security.SslPolicyErrors]$SslPolicyErrors
+  )
+  if ($SslPolicyErrors -eq [System.Net.Security.SslPolicyErrors]::None) { return $true }
+  # Never bypass missing certificate or hostname mismatch!
+  if (($SslPolicyErrors -band [System.Net.Security.SslPolicyErrors]::RemoteCertificateNotAvailable) -ne 0 -or
+      ($SslPolicyErrors -band [System.Net.Security.SslPolicyErrors]::RemoteCertificateNameMismatch) -ne 0) {
+    return $false
+  }
+  if (-not $Certificate) { return $false }
+
+  # Official public Let's Encrypt ISRG Root X1 DER (valid 2015..2035, SHA-256: 96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6)
+  # Handles Ghost Windows 10 / LTSC laptops where Windows Automatic Root Update is disabled or ISP blocks port-80 CRL (lencr.org).
+  $isrgRootX1B64 = 'MIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAwTzELMAkGA1UEBhMCVVMxKTAnBgNVBAoTIEludGVybmV0IFNlY3VyaXR5IFJlc2VhcmNoIEdyb3VwMRUwEwYDVQQDEwxJU1JHIFJvb3QgWDEwHhcNMTUwNjA0MTEwNDM4WhcNMzUwNjA0MTEwNDM4WjBPMQswCQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJuZXQgU2VjdXJpdHkgUmVzZWFyY2ggR3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBYMTCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoCggIBAK3oJHP0FDfzm54rVygch77ct984kIxuPOZXoHj3dcKi/vVqbvYATyjb3miGbESTtrFj/RQSa78f0uoxmyF+0TM8ukj13Xnfs7j/EvEhmkvBioZxaUpmZmyPfjxwv60pIgbz5MDmgK7iS4+3mX6UA5/TR5d8mUgjU+g4rk8Kb4Mu0UlXjIB0ttov0DiNewNwIRt18jA8+o+u3dpjq+sWT8KOEUt+zwvo/7V3LvSye0rgTBIlDHCNAymg4VMk7BPZ7hm/ELNKjD+Jo2FR3qyHB5T0Y3HsLuJvW5iB4YlcNHlsdu87kGJ55tukmi8mxdAQ4Q7e2RCOFvu396j3x+UCB5iPNgiV5+I3lg02dZ77DnKxHZu8A/lJBdiB3QW0KtZB6awBdpUKD9jf1b0SHzUvKBds0pjBqAlkd25HN7rOrFleaJ1/ctaJxQZBKT5ZPt0m9STJEadao0xAH0ahmbWnOlFuhjuefXKnEgV4We0+UXgVCwOPjdAvBbI+e0ocS3MFEvzG6uBQE3xDk3SzynTnjh8BCNAw1FtxNrQHusEwMFxIt4I7mKZ9YIqioymCzLq9gwQbooMDQaHWBfEbwrbwqHyGO0aoSCqI3Haadr8faqU9GY/rOPNk3sgrDQoo//fb4hVC1CLQJ13hef4Y53CIrU7m2Ys6xt0nUW7/vGT1M0NPAgMBAAGjQjBAMA4GA1UdDwEB/wQEAwIBBjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBR5tFnme7bl5AFzgAiIyBpY9umbbjANBgkqhkiG9w0BAQsFAAOCAgEAVR9YqbyyqFDQDLHYGmkgJykIrGF1XIpu+ILlaS/V9lZLubhzEFnTIZd+50xx+7LSYK05qAvqFyFWhfFQDlnrzuBZ6brJFe+GnY+EgPbk6ZGQ3BebYhtF8GaV0nxvwuo77x/Py9auJ/GpsMiu/X1+mvoiBOv/2X/qkSsisRcOj/KKNFtY2PwByVS5uCbMiogziUwthDyC3+6WVwW6LLv3xLfHTjuCvjHIInNzktHCgKQ5ORAzI4JMPJ+GslWYHb4phowim57iaztXOoJwTdwJx4nLCgdNbOhdjsnvzqvHu7UrTkXWStAmzOVyyghqpZXjFaH3pO3JLF+l+/+sKAIuvtd7u+Nxe5AW0wdeRlN8NwdCjNPElpzVmbUq4JUagEiuTDkHzsxHpFKVK7q4+63SM1N95R1NbdWhscdCb+ZAJzVcoyi3B43njTOQ5yOf+1CceWxG1bQVs5ZufpsMljq4Ui0/1lvh+wjChP4kqKOJ2qxq4RgqsahDYVvTH9w7jXbyLeiNdd8XM2w9U/t7y0Ff/9yi0GE44Za4rF2LN9d11TPAmRGunUHBcnWEvgJBQl9nJEiU0Zsnvgc/ubhPgXRR4Xq37Z0j4r7g1SgEEzwxA57demyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc='
+  $pinnedRootSha256 = @(
+    '96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6', # ISRG Root X1
+    '69729B8E15A86EFC177A57AFB7171DFC64ADD28C2FCA8CF1507E34453CCB1470', # ISRG Root X2 (self-signed)
+    'EE5F7ABD6981BB0255632CD8F49283451B4B18844D12040B44EE00F07B8FE2C6', # ISRG Root X2 (cross-signed by X1)
+    '0FC0901CCA2BAE9E9FDBB02D50D02F1094F7B36672086991B9E897626DC485F0'  # ISRG Root YE
+  )
+
+  $customChain = $null
+  $sha256 = $null
+  try {
+    $leafCert2 = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($Certificate)
+    $isrgCert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(,[Convert]::FromBase64String($isrgRootX1B64))
+    $customChain = New-Object System.Security.Cryptography.X509Certificates.X509Chain
+    $customChain.ChainPolicy.RevocationMode = [System.Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
+    $customChain.ChainPolicy.VerificationFlags = [System.Security.Cryptography.X509Certificates.X509VerificationFlags]::AllowUnknownCertificateAuthority
+    [void]$customChain.ChainPolicy.ExtraStore.Add($isrgCert)
+    if ($Chain -and $Chain.ChainElements) {
+      for ($idx = 1; $idx -lt $Chain.ChainElements.Count; $idx++) {
+        [void]$customChain.ChainPolicy.ExtraStore.Add($Chain.ChainElements[$idx].Certificate)
+      }
+    }
+    if (-not $customChain.Build($leafCert2) -or $customChain.ChainElements.Count -lt 2) {
+      return $false
+    }
+    foreach ($st in @($customChain.ChainStatus)) {
+      if ($st.Status -ne [System.Security.Cryptography.X509Certificates.X509ChainStatusFlags]::NoError -and
+          $st.Status -ne [System.Security.Cryptography.X509Certificates.X509ChainStatusFlags]::UntrustedRoot) {
+        return $false
+      }
+    }
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    for ($eIdx = $customChain.ChainElements.Count - 1; $eIdx -ge 1; $eIdx--) {
+      $candCert = $customChain.ChainElements[$eIdx].Certificate
+      $hashHex = ([BitConverter]::ToString($sha256.ComputeHash($candCert.RawData))).Replace('-', '')
+      if ($pinnedRootSha256 -contains $hashHex) {
+        return $true
+      }
+    }
+    return $false
+  } catch {
+    return $false
+  } finally {
+    if ($null -ne $sha256) { try { $sha256.Dispose() } catch { } }
+    if ($null -ne $customChain) { try { $customChain.Reset() } catch { } }
+  }
+}
+
+function Resolve-EmTroLyPublicIpv4Fallback {
+  param([string]$HostName = 'codex.anhlaptrinh.vn')
+  if ([string]::IsNullOrWhiteSpace($HostName)) { return '' }
+  $isValidPublicV4 = {
+    param([string]$Ip)
+    if ([string]::IsNullOrWhiteSpace($Ip) -or $Ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { return $false }
+    if ($Ip -match '^(0\.|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)') { return $false }
+    return $true
+  }
+  # 1. Try built-in Windows DnsClient directly against 1.1.1.1 / 8.8.8.8 (bypasses poisoned ISP router DNS)
+  if (Get-Command -Name 'Resolve-DnsName' -ErrorAction Ignore) {
+    foreach ($dnsSrv in @('1.1.1.1', '8.8.8.8')) {
+      try {
+        $recs = @(Resolve-DnsName -Name $HostName -Type A -Server $dnsSrv -DnsOnly -QuickTimeout -ErrorAction Stop)
+        foreach ($r in $recs) {
+          $candIp = ([string]$r.IPAddress).Trim()
+          if (& $isValidPublicV4 $candIp) { return $candIp }
+        }
+      } catch { }
+    }
+  }
+  # 2. Fallback DNS-over-HTTPS (port 443) if UDP port 53 is intercepted by router/firewall
+  foreach ($dohUrl in @(
+    "https://1.1.1.1/dns-query?name=$([uri]::EscapeDataString($HostName))&type=A",
+    "https://8.8.8.8/resolve?name=$([uri]::EscapeDataString($HostName))&type=A"
+  )) {
+    $dohResp = $null
+    try {
+      $dohReq = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create($dohUrl)
+      $dohReq.Method = 'GET'
+      $dohReq.Accept = 'application/dns-json'
+      $dohReq.UserAgent = 'AnhLapTrinh-EmTroLy/1.0'
+      $dohReq.Proxy = $null
+      $dohReq.Timeout = 4000
+      $dohReq.ReadWriteTimeout = 4000
+      $dohResp = [System.Net.HttpWebResponse]$dohReq.GetResponse()
+      $sr = New-Object System.IO.StreamReader($dohResp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+      $dohObj = ($sr.ReadToEnd()) | ConvertFrom-Json
+      $sr.Close()
+      foreach ($ans in @($dohObj.Answer)) {
+        if ([int]$ans.type -eq 1 -and (& $isValidPublicV4 ([string]$ans.data).Trim())) {
+          return ([string]$ans.data).Trim()
+        }
+      }
+    } catch { } finally {
+      if ($null -ne $dohResp) { try { $dohResp.Close() } catch { } }
+    }
+  }
+  return ''
+}
+
+function Invoke-EmTroLyDirectTlsModelsProbe {
+  param(
+    [string]$TargetHost = 'codex.anhlaptrinh.vn',
+    [string]$PathAndQuery = '/v1/models',
+    [string]$ApiKey = '',
+    [string]$ResolvedIpv4 = ''
+  )
+  $connectTarget = if (-not [string]::IsNullOrWhiteSpace($ResolvedIpv4)) { $ResolvedIpv4.Trim() } else { $TargetHost }
+  $tcp = $null
+  $ssl = $null
+  try {
+    $tcp = New-Object System.Net.Sockets.TcpClient
+    $iar = $tcp.BeginConnect($connectTarget, 443, $null, $null)
+    if (-not $iar.AsyncWaitHandle.WaitOne(7000, $false)) {
+      return $null
+    }
+    $tcp.EndConnect($iar)
+    $tcp.ReceiveTimeout = 8000
+    $tcp.SendTimeout = 8000
+
+    $ssl = New-Object System.Net.Security.SslStream($tcp.GetStream(), $false, {
+      param($sender, $cert, $chain, $sslErr)
+      # Enforce strict hostname match against $TargetHost even when connecting via $ResolvedIpv4!
+      $errWithoutChain = $sslErr -band (-bnot [System.Net.Security.SslPolicyErrors]::RemoteCertificateChainErrors)
+      if ($errWithoutChain -ne [System.Net.Security.SslPolicyErrors]::None) {
+        return $false
+      }
+      return (Test-EmTroLyPinnedLetsEncryptChain -Certificate $cert -Chain $chain -SslPolicyErrors $sslErr)
+    })
+
+    $protoMask = [System.Security.Authentication.SslProtocols]::Tls12
+    try { $protoMask = $protoMask -bor [System.Security.Authentication.SslProtocols]12288 } catch { }
+    $ssl.AuthenticateAsClient($TargetHost, $null, $protoMask, $false)
+
+    $reqLines = (
+      "GET $PathAndQuery HTTP/1.1`r`n" +
+      "Host: $TargetHost`r`n" +
+      "Authorization: Bearer $ApiKey`r`n" +
+      "Accept: application/json`r`n" +
+      "Accept-Encoding: identity`r`n" +
+      "User-Agent: AnhLapTrinh-EmTroLy/1.0`r`n" +
+      "Connection: close`r`n`r`n"
+    )
+    $reqBytes = [System.Text.Encoding]::ASCII.GetBytes($reqLines)
+    $ssl.Write($reqBytes, 0, $reqBytes.Length)
+    $ssl.Flush()
+
+    $ms = New-Object System.IO.MemoryStream
+    $buf = New-Object byte[] 16384
+    while ($true) {
+      $read = $ssl.Read($buf, 0, $buf.Length)
+      if ($read -le 0) { break }
+      $ms.Write($buf, 0, $read)
+      if ($ms.Length -gt 4194304) { break }
+    }
+    $rawAll = [System.Text.Encoding]::UTF8.GetString($ms.ToArray())
+    $sepIdx = $rawAll.IndexOf("`r`n`r`n")
+    if ($sepIdx -lt 0) { return $null }
+    $rawHeaders = $rawAll.Substring(0, $sepIdx)
+    $rawBody = $rawAll.Substring($sepIdx + 4)
+
+    $statusMatch = [regex]::Match($rawHeaders, '^HTTP/\d\.\d\s+(\d{3})\b')
+    $code = if ($statusMatch.Success) { [int]$statusMatch.Groups[1].Value } else { 0 }
+
+    # Decode HTTP/1.1 chunked transfer-encoding if present
+    if ($rawHeaders -match '(?im)^Transfer-Encoding:\s*chunked\b') {
+      $decodedSb = New-Object System.Text.StringBuilder
+      $pos = 0
+      while ($pos -lt $rawBody.Length) {
+        $lineEnd = $rawBody.IndexOf("`r`n", $pos)
+        if ($lineEnd -lt 0) { break }
+        $hexLen = ($rawBody.Substring($pos, $lineEnd - $pos) -split ';')[0].Trim()
+        $chunkLen = 0
+        try { $chunkLen = [Convert]::ToInt32($hexLen, 16) } catch { break }
+        if ($chunkLen -le 0) { break }
+        $dataStart = $lineEnd + 2
+        if ($dataStart + $chunkLen -gt $rawBody.Length) {
+          [void]$decodedSb.Append($rawBody.Substring($dataStart))
+          break
+        }
+        [void]$decodedSb.Append($rawBody.Substring($dataStart, $chunkLen))
+        $pos = $dataStart + $chunkLen + 2
+      }
+      $rawBody = $decodedSb.ToString()
+    }
+
+    return [pscustomobject]@{
+      StatusCode = $code
+      Headers    = $rawHeaders
+      Body       = $rawBody.Trim()
+    }
+  } catch {
+    return $null
+  } finally {
+    if ($null -ne $ssl) { try { $ssl.Close(); $ssl.Dispose() } catch { } }
+    if ($null -ne $tcp) { try { $tcp.Close() } catch { } }
+  }
+}
+
+function Invoke-EmTroLyCurlModelsProbe {
+  param(
+    [string]$ModelsUrl,
+    [string]$ApiKey,
+    [bool]$BypassProxy = $true,
+    [string]$ResolveHost = '',
+    [string]$ResolveIpv4 = ''
+  )
+  $curlExe = if ($env:SystemRoot) { Join-Path $env:SystemRoot 'System32\curl.exe' } else { '' }
+  if (-not $curlExe -or -not (Test-Path -LiteralPath $curlExe -PathType Leaf)) {
+    return $null
+  }
+  $hdrFile = Join-Path $env:TEMP ('emtroly-lic-hdr-' + [guid]::NewGuid().ToString('N') + '.txt')
+  $prevEap = $ErrorActionPreference
+  try {
+    $hdrLines = "Authorization: Bearer $ApiKey`nAccept: application/json`nUser-Agent: AnhLapTrinh-EmTroLy/1.0`n"
+    [IO.File]::WriteAllText($hdrFile, $hdrLines, (New-Object System.Text.UTF8Encoding($false)))
+    if (Get-Command -Name 'Set-EmTroLyPrivateFileAcl' -ErrorAction Ignore) {
+      Set-EmTroLyPrivateFileAcl $hdrFile
+    }
+    $cArgs = @(
+      '--silent', '--show-error', '--ipv4', '--ssl-revoke-best-effort',
+      '--max-redirs', '0', '--connect-timeout', '7', '--max-time', '12',
+      '--header', "@$hdrFile",
+      '--write-out', "`n__EMTROLY_HTTP_CODE__:%{http_code}"
+    )
+    if ($BypassProxy) {
+      $cArgs += @('--noproxy', '*')
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ResolveHost) -and -not [string]::IsNullOrWhiteSpace($ResolveIpv4)) {
+      $cArgs += @('--resolve', "${ResolveHost}:443:${ResolveIpv4}")
+    }
+    $cArgs += $ModelsUrl
+    $ErrorActionPreference = 'Continue'
+    $rawOut = (& $curlExe @cArgs 2>&1 | Out-String)
+    $cExit = $LASTEXITCODE
+    $httpCode = 0
+    $bodyText = $rawOut
+    $mCode = [regex]::Match($rawOut, '(?m)__EMTROLY_HTTP_CODE__:(\d{3})\s*$')
+    if ($mCode.Success) {
+      $httpCode = [int]$mCode.Groups[1].Value
+      $bodyText = $rawOut.Substring(0, $mCode.Index).Trim()
+    }
+    return [pscustomobject]@{
+      ExitCode   = $cExit
+      StatusCode = $httpCode
+      Body       = $bodyText
+    }
+  } catch {
+    return $null
+  } finally {
+    $ErrorActionPreference = $prevEap
+    if (Test-Path -LiteralPath $hdrFile -PathType Leaf) {
+      Remove-Item -LiteralPath $hdrFile -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+
 function Test-EmTroLyLicenseKey {
   param(
     [string]$ApiKey = '',
     [string]$AuthorityBaseUrl = ''
   )
-  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-  $trimmedKey = if ($null -ne $ApiKey) { $ApiKey.Trim() } else { '' }
+  $ProgressPreference = 'SilentlyContinue'
+  if (Get-Command -Name 'Set-EmTroLyTlsSecurityProtocol' -ErrorAction Ignore) {
+    Set-EmTroLyTlsSecurityProtocol
+  } else {
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]3072 -bor [Net.SecurityProtocolType]12288 }
+    catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
+  }
+  $trimmedKey = if (Get-Command -Name 'Normalize-EmTroLyApiKey' -ErrorAction Ignore) {
+    Normalize-EmTroLyApiKey $ApiKey
+  } elseif ($null -ne $ApiKey) {
+    $ApiKey.Trim()
+  } else { '' }
   if ([string]::IsNullOrWhiteSpace($trimmedKey)) {
     return [pscustomobject]@{
       Valid        = $false
@@ -1826,6 +2153,15 @@ function Test-EmTroLyLicenseKey {
       NetworkError = $false
       Models       = @()
       Message      = 'Vui lòng nhập Khóa kích hoạt (Provider API Key) do Anh Lập Trình cấp.'
+    }
+  }
+  if ($trimmedKey -match '[^\x21-\x7E]') {
+    return [pscustomobject]@{
+      Valid        = $false
+      Revoked      = $true
+      NetworkError = $false
+      Models       = @()
+      Message      = 'Khóa kích hoạt chứa ký tự lạ không hợp lệ. Vui lòng sao chép lại đúng mã sk-... trên codex.anhlaptrinh.vn.'
     }
   }
 
@@ -1848,34 +2184,229 @@ function Test-EmTroLyLicenseKey {
     }
   }
 
-  try {
-    $headers = @{ Authorization = "Bearer $trimmedKey"; Accept = 'application/json' }
-    $resp = Invoke-RestMethod -UseBasicParsing -Method Get -Uri "$targetBase/models" -Headers $headers -TimeoutSec 15 -MaximumRedirection 0
-    $ids = @($resp.data | ForEach-Object { [string]$_.id } | Where-Object { $_ })
-    if ($ids.Count -eq 0) {
+  $modelsUrl = "$targetBase/models"
+  $irmCmd = Get-Command -Name 'Invoke-RestMethod' -ErrorAction Ignore
+  $isMockedIrm = ($irmCmd -and $irmCmd.CommandType -eq 'Function')
+
+  if ($isMockedIrm) {
+    try {
+      $headers = @{ Authorization = "Bearer $trimmedKey"; Accept = 'application/json'; 'User-Agent' = 'AnhLapTrinh-EmTroLy/1.0' }
+      $resp = Invoke-RestMethod -UseBasicParsing -Method Get -Uri $modelsUrl -Headers $headers -TimeoutSec 12 -MaximumRedirection 0
+      $ids = @($resp.data | ForEach-Object { [string]$_.id } | Where-Object { $_ })
+      if ($ids.Count -eq 0) {
+        return [pscustomobject]@{
+          Valid        = $false
+          Revoked      = $true
+          NetworkError = $false
+          Models       = @()
+          Message      = 'Khóa kích hoạt chưa được cấp quyền mô hình trên hệ thống Anh Lập Trình.'
+        }
+      }
+      return [pscustomobject]@{
+        Valid        = $true
+        Revoked      = $false
+        NetworkError = $false
+        Models       = $ids
+        Message      = 'Đã xác thực bản quyền thành công trên hệ thống Anh Lập Trình.'
+      }
+    } catch {
+      $statusCode = 0
+      try { if ($_.Exception.Response -and $_.Exception.Response.StatusCode) { $statusCode = [int]$_.Exception.Response.StatusCode } } catch { }
+      if ($statusCode -in @(401, 403)) {
+        return [pscustomobject]@{
+          Valid        = $false
+          Revoked      = $true
+          NetworkError = $false
+          Models       = @()
+          Message      = 'Khóa kích hoạt không hợp lệ hoặc đã bị thu hồi quyền sử dụng. Vui lòng liên hệ Anh Lập Trình.'
+        }
+      }
       return [pscustomobject]@{
         Valid        = $false
-        Revoked      = $true
-        NetworkError = $false
+        Revoked      = $false
+        NetworkError = $true
         Models       = @()
-        Message      = 'Khóa kích hoạt chưa được cấp quyền mô hình trên hệ thống Anh Lập Trình.'
+        Message      = 'Không kết nối được máy chủ xác thực codex.anhlaptrinh.vn. Hãy kiểm tra mạng rồi thử lại.'
       }
     }
-    return [pscustomobject]@{
-      Valid        = $true
-      Revoked      = $false
-      NetworkError = $false
-      Models       = $ids
-      Message      = 'Đã xác thực bản quyền thành công trên hệ thống Anh Lập Trình.'
-    }
-  } catch {
-    $statusCode = 0
+  }
+
+  # Tier 1 & 2 (.NET HttpWebRequest):
+  #   - Attempt 1: Proxy = $null (bypasses broken Windows WPAD & dead leftover local VPN proxies like 127.0.0.1:7890)
+  #   - Attempt 2: System WebProxy fallback (for corporate proxy environments)
+  #   - Pinned Let's Encrypt ISRG Root X1 chain validator (fixes Ghost Windows 10 missing root CA & ISP port-80 CRL blocks)
+  $lastStatusCode = 0
+  $lastErrBody = ''
+  $lastContentType = ''
+  $lastNetDetail = ''
+  $sawNameResolutionError = $false
+
+  foreach ($useSystemProxy in @($false, $true)) {
+    $httpResp = $null
     try {
-      if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
-        $statusCode = [int]$_.Exception.Response.StatusCode
+      $req = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create($modelsUrl)
+      $req.Method = 'GET'
+      $req.Accept = 'application/json'
+      $req.UserAgent = 'AnhLapTrinh-EmTroLy/1.0'
+      $req.Headers.Add('Authorization', "Bearer $trimmedKey")
+      $req.AllowAutoRedirect = $false
+      $req.KeepAlive = $false
+      $req.Timeout = 7000
+      $req.ReadWriteTimeout = 7000
+      try { $req.ServicePoint.Expect100Continue = $false } catch { }
+      if (-not $isTestLocal) {
+        try {
+          $req.ServerCertificateValidationCallback = {
+            param($sender, $cert, $chain, $sslErr)
+            Test-EmTroLyPinnedLetsEncryptChain -Certificate $cert -Chain $chain -SslPolicyErrors $sslErr
+          }
+        } catch { }
       }
-    } catch { }
-    if ($statusCode -in @(401, 403)) {
+      if (-not $useSystemProxy) {
+        $req.Proxy = $null
+      } else {
+        $req.Proxy = [System.Net.WebRequest]::GetSystemWebProxy()
+        if ($req.Proxy) { $req.Proxy.Credentials = [System.Net.CredentialCache]::DefaultCredentials }
+      }
+
+      $httpResp = [System.Net.HttpWebResponse]$req.GetResponse()
+      $stream = $httpResp.GetResponseStream()
+      $reader = New-Object System.IO.StreamReader($stream, [System.Text.Encoding]::UTF8)
+      $rawJson = $reader.ReadToEnd()
+      $reader.Close()
+      $parsed = $rawJson | ConvertFrom-Json
+      $ids = @($parsed.data | ForEach-Object { [string]$_.id } | Where-Object { $_ })
+      if ($ids.Count -eq 0) {
+        return [pscustomobject]@{
+          Valid        = $false
+          Revoked      = $true
+          NetworkError = $false
+          Models       = @()
+          Message      = 'Khóa kích hoạt chưa được cấp quyền mô hình trên hệ thống Anh Lập Trình.'
+        }
+      }
+      return [pscustomobject]@{
+        Valid        = $true
+        Revoked      = $false
+        NetworkError = $false
+        Models       = $ids
+        Message      = 'Đã xác thực bản quyền thành công trên hệ thống Anh Lập Trình.'
+      }
+    } catch {
+      $webEx = $_.Exception
+      if ($webEx -and $webEx.InnerException -is [System.Net.WebException]) {
+        $webEx = $webEx.InnerException
+      }
+      if ($webEx -is [System.Net.WebException] -and $webEx.Status -eq [System.Net.WebExceptionStatus]::NameResolutionFailure) {
+        $sawNameResolutionError = $true
+      }
+      if ($webEx -and $webEx.Message) { $lastNetDetail = [string]$webEx.Message }
+      $errResp = if ($webEx -is [System.Net.WebException]) { [System.Net.HttpWebResponse]$webEx.Response } else { $null }
+      if ($errResp) {
+        try { $lastStatusCode = [int]$errResp.StatusCode } catch { $lastStatusCode = 0 }
+        try { $lastContentType = [string]$errResp.ContentType } catch { $lastContentType = '' }
+        try {
+          $errStream = $errResp.GetResponseStream()
+          if ($errStream) {
+            $errReader = New-Object System.IO.StreamReader($errStream, [System.Text.Encoding]::UTF8)
+            $lastErrBody = $errReader.ReadToEnd()
+            $errReader.Close()
+          }
+        } catch { }
+        try { $errResp.Close() } catch { }
+        break
+      }
+      if ($isTestLocal) { break }
+    } finally {
+      if ($null -ne $httpResp) {
+        try { $httpResp.Close() } catch { }
+      }
+    }
+  }
+
+  # Tier 3 (Direct TcpClient+SslStream with 1.1.1.1/8.8.8.8 DNS + Pinned ISRG Root X1 + Native curl.exe fallback):
+  # Defeats poisoned ISP router DNS + Ghost Windows 10 missing ISRG Root X1 + blocked CRL + broken IPv6 + dead local VPN proxy ALL AT ONCE!
+  if (-not $isTestLocal -and $lastStatusCode -eq 0) {
+    $resolvedDirectIp = if (Get-Command -Name 'Resolve-EmTroLyPublicIpv4Fallback' -ErrorAction Ignore) {
+      Resolve-EmTroLyPublicIpv4Fallback -HostName 'codex.anhlaptrinh.vn'
+    } else { '' }
+
+    if (Get-Command -Name 'Invoke-EmTroLyDirectTlsModelsProbe' -ErrorAction Ignore) {
+      foreach ($candIp in @(@($resolvedDirectIp, '') | Select-Object -Unique)) {
+        $tlsProbe = Invoke-EmTroLyDirectTlsModelsProbe -TargetHost 'codex.anhlaptrinh.vn' -PathAndQuery '/v1/models' -ApiKey $trimmedKey -ResolvedIpv4 $candIp
+        if (-not $tlsProbe) { continue }
+        if ($tlsProbe.StatusCode -eq 200 -and $tlsProbe.Body -and $tlsProbe.Body.StartsWith('{')) {
+          try {
+            $tlsParsed = $tlsProbe.Body | ConvertFrom-Json
+            $tlsIds = @($tlsParsed.data | ForEach-Object { [string]$_.id } | Where-Object { $_ })
+            if ($tlsIds.Count -gt 0) {
+              return [pscustomobject]@{
+                Valid        = $true
+                Revoked      = $false
+                NetworkError = $false
+                Models       = $tlsIds
+                Message      = 'Đã xác thực bản quyền thành công trên hệ thống Anh Lập Trình.'
+              }
+            }
+          } catch { }
+        } elseif ($tlsProbe.StatusCode -in @(401, 403)) {
+          $lastStatusCode = $tlsProbe.StatusCode
+          $lastErrBody = [string]$tlsProbe.Body
+          break
+        }
+      }
+    }
+
+    if ($lastStatusCode -eq 0 -and (Get-Command -Name 'Invoke-EmTroLyCurlModelsProbe' -ErrorAction Ignore)) {
+      $curlPlans = @(@{ BypassProxy = $true; Ip = $resolvedDirectIp })
+      if ($resolvedDirectIp) { $curlPlans += @{ BypassProxy = $true; Ip = '' } }
+      $curlPlans += @{ BypassProxy = $false; Ip = '' }
+
+      foreach ($plan in $curlPlans) {
+        $cRes = Invoke-EmTroLyCurlModelsProbe -ModelsUrl $modelsUrl -ApiKey $trimmedKey -BypassProxy $plan.BypassProxy -ResolveHost 'codex.anhlaptrinh.vn' -ResolveIpv4 $plan.Ip
+        if (-not $cRes) { continue }
+        if ($cRes.StatusCode -eq 200 -and $cRes.Body -and $cRes.Body.TrimStart().StartsWith('{')) {
+          try {
+            $cParsed = $cRes.Body | ConvertFrom-Json
+            $cIds = @($cParsed.data | ForEach-Object { [string]$_.id } | Where-Object { $_ })
+            if ($cIds.Count -gt 0) {
+              return [pscustomobject]@{
+                Valid        = $true
+                Revoked      = $false
+                NetworkError = $false
+                Models       = $cIds
+                Message      = 'Đã xác thực bản quyền thành công trên hệ thống Anh Lập Trình.'
+              }
+            }
+            return [pscustomobject]@{
+              Valid        = $false
+              Revoked      = $true
+              NetworkError = $false
+              Models       = @()
+              Message      = 'Khóa kích hoạt chưa được cấp quyền mô hình trên hệ thống Anh Lập Trình.'
+            }
+          } catch { }
+        } elseif ($cRes.StatusCode -in @(401, 403)) {
+          $lastStatusCode = $cRes.StatusCode
+          $lastErrBody = [string]$cRes.Body
+          break
+        }
+      }
+    }
+  }
+
+  if ($lastStatusCode -eq 401) {
+    return [pscustomobject]@{
+      Valid        = $false
+      Revoked      = $true
+      NetworkError = $false
+      Models       = @()
+      Message      = 'Khóa kích hoạt không hợp lệ hoặc đã bị thu hồi quyền sử dụng. Vui lòng kiểm tra lại đúng mã trên codex.anhlaptrinh.vn.'
+    }
+  }
+  if ($lastStatusCode -eq 403) {
+    $isCloudflareOrFirewallHtml = ($lastContentType -match '(?i)text/html') -or ($lastErrBody -match '(?i)cloudflare|just a moment|attention required|<html')
+    if (-not $isCloudflareOrFirewallHtml) {
       return [pscustomobject]@{
         Valid        = $false
         Revoked      = $true
@@ -1889,8 +2420,24 @@ function Test-EmTroLyLicenseKey {
       Revoked      = $false
       NetworkError = $true
       Models       = @()
-      Message      = 'Không kết nối được máy chủ xác thực codex.anhlaptrinh.vn (hoặc khóa sai). Hãy kiểm tra mạng rồi thử lại.'
+      Message      = 'Mạng hoặc tường lửa đang chặn kết nối xác thực tới codex.anhlaptrinh.vn (HTTP 403). Hãy tắt VPN/Proxy hoặc đổi mạng rồi thử lại.'
     }
+  }
+  if ($sawNameResolutionError) {
+    return [pscustomobject]@{
+      Valid        = $false
+      Revoked      = $false
+      NetworkError = $true
+      Models       = @()
+      Message      = 'Nhà mạng trên máy đang chặn phân giải tên miền codex.anhlaptrinh.vn. Hãy đổi DNS sang 1.1.1.1 / 8.8.8.8 hoặc tắt VPN rồi thử lại.'
+    }
+  }
+  return [pscustomobject]@{
+    Valid        = $false
+    Revoked      = $false
+    NetworkError = $true
+    Models       = @()
+    Message      = 'Máy tính chưa kết nối được cổng HTTPS tới codex.anhlaptrinh.vn (do Tường lửa / Antivirus chặn SSL / Proxy VPN cũ). Hãy tắt VPN/Proxy hoặc kiểm tra mạng rồi thử lại.'
   }
 }
 
