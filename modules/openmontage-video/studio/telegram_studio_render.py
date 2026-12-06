@@ -941,6 +941,7 @@ def _record_backlot_checkpoints(
             "props_path": str(props_path.resolve()),
             "public_dir": str(public_dir.resolve()),
             "crf": 18,
+            "concurrency": min(4, max(2, (os.cpu_count() or 4) // 2)),
             "art_direction": (
                 f"Bespoke {composition_id} multi-layered editorial layout with @remotion/transitions, "
                 "HD B-Roll & 2.5D parallax visuals, live SVG data charts, word-synced captions, and Be Vietnam Pro typography."
@@ -1445,6 +1446,42 @@ def format_footage_plan_for_approval(aspect: str, analysis: dict[str, Any]) -> s
     return "\n".join(out)
 
 
+def summarize_studio_error(exc: BaseException | str, max_len: int = 240) -> str:
+    """Extract concise root-cause detail from subprocess/Remotion exceptions without raw command bloat or backslash escapes."""
+    raw = str(exc or "").strip()
+    if not raw:
+        return "Lỗi không xác định"
+    raw = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", raw)
+
+    # Strip Python CalledProcessError prefix `Command '[...]' returned non-zero exit status N.` when stderr detail follows
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    filtered: list[str] = []
+    for ln in lines:
+        if re.match(r"^(?:Bundling\s+\d+%|Rendered\s+\d+/\d+|Encoded\s+\d+/\d+|Getting composition\b|Composition\s+|Codec\s+|Output\s+|Concurrency\s+)", ln):
+            continue
+        if re.match(r"^Command\s+\[.*\]\s+returned non-zero exit status\s+\d+\.?$", ln):
+            continue
+        if "Command '[" in ln and "returned non-zero exit status" in ln:
+            prefix_part = ln.split("Command '[", 1)[0].strip(" :.-")
+            if prefix_part:
+                filtered.append(prefix_part)
+            continue
+        filtered.append(ln)
+
+    priority = [
+        ln for ln in filtered
+        if re.search(r"(?i)\b(?:error|delayRender|timeout|cannot find|typeerror|referenceerror|syntaxerror|failed|thất bại)\b", ln)
+    ]
+    chosen_lines = priority[:3] if priority else (filtered[:3] if filtered else lines[-2:])
+    summary = " — ".join(chosen_lines)
+    # Replace backslashes with forward slashes so CLI message args never turn `\n` or `\t` in Windows paths into whitespace
+    summary = summary.replace("\\\\", "/").replace("\\", "/")
+    summary = re.sub(r"\s+", " ", summary).strip()
+    if len(summary) > max_len:
+        summary = summary[: max_len - 1].rstrip() + "…"
+    return summary or "Lỗi không xác định"
+
+
 def deliver_mp4_to_openclaw_telegram(
     oc_root: Path,
     account_id: str,
@@ -1631,23 +1668,49 @@ def main() -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2), flush=True)
         return 0
     except Exception as exc:
+        clean_status_err = summarize_studio_error(exc, max_len=360)
         if status_path:
             status_path.parent.mkdir(parents=True, exist_ok=True)
             status_path.write_text(
-                json.dumps({"job_id": args.job_id, "state": "failed", "error": str(exc)[:400]}, ensure_ascii=False, indent=2),
+                json.dumps({"job_id": args.job_id, "state": "failed", "error": clean_status_err}, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
         if args.telegram_target:
             try:
-                oc_root = Path(args.openclaw_root).resolve() if args.openclaw_root else (Path.home() / "openclaw")
-                err_msg = f"❌ Không dựng được video Studio Pro: {str(exc)[:220]}"
+                oc_root = Path(args.openclaw_root).resolve() if args.openclaw_root else (
+                    status_path.parent.parent.resolve() if status_path else (Path.home() / "openclaw")
+                )
+                short_err = summarize_studio_error(exc, max_len=240)
+                if short_err.lower().startswith("kết xuất video đồ họa studio thất bại:"):
+                    err_msg = f"❌ Không dựng được video Studio Pro: {short_err}"
+                else:
+                    err_msg = f"❌ Không dựng được video Studio Pro: {short_err}"
+                err_cli_args = [
+                    "message", "send",
+                    "--channel", "telegram",
+                    "--account", args.telegram_account or "emtroly",
+                    "--target", str(args.telegram_target),
+                    "--message", err_msg,
+                    "--json",
+                ]
                 if os.name == "nt":
                     ps_exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-                    subprocess.run(
-                        [str(ps_exe), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(oc_root / "openclaw-instance.ps1"),
-                         "message", "send", "--channel", "telegram", "--account", args.telegram_account or "emtroly", "--target", str(args.telegram_target), "--message", err_msg],
-                        cwd=str(oc_root), capture_output=True, timeout=60, stdin=subprocess.DEVNULL, check=False,
-                    )
+                    send_cmd = [str(ps_exe), "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(oc_root / "openclaw-instance.ps1"), *err_cli_args]
+                    send_env = os.environ.copy()
+                else:
+                    oc_bin = shutil.which("openclaw") or str(Path.home() / ".local/bin/openclaw")
+                    send_cmd = [oc_bin, *err_cli_args]
+                    send_env = {**os.environ, "OPENCLAW_STATE_DIR": str(oc_root), "OPENCLAW_CONFIG_PATH": str(oc_root / "openclaw.json")}
+                err_res = subprocess.run(
+                    send_cmd,
+                    cwd=str(oc_root), env=send_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, stdin=subprocess.DEVNULL, check=False,
+                )
+                err_out = (err_res.stdout or "").strip()
+                j_idx = err_out.find("{")
+                parsed_err = json.loads(err_out[j_idx:]) if j_idx >= 0 else {}
+                if parsed_err.get("messageId") or (parsed_err.get("payload") or {}).get("messageId"):
+                    for pend in (oc_root / "openmontage-video").glob(f"*.{args.job_id}.pending"):
+                        pend.unlink(missing_ok=True)
             except Exception:
                 pass
         print(f"ERROR: {exc}", file=sys.stderr, flush=True)

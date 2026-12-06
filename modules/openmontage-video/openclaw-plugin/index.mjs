@@ -123,7 +123,8 @@ export default {
       let asset;
       let buf;
       if (st.state === "failed") {
-        text = `Không dựng được video Studio Pro: ${String(st.error ?? "Lỗi không xác định").slice(0, 220)}`;
+        const cleanErr = String(st.error ?? "Lỗi không xác định").replace(/\\/g, "/").slice(0, 240);
+        text = `❌ Không dựng được video Studio Pro: ${cleanErr}`;
       } else if (st.state === "done" && st.mp4_path) {
         const rawBuf = await readFile(st.mp4_path);
         if (rawBuf.length > FILE_LIMIT) {

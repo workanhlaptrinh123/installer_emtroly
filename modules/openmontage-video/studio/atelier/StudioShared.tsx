@@ -3,48 +3,108 @@ import {
   AbsoluteFill,
   Img,
   OffthreadVideo,
-  continueRender,
-  delayRender,
   interpolate,
   spring,
   staticFile,
   useCurrentFrame,
+  useDelayRender,
   useVideoConfig,
 } from "remotion";
 
 const LOCAL_SANS_FAMILY = "BeVietnamProStudio";
 
-if (typeof window !== "undefined" && typeof FontFace !== "undefined" && document?.fonts) {
-  const fontHandle = delayRender("Loading bundled Vietnamese BeVietnamPro fonts");
-  const loadBundledFonts = async () => {
-    try {
-      const specs: Array<[string, string]> = [
-        [staticFile("_fonts/BeVietnamPro-Regular.ttf"), "400"],
-        [staticFile("_fonts/BeVietnamPro-Regular.ttf"), "500"],
-        [staticFile("_fonts/BeVietnamPro-Bold.ttf"), "600"],
-        [staticFile("_fonts/BeVietnamPro-Bold.ttf"), "700"],
-        [staticFile("_fonts/BeVietnamPro-Bold.ttf"), "800"],
-      ];
-      await Promise.race([
-        Promise.all(
-          specs.map(async ([url, weight]) => {
-            const face = new FontFace(LOCAL_SANS_FAMILY, `url(${url})`, {
-              style: "normal",
-              weight,
-            });
-            const loaded = await face.load();
-            document.fonts.add(loaded);
-          })
-        ),
-        new Promise((resolve) => setTimeout(resolve, 2500)),
-      ]);
-    } catch {
-      // Gracefully fall back to system Vietnamese fonts if _fonts/ was not staged
-    } finally {
-      continueRender(fontHandle);
+let fontsLoadedOnce = false;
+let fontsLoadPromise: Promise<void> | null = null;
+
+function ensureBundledFontsLoaded(): Promise<void> {
+  if (
+    fontsLoadedOnce ||
+    typeof window === "undefined" ||
+    typeof FontFace === "undefined" ||
+    !document?.fonts
+  ) {
+    fontsLoadedOnce = true;
+    return Promise.resolve();
+  }
+  if (!fontsLoadPromise) {
+    fontsLoadPromise = (async () => {
+      try {
+        const specs: Array<[string, string]> = [
+          [staticFile("_fonts/BeVietnamPro-Regular.ttf"), "400"],
+          [staticFile("_fonts/BeVietnamPro-Regular.ttf"), "500"],
+          [staticFile("_fonts/BeVietnamPro-Bold.ttf"), "600"],
+          [staticFile("_fonts/BeVietnamPro-Bold.ttf"), "700"],
+          [staticFile("_fonts/BeVietnamPro-Bold.ttf"), "800"],
+        ];
+        await Promise.race([
+          Promise.all(
+            specs.map(async ([url, weight]) => {
+              const face = new FontFace(LOCAL_SANS_FAMILY, `url(${url})`, {
+                style: "normal",
+                weight,
+              });
+              const loaded = await face.load();
+              document.fonts.add(loaded);
+            })
+          ),
+          new Promise((resolve) => setTimeout(resolve, 2500)),
+        ]);
+      } catch {
+        // Gracefully fall back to system Vietnamese fonts if _fonts/ was not staged
+      } finally {
+        fontsLoadedOnce = true;
+      }
+    })();
+  }
+  return fontsLoadPromise;
+}
+
+export function useStudioFonts(): void {
+  const { delayRender, continueRender } = useDelayRender();
+  const [fontHandle] = React.useState<number | null>(() => {
+    if (fontsLoadedOnce || typeof window === "undefined") {
+      return null;
     }
-  };
-  void loadBundledFonts();
+    return delayRender("Loading bundled Vietnamese BeVietnamPro fonts");
+  });
+
+  React.useLayoutEffect(() => {
+    if (fontHandle === null) {
+      return;
+    }
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      try {
+        continueRender(fontHandle);
+      } catch {
+        // Ignore if already cleared
+      }
+      if (typeof window !== "undefined") {
+        const win = window as unknown as {
+          remotion_delayRenderTimeouts?: Record<number, { timeout?: ReturnType<typeof setTimeout> }>;
+          remotion_delayRenderHandles?: number[];
+          remotion_renderReady?: boolean;
+        };
+        const entry = win.remotion_delayRenderTimeouts?.[fontHandle];
+        if (entry?.timeout) {
+          clearTimeout(entry.timeout);
+          delete win.remotion_delayRenderTimeouts![fontHandle];
+        }
+        if (Array.isArray(win.remotion_delayRenderHandles)) {
+          win.remotion_delayRenderHandles = win.remotion_delayRenderHandles.filter(
+            (h) => h !== fontHandle
+          );
+          if (win.remotion_delayRenderHandles.length === 0) {
+            win.remotion_renderReady = true;
+          }
+        }
+      }
+    };
+    void ensureBundledFontsLoaded().finally(release);
+    return release;
+  }, [continueRender, fontHandle]);
 }
 
 export const FONT_SANS = `"${LOCAL_SANS_FAMILY}", "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif`;
@@ -123,6 +183,7 @@ export const StudioAtmosphere: React.FC<{ theme: StudioTheme; intensity?: number
   theme,
   intensity = 1,
 }) => {
+  useStudioFonts();
   const frame = useCurrentFrame();
   const driftX = Math.sin(frame / 52) * 42;
   const driftY = Math.cos(frame / 64) * 30;
@@ -196,7 +257,7 @@ export const MediaBackdrop: React.FC<{
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
   const hasVideo = Boolean(videoFile);
-  const imgSrc = imageDataUrl || (imageFile ? staticFile(imageFile) : "");
+  const imgSrc = (imageFile ? staticFile(imageFile) : "") || imageDataUrl || "";
 
   if (!hasVideo && !imgSrc) {
     return null;
@@ -281,7 +342,7 @@ export const FramedShowcaseVisual: React.FC<{
   const { fps } = useVideoConfig();
   const enter = spring({ frame: frame - 3, fps, config: { damping: 16, stiffness: 110 } });
   const zoom = interpolate(frame, [0, 150], [1.01, 1.09], { extrapolateRight: "clamp" });
-  const imgSrc = imageDataUrl || (imageFile ? staticFile(imageFile) : "");
+  const imgSrc = (imageFile ? staticFile(imageFile) : "") || imageDataUrl || "";
   const hasMedia = Boolean(videoFile || imgSrc);
 
   const w = portrait ? 880 : 720;

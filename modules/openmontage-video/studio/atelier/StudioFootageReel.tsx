@@ -20,6 +20,7 @@ import {
   StudioCaptions,
   StudioTheme,
   hexAlpha,
+  useStudioFonts,
 } from "./StudioShared";
 
 export interface TimelineCutMark {
@@ -98,7 +99,7 @@ const CutawayClipLayer: React.FC<{
   });
   const opacity = Math.min(fadeIn, fadeOut);
   const scale = interpolate(frame, [0, durFrames], [1.02, 1.09], { extrapolateRight: "clamp" });
-  const imgSrc = item.imageDataUrl || (item.imageFile ? staticFile(item.imageFile) : "");
+  const imgSrc = (item.imageFile ? staticFile(item.imageFile) : "") || item.imageDataUrl || "";
 
   if (!item.videoFile && !imgSrc) return null;
 
@@ -246,6 +247,7 @@ const CalloutCardLayer: React.FC<{
 };
 
 export const StudioFootageReel: React.FC<StudioFootageReelProps> = (rawProps) => {
+  useStudioFonts();
   const props: StudioFootageReelProps = { ...DEFAULT_STUDIO_FOOTAGE_PROPS, ...rawProps };
   const theme: StudioTheme = { ...DEFAULT_STUDIO_THEME, ...(props.theme || {}) };
   const frame = useCurrentFrame();
