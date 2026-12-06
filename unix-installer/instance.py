@@ -29,7 +29,8 @@ def initialize(settings, home, port):
     root.mkdir(mode=0o700)
     workspace = root / "workspace"
     workspace.mkdir(mode=0o700)
-    _write_private(root / "telegram.token", values["telegram_token"] + "\n")
+    if values["telegram_token"]:
+        _write_private(root / "telegram.token", values["telegram_token"] + "\n")
     _write_private(root / "member-provider.secret", values["ai_api_key"] + "\n")
     _write_private(root / "openclaw.json", json.dumps(document, ensure_ascii=False, indent=2) + "\n")
     assistant_name = values.get("assistant_name", "Em Trợ Lý")

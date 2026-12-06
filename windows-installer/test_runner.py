@@ -37,6 +37,7 @@ function global:Invoke-RestMethod {
         return @{ data = @(@{ id = 'GPT-6.2-SOL' }) }
     }
     if ($Uri -match '^https://api\.telegram\.org/bot') {
+        if ($env:EXPECT_NO_TELEGRAM -eq '1') { throw 'unexpected-telegram-call-when-optional' }
         if ($Uri -match '/getMe$') { return @{ ok = $true; result = @{ is_bot = $true } } }
         if ($Uri -match '/getMyCommands$') {
             if (-not (Test-Path -LiteralPath (Join-Path $env:USERPROFILE 'cli-verified'))) { throw 'menu-before-path-check' }
@@ -78,7 +79,12 @@ if ($OwnerIds -ne $CredentialData.owner_ids) { throw 'invalid-owner-arguments' }
 if ([bool]$CredentialData.configure_zalo) {
     if ($Modules.Count -ne 1 -or $Modules[0] -ne 'zalo-qr-basic' -or $QrOwnerId -ne $CredentialData.qr_owner_id) { throw 'invalid-zalo-arguments' }
 } elseif ($Modules.Count -ne 0) { throw 'unexpected-zalo-module' }
-if ($CredentialData.telegram_token -ne $env:TEST_TOKEN -or $CredentialData.ai_api_key -ne $env:TEST_API_KEY) { throw 'invalid-credential-handoff' }
+if ($CredentialData.ai_api_key -ne $env:TEST_API_KEY) { throw 'invalid-credential-handoff' }
+if ($env:EXPECT_NO_TELEGRAM -eq '1') {
+    if (-not [string]::IsNullOrWhiteSpace([string]$CredentialData.telegram_token)) { throw 'expected-empty-telegram-token' }
+} elseif ($CredentialData.telegram_token -ne $env:TEST_TOKEN) {
+    throw 'invalid-credential-handoff'
+}
 if ($env:TEST_MODE -eq 'zalo-stage-error') {
     [IO.File]::WriteAllText($env:MEMBER_INSTALL_ZALO_STAGE_FILE, 'qr-install')
     throw 'fixture-private-error'
@@ -111,22 +117,26 @@ foreach ($item in @('openclaw.json', 'installer-instance.json', 'openclaw-instan
     New-Item -ItemType Directory -Path (Split-Path -Parent $path) -Force | Out-Null
     [IO.File]::WriteAllText($path, 'fixture')
 }
-$owners = @($OwnerIds -split ',')
+$owners = @($OwnerIds -split ',' | Where-Object { $_ })
 $exec = @{ host = 'gateway'; mode = 'full'; strictInlineEval = $false }
-$targets = @($owners | ForEach-Object { @{ channel = 'telegram'; accountId = $Name; to = $_ } })
+$hasTgFake = (-not [string]::IsNullOrWhiteSpace([string]$CredentialData.telegram_token))
 $config = @{
-    commands = @{ ownerAllowFrom = @($owners | ForEach-Object { "telegram:$_" }) }
-    channels = @{ telegram = @{
+    gateway = @{ mode = 'local'; bind = 'loopback'; port = 19789; auth = @{ mode = 'token'; token = 'emtroly' } }
+    tools = @{ exec = $exec }
+    agents = @{ entries = @{ main = @{ tools = @{ exec = $exec.Clone() } } } }
+}
+if ($hasTgFake) {
+    $targets = @($owners | ForEach-Object { @{ channel = 'telegram'; accountId = $Name; to = $_ } })
+    $config.commands = @{ ownerAllowFrom = @($owners | ForEach-Object { "telegram:$_" }) }
+    $config.channels = @{ telegram = @{
         allowFrom = $owners; execApprovals = @{ approvers = $owners }
         accounts = @{ $Name = @{ allowFrom = $owners; execApprovals = @{ approvers = $owners } } }
     } }
-    approvals = @{
+    $config.approvals = @{
         exec = @{ enabled = $true; mode = 'targets'; agentFilter = @('main'); targets = $targets }
         plugin = @{ enabled = $true; mode = 'targets'; agentFilter = @('main'); targets = $targets }
     }
-    tools = @{ exec = $exec }
-    agents = @{ entries = @{ main = @{ tools = @{ exec = $exec.Clone() } } } }
-    bindings = @(@{ agentId = 'main'; match = @{ channel = 'telegram'; accountId = $Name } })
+    $config.bindings = @(@{ agentId = 'main'; match = @{ channel = 'telegram'; accountId = $Name } })
 }
 switch ($env:TEST_MODE) {
     'missing-owner' { $config.commands.ownerAllowFrom = @("telegram:$($owners[0])") }
@@ -216,7 +226,8 @@ class RunnerTests(unittest.TestCase):
                 and not (Path(p) / "openclaw.ps1").exists()
             )
             environment = {**os.environ, "PATH": clean_path, "USERPROFILE": str(user_home), "LOCALAPPDATA": str(local_app),
-                           "TEST_MODE": mode, "TEST_TOKEN": TOKEN, "TEST_API_KEY": API_KEY}
+                           "TEST_MODE": mode, "TEST_TOKEN": TOKEN, "TEST_API_KEY": API_KEY,
+                           "EXPECT_NO_TELEGRAM": "1" if not str(settings.get("telegram_token", "")).strip() else "0"}
             process = subprocess.run(
                 [PWSH, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(driver),
                  "-Runner", str(RELEASE / "windows-installer/run-native-install.ps1"),
@@ -466,6 +477,48 @@ Test-MemberInstallerPermissions -Settings $settings -Config $config -ApprovalSta
                 capture_output=True, text=True, timeout=20,
             )
             self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+
+    def test_optional_telegram_full_emtroly_and_modular_openclaw_install_with_fixed_emtroly_token(self):
+        # 1. Full EmTroLy installation without Telegram (with Zalo enabled) succeeds with zero Telegram API calls
+        code, text, created = self.execute(overrides={
+            "telegram_token": "",
+            "owner_ids": "",
+            "group_id": "",
+            "qr_owner_id": "",
+            "gateway_token": "emtroly",
+            "configure_zalo": True,
+        })
+        self.assertEqual(code, 0, text)
+        self.assertTrue(created)
+        self.assertIn("Hoàn tất", text)
+        self.assertIn("Gateway Token: emtroly", text)
+        self.assertEqual(self._last_notices, [])
+
+        # 2. Modular OpenClaw-only installation without Telegram succeeds with zero Telegram API calls
+        code_mod, text_mod, created_mod = self.execute(overrides={
+            "components": ["openclaw"],
+            "telegram_token": "",
+            "owner_ids": "",
+            "group_id": "",
+            "qr_owner_id": "",
+            "gateway_token": "emtroly",
+            "configure_zalo": False,
+        })
+        self.assertEqual(code_mod, 0, text_mod)
+        self.assertTrue(created_mod)
+        self.assertIn("Hoàn tất", text_mod)
+        self.assertEqual(self._last_notices, [])
+
+        # 3. Non-emtroly gateway_token is rejected before network/install
+        code_bad_gw, text_bad_gw, created_bad_gw = self.execute(overrides={
+            "telegram_token": "",
+            "owner_ids": "",
+            "qr_owner_id": "",
+            "gateway_token": "custom-other-token",
+        })
+        self.assertNotEqual(code_bad_gw, 0)
+        self.assertFalse(created_bad_gw)
+        self.assertIn("invalid-gateway-token", text_bad_gw)
 
 
 if __name__ == "__main__":

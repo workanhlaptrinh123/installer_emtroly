@@ -2,7 +2,7 @@
 param(
   [Parameter(Mandatory=$true)][string]$Root,
   [Parameter(Mandatory=$true)][string]$TelegramAccount,
-  [Parameter(Mandatory=$true)][string]$OwnerId,
+  [string]$OwnerId = '',
   [Parameter(Mandatory=$true)][string]$ConfigureScript,
   [Parameter(Mandatory=$true)][string]$QrScript,
   [switch]$Quick,
@@ -101,8 +101,11 @@ if (Test-Path (Join-Path $Root 'user-gateway.ps1')) {
   function openclaw { Invoke-InstanceCli -Root $Root -CliEntry $env:OPENCLAW_CLI_ENTRY @args; $global:LASTEXITCODE = $LASTEXITCODE }
 }
 if (-not (Test-Path (Join-Path $Root 'openclaw.json'))) { throw 'OpenClaw config was not found.' }
-if ($OwnerId -notmatch '^[1-9][0-9]*$') { throw 'QR owner ID must be numeric.' }
+if (-not [string]::IsNullOrWhiteSpace($OwnerId) -and $OwnerId -notmatch '^[1-9][0-9]*$') { throw 'QR owner ID must be numeric.' }
 $configPath = Join-Path $Root 'openclaw.json'
+$initialZaloCfg = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$hasTelegramChannel = ($null -ne $initialZaloCfg.channels) -and ($null -ne $initialZaloCfg.channels.telegram) -and ($initialZaloCfg.channels.telegram.enabled -ne $false)
+$deployTelegramQrPlugin = ($hasTelegramChannel -and (-not [string]::IsNullOrWhiteSpace($OwnerId)))
 $backupPath = "$configPath.before-zalo-$(Get-Date -Format yyyyMMddHHmmss)"
 Copy-Item $configPath $backupPath
 . (Join-Path $PSScriptRoot 'windows-plugin.ps1')
@@ -308,10 +311,12 @@ try {
     & $pythonExe -X utf8 $ConfigureScript --root $Root --open-groups 0
   }
   if ($LASTEXITCODE -ne 0) { throw 'Zalo configuration validation failed.' }
-  $ownerQrInstaller = Join-Path $Root 'workspace\skills\telegram-zalo-owner-login\scripts\deploy-native.py'
-  Set-ZaloInstallStage 'qr-install'
-  & $pythonExe -X utf8 $ownerQrInstaller --root $Root --home $env:USERPROFILE --node $node --cli-entry $env:OPENCLAW_CLI_ENTRY --telegram-account $TelegramAccount --zalo-account default --agent main --ensure
-  if ($LASTEXITCODE -ne 0) { throw 'Owner-only Zalo QR tool installation failed.' }
+  if ($deployTelegramQrPlugin) {
+    $ownerQrInstaller = Join-Path $Root 'workspace\skills\telegram-zalo-owner-login\scripts\deploy-native.py'
+    Set-ZaloInstallStage 'qr-install'
+    & $pythonExe -X utf8 $ownerQrInstaller --root $Root --home $env:USERPROFILE --node $node --cli-entry $env:OPENCLAW_CLI_ENTRY --telegram-account $TelegramAccount --zalo-account default --agent main --ensure
+    if ($LASTEXITCODE -ne 0) { throw 'Owner-only Zalo QR tool installation failed.' }
+  }
   $zaloSkillPolicy = Join-Path $Root 'workspace\skills\core-openclaw-zalo\install-policy.py'
   & $pythonExe -X utf8 $zaloSkillPolicy (Join-Path $Root 'workspace')
   if ($LASTEXITCODE -ne 0) { throw 'Zalo skill policy installation failed.' }
@@ -375,38 +380,40 @@ for ($hTry = 1; $hTry -le 5; $hTry++) {
       $ErrorActionPreference = $prevZHvEap
     }
     $health = if (-not [string]::IsNullOrWhiteSpace($zHvRaw)) { $zHvRaw | ConvertFrom-Json } else { $null }
-    if ($zHvExit -eq 0 -and $health -and $health.ok -and 'zalouser' -in @($health.plugins.loaded) -and 'telegram-zalo-owner-login' -in @($health.plugins.loaded)) { break }
+    if ($zHvExit -eq 0 -and $health -and $health.ok -and 'zalouser' -in @($health.plugins.loaded) -and (-not $deployTelegramQrPlugin -or 'telegram-zalo-owner-login' -in @($health.plugins.loaded))) { break }
   } catch { }
   if ($hTry -lt 5) { Start-Sleep -Seconds 2 }
 }
 if (-not $health -or -not $health.ok) { throw 'Gateway health check failed after Zalo setup.' }
-if ('zalouser' -notin @($health.plugins.loaded) -or 'telegram-zalo-owner-login' -notin @($health.plugins.loaded)) { throw 'Zalo or owner QR plugin is not loaded by the gateway.' }
-$qrInspection = $null
-$qrTools = @()
-for ($qTry = 1; $qTry -le 5; $qTry++) {
-  try {
-    $prevZQrEap = $ErrorActionPreference
-    $zQrRaw = ''
+if ('zalouser' -notin @($health.plugins.loaded) -or ($deployTelegramQrPlugin -and 'telegram-zalo-owner-login' -notin @($health.plugins.loaded))) { throw 'Zalo or owner QR plugin is not loaded by the gateway.' }
+if ($deployTelegramQrPlugin) {
+  $qrInspection = $null
+  $qrTools = @()
+  for ($qTry = 1; $qTry -le 5; $qTry++) {
     try {
-      $ErrorActionPreference = 'Continue'
-      $zQrRaw = (& openclaw plugins inspect telegram-zalo-owner-login --runtime --json 2>$null | Out-String)
-    } finally {
-      $ErrorActionPreference = $prevZQrEap
-    }
-    $qrInspection = if (-not [string]::IsNullOrWhiteSpace($zQrRaw)) { $zQrRaw | ConvertFrom-Json } else { $null }
-    $qrTools = if ($qrInspection -and $qrInspection.plugin) { @($qrInspection.plugin.toolNames) } else { @() }
-    if ($qrInspection) {
-      foreach ($tool in @($qrInspection.tools)) { $qrTools += @($tool.names) }
-    }
-    if ($LASTEXITCODE -eq 0 -and $qrInspection.plugin.status -eq 'loaded' -and $qrInspection.plugin.enabled -eq $true -and
-        'zaloqr' -in @($qrInspection.commands) -and 'zalostatus' -in @($qrInspection.commands) -and
-        'telegram_zalo_login_qr' -in $qrTools) { break }
-  } catch { }
-  if ($qTry -lt 5) { Start-Sleep -Seconds 2 }
+      $prevZQrEap = $ErrorActionPreference
+      $zQrRaw = ''
+      try {
+        $ErrorActionPreference = 'Continue'
+        $zQrRaw = (& openclaw plugins inspect telegram-zalo-owner-login --runtime --json 2>$null | Out-String)
+      } finally {
+        $ErrorActionPreference = $prevZQrEap
+      }
+      $qrInspection = if (-not [string]::IsNullOrWhiteSpace($zQrRaw)) { $zQrRaw | ConvertFrom-Json } else { $null }
+      $qrTools = if ($qrInspection -and $qrInspection.plugin) { @($qrInspection.plugin.toolNames) } else { @() }
+      if ($qrInspection) {
+        foreach ($tool in @($qrInspection.tools)) { $qrTools += @($tool.names) }
+      }
+      if ($LASTEXITCODE -eq 0 -and $qrInspection.plugin.status -eq 'loaded' -and $qrInspection.plugin.enabled -eq $true -and
+          'zaloqr' -in @($qrInspection.commands) -and 'zalostatus' -in @($qrInspection.commands) -and
+          'telegram_zalo_login_qr' -in $qrTools) { break }
+    } catch { }
+    if ($qTry -lt 5) { Start-Sleep -Seconds 2 }
+  }
+  if (-not $qrInspection -or $qrInspection.plugin.status -ne 'loaded' -or $qrInspection.plugin.enabled -ne $true -or
+      'zaloqr' -notin @($qrInspection.commands) -or 'zalostatus' -notin @($qrInspection.commands) -or
+      'telegram_zalo_login_qr' -notin $qrTools) { throw 'Owner QR plugin did not register /zaloqr.' }
 }
-if (-not $qrInspection -or $qrInspection.plugin.status -ne 'loaded' -or $qrInspection.plugin.enabled -ne $true -or
-    'zaloqr' -notin @($qrInspection.commands) -or 'zalostatus' -notin @($qrInspection.commands) -or
-    'telegram_zalo_login_qr' -notin $qrTools) { throw 'Owner QR plugin did not register /zaloqr.' }
 if ($Quick) {
   Set-ZaloInstallStage 'quick-complete'
   Write-Host 'WINDOWS ZALO QUICK INSTALL COMPLETE: owner can request /zaloqr; advanced skills are deferred.'
@@ -416,6 +423,6 @@ $plugins = (& openclaw plugins list --json | Out-String) | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect installed plugins.' }
 $zaloPlugin = @($plugins.plugins | Where-Object { $_.id -eq 'zalouser' })
 $qrPlugin = @($plugins.plugins | Where-Object { $_.id -eq 'telegram-zalo-owner-login' })
-if ($zaloPlugin.Count -ne 1 -or $zaloPlugin[0].status -ne 'loaded' -or $qrPlugin.Count -ne 1 -or $qrPlugin[0].status -ne 'loaded' -or $qrPlugin[0].enabled -ne $true) { throw 'Zalo or owner QR plugin is not loaded by the gateway.' }
+if ($zaloPlugin.Count -ne 1 -or $zaloPlugin[0].status -ne 'loaded' -or ($deployTelegramQrPlugin -and ($qrPlugin.Count -ne 1 -or $qrPlugin[0].status -ne 'loaded' -or $qrPlugin[0].enabled -ne $true))) { throw 'Zalo or owner QR plugin is not loaded by the gateway.' }
 Set-ZaloInstallStage 'complete'
 Write-Host 'WINDOWS ZALO INSTALL COMPLETE: owner can request /zaloqr in a private Telegram chat; login remains unverified.'

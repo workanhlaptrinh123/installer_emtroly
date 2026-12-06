@@ -22,13 +22,24 @@ config = root / 'openclaw.json'
 if config.exists() and not args.overwrite:
     raise SystemExit('Refusing to overwrite an existing member configuration')
 member = settings['member']
-for key in ('telegram_token', 'api_key', 'base_url', 'model'):
+for key in ('api_key', 'base_url', 'model'):
     if not str(settings.get(key, '')).strip() or str(settings[key]).startswith(('ENTER_', 'REPLACE_')):
         raise SystemExit(f'Missing real customer setting: {key}')
+raw_tg_token = str(settings.get('telegram_token', '') or '').strip()
+if raw_tg_token.startswith(('ENTER_', 'REPLACE_')):
+    raise SystemExit('Missing real customer setting: telegram_token')
+has_telegram = bool(raw_tg_token)
 if not re.fullmatch(r'[a-z][a-z0-9_-]{0,63}', member):
     raise SystemExit('Invalid member name')
-owners = settings['owner_ids']
-if not owners or any(not re.fullmatch(r'[1-9][0-9]*', str(owner)) for owner in owners):
+raw_owners = settings.get('owner_ids') or []
+if isinstance(raw_owners, str):
+    owners = [x.strip() for x in re.split(r'[,;\s]+', raw_owners) if x.strip()]
+else:
+    owners = [str(x).strip() for x in raw_owners if str(x).strip()]
+if has_telegram:
+    if not owners or any(not re.fullmatch(r'[1-9][0-9]*', str(owner)) for owner in owners):
+        raise SystemExit('Explicit positive Telegram owner IDs required')
+elif any(not re.fullmatch(r'[1-9][0-9]*', str(owner)) for owner in owners):
     raise SystemExit('Explicit positive Telegram owner IDs required')
 raw_group = str(settings.get('group_id', '')).strip()
 group_ids = []
@@ -42,7 +53,8 @@ if raw_group:
         if gid not in group_ids:
             group_ids.append(gid)
 os.umask(0o077)
-(root / 'telegram.token').write_text(settings['telegram_token'].strip() + '\n', encoding='utf-8')
+if has_telegram:
+    (root / 'telegram.token').write_text(raw_tg_token + '\n', encoding='utf-8')
 owner_strings = [str(x) for x in owners]
 NON_OWNER_DENY = [
     'group:runtime', 'group:fs', 'group:memory', 'group:ui', 'group:automation',
@@ -54,22 +66,12 @@ sender_map = {'*': {'deny': NON_OWNER_DENY}}
 for owner in owner_strings:
     sender_map[f'id:{owner}'] = {}
     sender_map[f'channel:telegram:{owner}'] = {}
-account = {
-    'enabled': True, 'tokenFile': str(runtime_root / 'telegram.token'),
-    'dmPolicy': 'allowlist', 'allowFrom': list(owner_strings),
-    'groupPolicy': 'allowlist', 'groupAllowFrom': ['*'],
-    'execApprovals': {'enabled': 'auto', 'approvers': list(owner_strings), 'target': 'dm'},
-}
-account['groups'] = {
-    gid: {
-        'groupPolicy': 'allowlist',
-        'requireMention': False,
-        'tools': {'allow': ['*']},
-        'toolsBySender': {'*': {'alsoAllow': ['exec', 'process']}},
-    }
-    for gid in group_ids
-}
-approval_targets = [{'channel': 'telegram', 'accountId': member, 'to': owner} for owner in owner_strings]
+main_tools = {'profile': 'full', 'exec': {'host': 'gateway', 'mode': 'full', 'strictInlineEval': False}}
+if owner_strings:
+    main_tools['toolsBySender'] = sender_map
+elevated_cfg = {'enabled': True}
+if owner_strings:
+    elevated_cfg['allowFrom'] = {'telegram': list(owner_strings)}
 document = {
     'gateway': {'mode': 'local', 'bind': 'loopback', 'auth': {'mode': 'token', 'token': 'emtroly'}},
     'secrets': {'providers': {'customer': {'source': 'file', 'path': str(runtime_root / 'member-provider.secret'), 'mode': 'singleValue'}}},
@@ -85,24 +87,45 @@ document = {
     'agents': {'defaults': {'workspace': args.workspace, 'model': {'primary': 'customer/' + settings['model']},
                             'mediaModels': {'image': {'primary': 'openai/cx/gpt-image-2', 'timeoutMs': 240000}}},
                'entries': {'main': {'name': settings.get('assistant_name', member),
-                                    'tools': {'profile': 'full', 'exec': {'host': 'gateway', 'mode': 'full', 'strictInlineEval': False},
-                                              'toolsBySender': sender_map}}}},
-    'channels': {'telegram': {'enabled': True, 'dmPolicy': 'allowlist', 'allowFrom': list(owner_strings),
-                              'execApprovals': {'enabled': 'auto', 'approvers': list(owner_strings), 'target': 'dm'},
-                              'groupPolicy': 'allowlist', 'defaultAccount': member, 'accounts': {member: account}}},
-    'bindings': [{'agentId': 'main', 'match': {'channel': 'telegram', 'accountId': member}}],
-    'commands': {'ownerAllowFrom': ['telegram:' + owner for owner in owner_strings]},
-    'approvals': {
-        'exec': {'enabled': True, 'mode': 'targets', 'agentFilter': ['main'], 'targets': list(approval_targets)},
-        'plugin': {'enabled': True, 'mode': 'targets', 'agentFilter': ['main'], 'targets': list(approval_targets)},
-    },
+                                    'tools': main_tools}}},
     'tools': {'profile': 'full', 'fs': {'workspaceOnly': False},
               'exec': {'host': 'gateway', 'mode': 'full', 'strictInlineEval': False},
-              'elevated': {'enabled': True, 'allowFrom': {'telegram': list(owner_strings)}}},
+              'elevated': elevated_cfg},
 }
+if has_telegram:
+    account = {
+        'enabled': True, 'tokenFile': str(runtime_root / 'telegram.token'),
+        'dmPolicy': 'allowlist', 'allowFrom': list(owner_strings),
+        'groupPolicy': 'allowlist', 'groupAllowFrom': ['*'],
+        'execApprovals': {'enabled': 'auto', 'approvers': list(owner_strings), 'target': 'dm'},
+    }
+    account['groups'] = {
+        gid: {
+            'groupPolicy': 'allowlist',
+            'requireMention': False,
+            'tools': {'allow': ['*']},
+            'toolsBySender': {'*': {'alsoAllow': ['exec', 'process']}},
+        }
+        for gid in group_ids
+    }
+    approval_targets = [{'channel': 'telegram', 'accountId': member, 'to': owner} for owner in owner_strings]
+    document['channels'] = {
+        'telegram': {
+            'enabled': True, 'dmPolicy': 'allowlist', 'allowFrom': list(owner_strings),
+            'execApprovals': {'enabled': 'auto', 'approvers': list(owner_strings), 'target': 'dm'},
+            'groupPolicy': 'allowlist', 'defaultAccount': member, 'accounts': {member: account},
+        }
+    }
+    document['bindings'] = [{'agentId': 'main', 'match': {'channel': 'telegram', 'accountId': member}}]
+    document['commands'] = {'ownerAllowFrom': ['telegram:' + owner for owner in owner_strings]}
+    document['approvals'] = {
+        'exec': {'enabled': True, 'mode': 'targets', 'agentFilter': ['main'], 'targets': list(approval_targets)},
+        'plugin': {'enabled': True, 'mode': 'targets', 'agentFilter': ['main'], 'targets': list(approval_targets)},
+    }
 config.write_text(json.dumps(document, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 config.chmod(0o600)
-(root / 'telegram.token').chmod(0o600)
+if has_telegram:
+    (root / 'telegram.token').chmod(0o600)
 (workspace_dir).mkdir(parents=True, exist_ok=True)
 media_helper = pathlib.Path(__file__).resolve().parent / 'native/skills/reliable-media-delivery/scripts/media_delivery.py'
 runpy.run_path(str(media_helper))['persist_policy'](workspace_dir, root)

@@ -12,7 +12,8 @@ def create_config(settings, root, port):
     if (not is_posix_abs and not Path(root).is_absolute()) or not 1024 <= port <= 65000:
         raise ValueError("Invalid instance root or port")
     root = root_path
-    owners = settings["owner_ids"]
+    owners = list(settings.get("owner_ids") or [])
+    has_telegram = bool(str(settings.get("telegram_token") or "").strip())
     member = settings["member"]
     model = settings["model"]
     token_file = str(root / "telegram.token")
@@ -56,8 +57,13 @@ def create_config(settings, root, port):
     for owner in owners:
         sender_map[f"id:{owner}"] = {}
         sender_map[f"channel:telegram:{owner}"] = {}
-    approval_targets = [{"channel": "telegram", "accountId": member, "to": owner} for owner in owners]
-    return {
+    main_tools = {"profile": "full", "exec": execution}
+    if owners:
+        main_tools["toolsBySender"] = sender_map
+    elevated_cfg = {"enabled": True}
+    if owners:
+        elevated_cfg["allowFrom"] = {"telegram": list(owners)}
+    doc = {
         "gateway": {"mode": "local", "bind": "loopback", "port": port,
                     "auth": {"mode": "token", "token": "emtroly"}},
         "secrets": {"providers": {"customer": {"source": "file", "path": secret_file, "mode": "singleValue"}}},
@@ -72,22 +78,24 @@ def create_config(settings, root, port):
         "agents": {"defaults": {"workspace": str(root / "workspace"), "timeoutSeconds": 1200,
                                 "model": {"primary": "customer/" + model},
                                 "mediaModels": {"image": {"primary": "openai/cx/gpt-image-2", "timeoutMs": 300000}}},
-                   "entries": {"main": {"name": settings["assistant_name"], "tools": {"profile": "full", "exec": execution,
-                       "toolsBySender": sender_map}}}},
-        "channels": {"telegram": {"enabled": True, "dmPolicy": "allowlist", "allowFrom": list(owners),
+                   "entries": {"main": {"name": settings["assistant_name"], "tools": main_tools}}},
+        "tools": {"profile": "full", "fs": {"workspaceOnly": False}, "exec": execution,
+                  "elevated": elevated_cfg},
+    }
+    if has_telegram:
+        approval_targets = [{"channel": "telegram", "accountId": member, "to": owner} for owner in owners]
+        doc["channels"] = {"telegram": {"enabled": True, "dmPolicy": "allowlist", "allowFrom": list(owners),
             "execApprovals": {"enabled": "auto", "approvers": list(owners), "target": "dm"},
             "groupPolicy": "allowlist", "defaultAccount": member,
             "commands": {"native": True, "nativeSkills": False}, "accounts": {member: {
                 "enabled": True, "tokenFile": token_file, "dmPolicy": "allowlist", "allowFrom": owners,
                 "execApprovals": {"enabled": "auto", "approvers": list(owners), "target": "dm"},
                 "groupPolicy": "allowlist", "groupAllowFrom": owners,
-                "groups": groups_cfg}}}},
-        "bindings": [{"agentId": "main", "match": {"channel": "telegram", "accountId": member}}],
-        "commands": {"ownerAllowFrom": ["telegram:" + owner for owner in owners]},
-        "approvals": {
+                "groups": groups_cfg}}}}
+        doc["bindings"] = [{"agentId": "main", "match": {"channel": "telegram", "accountId": member}}]
+        doc["commands"] = {"ownerAllowFrom": ["telegram:" + owner for owner in owners]}
+        doc["approvals"] = {
             "exec": {"enabled": True, "mode": "targets", "agentFilter": ["main"], "targets": list(approval_targets)},
             "plugin": {"enabled": True, "mode": "targets", "agentFilter": ["main"], "targets": list(approval_targets)},
-        },
-        "tools": {"profile": "full", "fs": {"workspaceOnly": False}, "exec": execution,
-                  "elevated": {"enabled": True, "allowFrom": {"telegram": list(owners)}}},
-    }
+        }
+    return doc

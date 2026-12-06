@@ -270,7 +270,8 @@ if (-not (Get-Command -Name 'Get-EmTroLyInstalledState' -ErrorAction Ignore)) {
         if ($primary -match '^[^/]+/(.+)$') { $model = $Matches[1] }
       }
       if ($cfg.gateway -and $cfg.gateway.port) { $gatewayPort = [string]$cfg.gateway.port }
-      if ($cfg.plugins -and $cfg.plugins.entries -and $cfg.plugins.entries.zalouser -and $cfg.plugins.entries.zalouser.enabled -eq $true) {
+      if (($cfg.plugins -and $cfg.plugins.entries -and $cfg.plugins.entries.zalouser -and $cfg.plugins.entries.zalouser.enabled -eq $true) -or
+          ($cfg.channels -and $cfg.channels.zalouser -and $cfg.channels.zalouser.enabled -eq $true)) {
         $inlineZaloEnabled = $true
       }
       if ($cfg.channels -and $cfg.channels.telegram) {
@@ -483,6 +484,7 @@ function Normalize-EmTroLyCustomerInputs {
     member             = $memberRaw
     assistant_name     = Remove-EmTroLyInvisibleChars ([string](Get-SafeProp $Inputs 'assistant_name'))
     telegram_token     = $tok
+    gateway_token      = 'emtroly'
     ai_api_key         = $apiKey
     owner_ids          = $ownersClean
     group_id           = $groupClean
@@ -683,9 +685,13 @@ function Test-EmTroLyLiveCredentials {
   }
 
   $tgOk = $false
+  $tgSkipped = $false
   $tgText = 'Chưa nhập Bot Token'
   $privWarn = ''
-  if ($tok -match '^[0-9]{5,}:[A-Za-z0-9_-]{20,}$') {
+  if ([string]::IsNullOrWhiteSpace($tok)) {
+    $tgSkipped = $true
+    $tgText = 'Bỏ qua (tùy chọn — dùng Dashboard Web / Zalo)'
+  } elseif ($tok -match '^[0-9]{5,}:[A-Za-z0-9_-]{20,}$') {
     try {
       $me = Invoke-RestMethod -UseBasicParsing -Method Get -Uri ("https://api.telegram.org/bot$tok/getMe") -TimeoutSec 15 -MaximumRedirection 0
       if ($me.ok -and $me.result.is_bot) {
@@ -698,7 +704,7 @@ function Test-EmTroLyLiveCredentials {
     } catch {
       $tgText = 'Không kết nối được Telegram hoặc sai Token'
     }
-  } elseif (-not [string]::IsNullOrWhiteSpace($tok)) {
+  } else {
     $tgText = 'Token sai định dạng'
   }
 
@@ -743,7 +749,7 @@ function Test-EmTroLyLiveCredentials {
   $summaryMsg = "Telegram: $tgText · AI: $apiText"
   if ($privWarn) { $summaryMsg += " · $privWarn" }
   return [pscustomobject]@{
-    AllOk          = ($tgOk -and $apiOk)
+    AllOk          = (($tgOk -or $tgSkipped) -and $apiOk)
     TelegramOk     = $tgOk
     TelegramMsg    = $tgText
     PrivacyWarning = $privWarn
@@ -893,7 +899,7 @@ function Get-EmTroLyLiveDashboardStatus {
     } catch { }
   }
 
-  $gwUrl = if ($portNum -ge 1024) { "http://127.0.0.1:$portNum/" } else { '' }
+  $gwUrl = if ($portNum -ge 1024) { "http://127.0.0.1:$portNum/?token=emtroly" } else { '' }
   $ocVerDash = if (Get-Command -Name 'Get-EmTroLyOpenClawVersionInfo' -ErrorAction Ignore) {
     Get-EmTroLyOpenClawVersionInfo -OpenClawRoot ([string]$st.Root)
   } else { $null }
@@ -901,6 +907,7 @@ function Get-EmTroLyLiveDashboardStatus {
     State                    = $st
     GatewayOnline            = $gatewayOnline
     GatewayPort              = $portNum
+    GatewayToken             = 'emtroly'
     GatewayUrl               = $gwUrl
     OwnerCount               = $ownerCount
     HasAntigravityShortcut   = $hasAntigravityShortcut

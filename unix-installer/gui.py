@@ -499,23 +499,27 @@ def main():
                     values=("gpt-6.2-sol", "GPT-6.1-terra", "gpt-6.2-astra"),
                 )
             else:
-                widget = ttk.Entry(parent, textvariable=variable, show="*" if secret else "")
-                if secret:
-                    secret_entries.append(widget)
+                if label_key == "gateway_token":
+                    widget = ttk.Entry(parent, textvariable=variable, state="readonly")
+                else:
+                    widget = ttk.Entry(parent, textvariable=variable, show="*" if secret else "")
+                    if secret:
+                        secret_entries.append(widget)
             widget.grid(row=idx, column=1, sticky="ew", pady=4)
         return len(field_specs) + 1
 
     connect_fields = [
         ("member", "Tên định danh (chữ thường/số)", "emtroly", False),
         ("assistant_name", "Tên hiển thị trợ lý", "Em Trợ Lý", False),
-        ("telegram_token", "Telegram Bot Token", "", True),
+        ("telegram_token", "Telegram Bot Token (tùy chọn — bỏ trống được)", "", True),
         ("ai_api_key", "Provider API Key", "", True),
-        ("owner_ids", "Telegram Owner IDs (dấu phẩy)", "", False),
-        ("qr_owner_id", "Owner ID nhận QR Zalo", "", False),
+        ("owner_ids", "Telegram Owner IDs (tùy chọn khi không dùng Telegram)", "", False),
+        ("qr_owner_id", "Owner ID nhận QR Zalo (tùy chọn)", "", False),
         ("group_id", "Telegram Group IDs (tùy chọn, số âm, cách bởi dấu phẩy — không cần tag/mention)", "", False),
         ("base_url", "Địa chỉ Provider (HTTPS)", "https://codex.anhlaptrinh.vn/v1", False),
         ("model", "Mô hình AI (Model)", "gpt-6.2-sol", False),
         ("gateway_port", "Cổng Gateway (0 = tự động)", "0", False),
+        ("gateway_token", "OpenClaw Gateway Token (mặc định cố định)", "emtroly", False),
     ]
     next_row = add_fields(tab_connect, "1. Thông tin kết nối & mã bảo mật", connect_fields)
 
@@ -578,16 +582,20 @@ def main():
 
         def _bg():
             try:
-                me = telegram.verify_bot(tok)
                 resolved_model = provider.verify(url, key, mdl)
-                bot_u = ("@" + me["username"]) if isinstance(me, dict) and me.get("username") else "Bot hợp lệ"
-                priv_note = telegram.privacy_warning(me)
-                extra = f" · {priv_note}" if priv_note else ""
+                if tok:
+                    me = telegram.verify_bot(tok)
+                    bot_u = ("@" + me["username"]) if isinstance(me, dict) and me.get("username") else "Bot hợp lệ"
+                    priv_note = telegram.privacy_warning(me)
+                    extra = f" · {priv_note}" if priv_note else ""
+                    ok_msg = f"✓ Kết nối tốt! Telegram ({bot_u}) & Model ({resolved_model}) đều sẵn sàng.{extra}"
+                else:
+                    ok_msg = f"✓ Kết nối tốt! Model ({resolved_model}) sẵn sàng · Telegram bỏ qua (tùy chọn) · Gateway Token: emtroly."
                 window.after(
                     0,
                     lambda: (
                         test_btn.state(["!disabled"]),
-                        live_banner_var.set(f"✓ Kết nối tốt! Telegram ({bot_u}) & Model ({resolved_model}) đều sẵn sàng.{extra}"),
+                        live_banner_var.set(ok_msg),
                     ),
                 )
             except Exception as exc:
@@ -650,7 +658,7 @@ def main():
                     port_num = p_val
             except Exception:
                 pass
-        return f"http://127.0.0.1:{port_num}/"
+        return f"http://127.0.0.1:{port_num}/?token=emtroly"
 
     def open_unix_gateway_web():
         webbrowser.open(_resolve_unix_gateway_url())
@@ -1285,7 +1293,7 @@ def main():
         if "openclaw" in selected_list and not consent.get():
             if not messagebox.askyesno(
                 "Xác nhận Full Exec cho OpenClaw",
-                "Cài đặt Phần 4 (OpenClaw) sẽ cấp quyền Full Exec cho các Owner & nhóm Telegram đã chọn. Bạn đồng ý tiếp tục?",
+                "Cài đặt Phần 4 (OpenClaw — Gateway Token mặc định: emtroly, Telegram tùy chọn) sẽ cấp quyền Full Exec cho trợ lý. Bạn đồng ý tiếp tục?",
             ):
                 return
             consent.set(True)

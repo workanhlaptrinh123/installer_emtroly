@@ -303,14 +303,17 @@ class PureUnitTests(unittest.TestCase):
             "  foreach ($k in $Over.Keys) { $h[$k] = $Over[$k] }\n"
             "  return [pscustomobject]$h\n"
             "}\n"
-            "# Valid boundary ports, all 3 models, and optional empty group_id\n"
+            "# Valid boundary ports, all 3 models, optional empty group_id, optional empty Telegram, and fixed emtroly gateway_token\n"
             "foreach ($p in @('0', '1024', '65000')) { Test-MemberInstallerSettings (New-ValidSettings @{ gateway_port = $p }) }\n"
             "foreach ($m in @('gpt-6.2-sol', 'GPT-6.1-terra', 'gpt-6.2-astra')) { Test-MemberInstallerSettings (New-ValidSettings @{ model = $m }) }\n"
             "foreach ($g in @('', '   ', '-1001234567890', '-100111,-100222', '-100111,-100222,-100333')) { Test-MemberInstallerSettings (New-ValidSettings @{ group_id = $g }) }\n"
+            "Test-MemberInstallerSettings (New-ValidSettings @{ telegram_token = ''; owner_ids = ''; group_id = ''; qr_owner_id = ''; configure_zalo = $true; gateway_token = 'emtroly' })\n"
+            "Test-MemberInstallerSettings (New-ValidSettings @{ telegram_token = ''; owner_ids = ''; group_id = ''; qr_owner_id = ''; configure_zalo = $false; gateway_token = 'emtroly' })\n"
             "# Invalid cases must throw exact error codes\n"
             "$cases = @(\n"
             "  @{ Over = @{ member = 'BadUpper' }; Expect = 'invalid-member' },\n"
             "  @{ Over = @{ assistant_name = '   ' }; Expect = 'missing-assistant-name' },\n"
+            "  @{ Over = @{ owner_ids = '' }; Expect = 'invalid-owners' },\n"
             "  @{ Over = @{ owner_ids = '0' }; Expect = 'invalid-owners' },\n"
             "  @{ Over = @{ owner_ids = '-12345' }; Expect = 'invalid-owners' },\n"
             "  @{ Over = @{ group_id = '10012345' }; Expect = 'invalid-group' },\n"
@@ -318,6 +321,7 @@ class PureUnitTests(unittest.TestCase):
             "  @{ Over = @{ group_id = '*' }; Expect = 'invalid-group' },\n"
             "  @{ Over = @{ group_id = '-0' }; Expect = 'invalid-group' },\n"
             "  @{ Over = @{ telegram_token = 'bad-token' }; Expect = 'invalid-telegram-token' },\n"
+            "  @{ Over = @{ gateway_token = 'not-emtroly' }; Expect = 'invalid-gateway-token' },\n"
             "  @{ Over = @{ ai_api_key = '' }; Expect = 'missing-api-key' },\n"
             "  @{ Over = @{ model = 'gpt-4o' }; Expect = 'invalid-model' },\n"
             "  @{ Over = @{ base_url = 'http://codex.anhlaptrinh.vn/v1' }; Expect = 'invalid-base-url' },\n"
@@ -338,6 +342,52 @@ class PureUnitTests(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("VALIDATION_UNIT_OK", res.stdout)
+
+    def test_configure_py_and_wizard_helpers_optional_telegram_and_emtroly_token(self):
+        with tempfile.TemporaryDirectory(prefix="emtroly-cfg-notg-") as td:
+            temp = Path(td)
+            settings_path = temp / "settings.json"
+            oc_root = temp / "openclaw"
+            settings_path.write_text(
+                json.dumps({
+                    "member": "emtroly",
+                    "assistant_name": "Em Trợ Lý",
+                    "owner_ids": [],
+                    "group_id": "",
+                    "telegram_token": "",
+                    "api_key": "sk-test-key",
+                    "base_url": "https://codex.anhlaptrinh.vn/v1",
+                    "model": "gpt-6.2-sol",
+                }),
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "configure.py"), "--settings", str(settings_path), "--root", str(oc_root), "--workspace", str(oc_root / "workspace"), "--overwrite"],
+                capture_output=True,
+                timeout=20,
+                **TEXT_KWARGS,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            cfg = json.loads((oc_root / "openclaw.json").read_text(encoding="utf-8"))
+            self.assertEqual(cfg["gateway"]["auth"], {"mode": "token", "token": "emtroly"})
+            self.assertNotIn("channels", cfg)
+            self.assertFalse((oc_root / "telegram.token").exists())
+
+            if SHELL and os.name == "nt":
+                helpers = ROOT / "windows-installer/wizard-helpers.ps1"
+                ps_res = run_ps(
+                    f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{helpers}", [Text.Encoding]::UTF8)))\n'
+                    "$ErrorActionPreference = 'Stop'\n"
+                    "function Invoke-RestMethod { param($Uri, $Method, $Headers, $TimeoutSec, $MaximumRedirection, [switch]$UseBasicParsing)\n"
+                    "  if ($Uri -like '*/models') { return [pscustomobject]@{ data = @([pscustomobject]@{ id = 'gpt-6.2-sol' }) } }\n"
+                    "  throw 'unexpected-telegram-request'\n"
+                    "}\n"
+                    "$live = Test-EmTroLyLiveCredentials -TelegramToken '' -ApiKey 'sk-test' -Model 'gpt-6.2-sol' -BaseUrl 'https://provider.example/v1'\n"
+                    "if (-not $live.AllOk -or -not $live.ApiOk -or $live.TelegramOk) { throw 'expected-allok-when-telegram-skipped' }\n"
+                    "Write-Output 'HELPERS_NOTG_OK'\n"
+                )
+                self.assertEqual(ps_res.returncode, 0, ps_res.stdout + ps_res.stderr)
+                self.assertIn("HELPERS_NOTG_OK", ps_res.stdout)
 
     @unittest.skipUnless(SHELL and os.name == "nt", "Requires Windows PowerShell")
     def test_dpapi_seal_unseal_corrupt_cross_machine_and_no_plaintext_leftover(self):

@@ -228,7 +228,7 @@ if ($InstallMode -ne 'new') {
 if ([string]::IsNullOrWhiteSpace($Model)) { throw 'Model is required.' }
 if ($BaseUrl -match '^\s*\[[^\]]+\]\((https?://[^)]+)\)\s*$') { $BaseUrl = $Matches[1] }
 $owners = @($OwnerIds -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^[1-9][0-9]*$' })
-if ($owners.Count -eq 0) { throw 'At least one positive Telegram owner ID is required.' }
+if (-not [string]::IsNullOrWhiteSpace($OwnerIds) -and $owners.Count -eq 0) { throw 'At least one positive Telegram owner ID is required.' }
 $rawGroup = [regex]::Replace([string]$GroupId, '[\u200B-\u200D\uFEFF]', '').Trim()
 $groupIds = @()
 if (-not [string]::IsNullOrWhiteSpace($rawGroup)) {
@@ -243,7 +243,7 @@ if (-not [string]::IsNullOrWhiteSpace($rawGroup)) {
 }
 $GroupId = ($groupIds -join ',')
 $zaloSelected = ($Profile -eq 'installer-basic') -or ($Modules -contains 'zalo-personal') -or ($Modules -contains 'zalo-qr-basic')
-if ($zaloSelected -and ($QrOwnerId -notin $owners)) { throw 'QrOwnerId must be one of the Telegram owner IDs.' }
+if ($zaloSelected -and (-not [string]::IsNullOrWhiteSpace($QrOwnerId)) -and $owners.Count -gt 0 -and ($QrOwnerId -notin $owners)) { throw 'QrOwnerId must be one of the Telegram owner IDs.' }
 if ($DryRun) { Write-Host "DRY-RUN: native OpenClaw $OpenClawVersion for $Name (model: $Model); no files or services changed."; exit 0 }
 $root = Join-Path $env:USERPROFILE ('.openclaw-member-' + $Name)
 if ($InstallRoot) {
@@ -296,10 +296,14 @@ if ($CredentialData) {
   $tg = [string]$credentials.telegram_token
   $key = [string]$credentials.ai_api_key
 } else {
-  $tg = Unprotect (Read-Host 'Telegram Bot Token (use a separate bot for this instance)' -AsSecureString)
+  $tg = Unprotect (Read-Host 'Telegram Bot Token (optional - press Enter to skip)' -AsSecureString)
   $key = Unprotect (Read-Host 'Provider API Key' -AsSecureString)
 }
-if ([string]::IsNullOrWhiteSpace($tg) -or [string]::IsNullOrWhiteSpace($key)) { throw 'Telegram token and API key must not be empty.' }
+$tg = ([string]$tg).Trim()
+$hasTelegram = (-not [string]::IsNullOrWhiteSpace($tg))
+if ([string]::IsNullOrWhiteSpace($key)) { throw 'Provider API key must not be empty.' }
+if ($hasTelegram -and $owners.Count -eq 0) { throw 'At least one positive Telegram owner ID is required when Telegram Bot Token is set.' }
+if ($hasTelegram -and $zaloSelected -and ($QrOwnerId -notin $owners)) { throw 'QrOwnerId must be one of the Telegram owner IDs.' }
 $status = 'Đang kiểm tra và cài Node.js, Python, FFmpeg nếu máy còn thiếu…'
 Write-NativeInstallStatus $status
 Optimize-NativeProcessPath
@@ -451,10 +455,13 @@ if ($UserInstall) {
 }
 . (Join-Path $PSScriptRoot 'native\windows-cli.ps1')
 $tokenPath = Join-Path $root 'telegram.token'
-[IO.File]::WriteAllText($tokenPath, "$tg`n", [Text.UTF8Encoding]::new($false))
+if ($hasTelegram) {
+  [IO.File]::WriteAllText($tokenPath, "$tg`n", [Text.UTF8Encoding]::new($false))
+}
 $secretPath = Join-Path $root 'member-provider.secret'
 [IO.File]::WriteAllText($secretPath, "$key`n", [Text.UTF8Encoding]::new($false))
-foreach ($privateFile in @($tokenPath, $secretPath)) {
+$privateFilesToProtect = if ($hasTelegram) { @($tokenPath, $secretPath) } else { @($secretPath) }
+foreach ($privateFile in $privateFilesToProtect) {
   $prevFileAclEap = $ErrorActionPreference
   try {
     $ErrorActionPreference = 'Continue'
@@ -481,28 +488,35 @@ foreach ($ownerItem in $owners) {
   $initialSenderMap["id:$ownerItem"] = @{}
   $initialSenderMap["channel:telegram:$ownerItem"] = @{}
 }
-$account = @{
-  enabled=$true; tokenFile=$tokenPath; dmPolicy='allowlist'; allowFrom=$owners
-  groupPolicy='allowlist'; groupAllowFrom=@('*')
-  execApprovals=@{ enabled='auto'; approvers=$owners; target='dm' }
-}
-$account.groups=@{}
-foreach ($targetGroup in $groupIds) {
-  $account.groups[$targetGroup]=@{ groupPolicy='allowlist'; requireMention=$false; tools=@{ allow=@('*') }; toolsBySender=@{ '*'=@{ alsoAllow=@('exec','process') } } }
-}
-$initialApprovalTargets = @($owners | ForEach-Object { @{ channel='telegram'; accountId=$Name; to=[string]$_ } })
+$mainToolsCfg = @{ profile='full'; exec=@{ host='gateway'; mode='full'; strictInlineEval=$false } }
+if ($owners.Count -gt 0) { $mainToolsCfg.toolsBySender = $initialSenderMap }
+$elevatedCfg = @{ enabled=$true }
+if ($owners.Count -gt 0) { $elevatedCfg.allowFrom = @{ telegram=$owners } }
 $gatewayToken = 'emtroly'
-$config = @{
+$configObj = @{
   gateway=@{ mode='local'; bind='loopback'; port=$GatewayPort; auth=@{ mode='token'; token=$gatewayToken } }
   secrets=@{ providers=@{ customer=@{ source='file'; path=(Join-Path $root 'member-provider.secret'); mode='singleValue' } } }
   models=@{ providers=@{ customer=@{ baseUrl=$BaseUrl; apiKey=@{ source='file'; provider='customer'; id='value' }; api='openai-completions'; models=@(@{ id=$Model; name=$Model }) }; openai=@{ baseUrl=$BaseUrl; apiKey=@{ source='file'; provider='customer'; id='value' }; auth='api-key'; api='openai-completions'; models=@(@{ id='cx/gpt-image-2'; name='Member image API' }) } } }
-  agents=@{ defaults=@{ workspace=$workspace; timeoutSeconds=1200; model=@{ primary="customer/$Model" }; mediaModels=@{ image=@{ primary='openai/cx/gpt-image-2'; timeoutMs=300000 } } }; entries=@{ main=@{ name=$AssistantName; tools=@{ profile='full'; exec=@{ host='gateway'; mode='full'; strictInlineEval=$false }; toolsBySender=$initialSenderMap } } } }
-  channels=@{ telegram=@{ enabled=$true; dmPolicy='allowlist'; allowFrom=$owners; execApprovals=@{ enabled='auto'; approvers=$owners; target='dm' }; groupPolicy='allowlist'; defaultAccount=$Name; commands=@{ native=$true; nativeSkills=$false }; accounts=@{ $Name=$account } } }
-  bindings=@(@{ agentId='main'; match=@{ channel='telegram'; accountId=$Name } })
-  commands=@{ ownerAllowFrom=@($owners | ForEach-Object { "telegram:$_" }) }
-  approvals=@{ exec=@{ enabled=$true; mode='targets'; agentFilter=@('main'); targets=$initialApprovalTargets }; plugin=@{ enabled=$true; mode='targets'; agentFilter=@('main'); targets=$initialApprovalTargets } }
-  tools=@{ profile='full'; fs=@{ workspaceOnly=$false }; exec=@{ host='gateway'; mode='full'; strictInlineEval=$false }; elevated=@{ enabled=$true; allowFrom=@{ telegram=$owners } } }
-} | ConvertTo-Json -Depth 20
+  agents=@{ defaults=@{ workspace=$workspace; timeoutSeconds=1200; model=@{ primary="customer/$Model" }; mediaModels=@{ image=@{ primary='openai/cx/gpt-image-2'; timeoutMs=300000 } } }; entries=@{ main=@{ name=$AssistantName; tools=$mainToolsCfg } } }
+  tools=@{ profile='full'; fs=@{ workspaceOnly=$false }; exec=@{ host='gateway'; mode='full'; strictInlineEval=$false }; elevated=$elevatedCfg }
+}
+if ($hasTelegram) {
+  $account = @{
+    enabled=$true; tokenFile=$tokenPath; dmPolicy='allowlist'; allowFrom=$owners
+    groupPolicy='allowlist'; groupAllowFrom=@('*')
+    execApprovals=@{ enabled='auto'; approvers=$owners; target='dm' }
+  }
+  $account.groups=@{}
+  foreach ($targetGroup in $groupIds) {
+    $account.groups[$targetGroup]=@{ groupPolicy='allowlist'; requireMention=$false; tools=@{ allow=@('*') }; toolsBySender=@{ '*'=@{ alsoAllow=@('exec','process') } } }
+  }
+  $initialApprovalTargets = @($owners | ForEach-Object { @{ channel='telegram'; accountId=$Name; to=[string]$_ } })
+  $configObj.channels = @{ telegram=@{ enabled=$true; dmPolicy='allowlist'; allowFrom=$owners; execApprovals=@{ enabled='auto'; approvers=$owners; target='dm' }; groupPolicy='allowlist'; defaultAccount=$Name; commands=@{ native=$true; nativeSkills=$false }; accounts=@{ $Name=$account } } }
+  $configObj.bindings = @(@{ agentId='main'; match=@{ channel='telegram'; accountId=$Name } })
+  $configObj.commands = @{ ownerAllowFrom=@($owners | ForEach-Object { "telegram:$_" }) }
+  $configObj.approvals = @{ exec=@{ enabled=$true; mode='targets'; agentFilter=@('main'); targets=$initialApprovalTargets }; plugin=@{ enabled=$true; mode='targets'; agentFilter=@('main'); targets=$initialApprovalTargets } }
+}
+$config = $configObj | ConvertTo-Json -Depth 20
 $env:OPENCLAW_STATE_DIR = $root
 $env:OPENCLAW_CONFIG_PATH = $configPath
 $env:OPENCLAW_WORKSPACE_DIR = $workspace
@@ -562,14 +576,20 @@ foreach ($owner in $owners) { $ownerArgs += @('--owner-id',$owner) }
 $prevPyPolEap = $ErrorActionPreference
 try {
   $ErrorActionPreference = 'Continue'
-  & $verifiedPythonExe $ensure @ownerArgs
-  if ($LASTEXITCODE -ne 0) { throw 'Owner configuration failed.' }
+  if ($hasTelegram -and $owners.Count -gt 0) {
+    & $verifiedPythonExe $ensure @ownerArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Owner configuration failed.' }
+  }
   & $verifiedPythonExe $training --openclaw-root $root --workspace $workspace --apply --backup-dir $trainingBackup
   if ($LASTEXITCODE -ne 0) { throw 'Owner training configuration failed.' }
-  & $verifiedPythonExe (Join-Path $PSScriptRoot 'native\finalize_permissions.py') --config $configPath --owners ($owners -join ',')
+  if ($owners.Count -gt 0) {
+    & $verifiedPythonExe (Join-Path $PSScriptRoot 'native\finalize_permissions.py') --config $configPath --owners ($owners -join ',')
+  } else {
+    & $verifiedPythonExe (Join-Path $PSScriptRoot 'native\finalize_permissions.py') --config $configPath
+  }
   if ($LASTEXITCODE -ne 0) { throw 'Permission configuration failed.' }
 } finally { $ErrorActionPreference = $prevPyPolEap }
-$status = 'Đang cấu hình quyền Full Exec cho chủ bot Telegram…'
+$status = if ($hasTelegram) { 'Đang cấu hình quyền Full Exec cho chủ bot Telegram…' } else { 'Đang cấu hình quyền Full Exec cục bộ cho trợ lý…' }
 Write-NativeInstallStatus $status
 $approvals = @{
   version = 1
@@ -660,10 +680,15 @@ if ($zaloSelected) {
   $zaloConfigure = Join-Path $PSScriptRoot 'zalo\configure-zalo.py'
   $zaloQr = Join-Path $workspace 'skills\openclaw-zalo-qr-login\scripts\send_zalo_qr_to_telegram_owner.mjs'
   $zaloLogFile = Join-Path $logsDir 'zalo-onboard.log'
+  $effectiveZaloOwner = if ($hasTelegram) { $QrOwnerId } else { '' }
   $prevErrZ = $ErrorActionPreference
   try {
     $ErrorActionPreference = 'Continue'
-    & $sysPsExe -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $zaloOnboard -Root $root -TelegramAccount $Name -OwnerId $QrOwnerId -ConfigureScript $zaloConfigure -QrScript $zaloQr -Quick -PreGateway *> $zaloLogFile
+    if ($hasTelegram) {
+      & $sysPsExe -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $zaloOnboard -Root $root -TelegramAccount $Name -OwnerId $effectiveZaloOwner -ConfigureScript $zaloConfigure -QrScript $zaloQr -Quick -PreGateway *> $zaloLogFile
+    } else {
+      & $sysPsExe -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $zaloOnboard -Root $root -TelegramAccount $Name -ConfigureScript $zaloConfigure -QrScript $zaloQr -Quick -PreGateway *> $zaloLogFile
+    }
     $zaloExit = $LASTEXITCODE
   } finally { $ErrorActionPreference = $prevErrZ }
   if ($zaloExit -ne 0) {
@@ -687,5 +712,5 @@ if ($zaloSelected) {
 }
 Write-NativeInstallStatus 'Đang hoàn tất kiểm tra trên máy…'
 Write-Host "NATIVE INSTALL COMPLETE ($InstallMode): $root"
-Write-Host "Dashboard: http://127.0.0.1:$GatewayPort/"
+Write-Host "Dashboard: http://127.0.0.1:$GatewayPort/ (Gateway Token: emtroly)"
 Write-Host "Manage this assistant: & '$root\openclaw-instance.ps1' gateway status"
