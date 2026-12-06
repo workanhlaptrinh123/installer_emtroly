@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
+import contextlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
 import sqlite3
 import tempfile
 from types import SimpleNamespace
@@ -73,9 +75,10 @@ class InstallerTests(unittest.TestCase):
         home = self.args.member_data_dir / ".openclaw"
         (home / "state").mkdir(parents=True)
         (home / "openclaw.json").write_text("{}")
-        with sqlite3.connect(home / "state/openclaw.sqlite") as database:
-            database.execute("create table fixture (value text)")
-            database.execute("insert into fixture values ('preserved')")
+        with contextlib.closing(sqlite3.connect(home / "state/openclaw.sqlite")) as database:
+            with database:
+                database.execute("create table fixture (value text)")
+                database.execute("insert into fixture values ('preserved')")
         path = self.args.center_dir / "project_config.json"
         installer.atomic_write(path, json.dumps(self.registry).encode())
         key, registry, cron = installer.make_plan(self.args, self.registry, self.cron)
@@ -87,8 +90,9 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(len(backups), 1)
         backup = backups[0]
         self.assertEqual((backup / "crontab.before").read_text(), self.cron)
-        self.assertEqual((backup / "openclaw.json").stat().st_mode & 0o777, 0o600)
-        with sqlite3.connect(backup / "openclaw.sqlite") as database:
+        if os.name != "nt":
+            self.assertEqual((backup / "openclaw.json").stat().st_mode & 0o777, 0o600)
+        with contextlib.closing(sqlite3.connect(backup / "openclaw.sqlite")) as database:
             self.assertEqual(database.execute("select value from fixture").fetchone()[0], "preserved")
         self.assertTrue(os.access(self.args.center_dir / "run_project.sh", os.X_OK))
         with patch.object(installer, "crontab", return_value=cron), \
@@ -97,7 +101,7 @@ class InstallerTests(unittest.TestCase):
             execute.assert_not_called()
 
     def test_paused_block_needs_resume_flag_and_is_reenabled(self):
-        line = f"* * * * * {self.args.center_dir}/run_project.sh member_fixture_sessions"
+        line = f"* * * * * {shlex.quote(str(self.args.center_dir / 'run_project.sh'))} member_fixture_sessions"
         cron = ("# BEGIN member_fixture_sessions_70k\n# PAUSED 2026-10-26: reduce host load | " + line +
                 "\n# END member_fixture_sessions_70k\n")
         with self.assertRaisesRegex(RuntimeError, "PAUSED"):
@@ -108,7 +112,7 @@ class InstallerTests(unittest.TestCase):
         self.assertNotIn("PAUSED", resumed)
         self.assertEqual(resumed.count("# BEGIN member_fixture_sessions_70k"), 1)
         # a different PAUSED command must still be rejected
-        other = cron.replace("run_project.sh member_fixture_sessions", "run_project.sh something_else")
+        other = cron.replace(line, line[:-len("member_fixture_sessions")] + "something_else")
         with self.assertRaisesRegex(RuntimeError, "differs"):
             installer.make_plan(self.args, self.registry, other)
 
@@ -138,8 +142,9 @@ class InstallerTests(unittest.TestCase):
         home = self.args.member_data_dir / ".openclaw"
         (home / "state").mkdir(parents=True)
         (home / "openclaw.json").write_text("{}")
-        with sqlite3.connect(home / "state/openclaw.sqlite") as database:
-            database.execute("create table t (v text)")
+        with contextlib.closing(sqlite3.connect(home / "state/openclaw.sqlite")) as database:
+            with database:
+                database.execute("create table t (v text)")
         (workspace / "AGENTS.md").write_text("# Mine\n")
         path = self.args.center_dir / "project_config.json"
         installer.atomic_write(path, json.dumps(self.registry).encode())

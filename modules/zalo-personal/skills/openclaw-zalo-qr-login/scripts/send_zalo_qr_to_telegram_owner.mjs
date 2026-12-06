@@ -276,7 +276,7 @@ function runOfficialZaloLogin(accountId, timeoutSeconds, onQrReady) {
     const child = spawn(
       command.executable,
       command.args,
-      { env: process.env, stdio: ["ignore", "pipe", "pipe"] },
+      { env: process.env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
     );
     let output = "";
     let qrHandled = false;

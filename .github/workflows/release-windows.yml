@@ -241,6 +241,10 @@ jobs:
         run: |
           $env:PSModulePath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
           python -m unittest discover -s windows-installer -p 'test_*.py'
+          python -m unittest discover -s zalo -p 'test_*.py'
+          python modules/mc-video/installer/test_install_mc_video_ditto.py
+          python modules/openmontage-video/installer/test_install_openmontage_video.py
+          python -m unittest discover -s modules/video-factory-member/tests -p 'test_*.py'
           python native/skills/tao-tro-ly-openclaw-windows-macos-linux/scripts/test_local_native.py WindowsCliTests
 
       - name: Inject optional Video Factory OAuth config from Repository Secrets

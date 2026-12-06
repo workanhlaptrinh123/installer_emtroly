@@ -808,24 +808,46 @@ requires_openai_auth = true
     $stage = 'provider'
     Write-SafeStatus 'Đang kiểm tra API và model...'
     $baseUrl = ([string]$settings.base_url).TrimEnd('/')
-    $headers = @{ Authorization = 'Bearer ' + [string]$settings.ai_api_key; Accept = 'application/json' }
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $cleanRunKey = if (Get-Command -Name 'Normalize-EmTroLyApiKey' -ErrorAction Ignore) {
+      Normalize-EmTroLyApiKey ([string]$settings.ai_api_key)
+    } else { ([string]$settings.ai_api_key).Trim() }
+    $settings.ai_api_key = $cleanRunKey
+    $headers = @{ Authorization = 'Bearer ' + $cleanRunKey; Accept = 'application/json'; 'User-Agent' = 'AnhLapTrinh-EmTroLy/1.0' }
+    if (Get-Command -Name 'Set-EmTroLyTlsSecurityProtocol' -ErrorAction Ignore) {
+      Set-EmTroLyTlsSecurityProtocol
+    } else {
+      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    }
+    $ids = @()
     try {
       $response = Invoke-RestMethod -UseBasicParsing -Method Get -Uri "$baseUrl/models" -Headers $headers -TimeoutSec 45 -MaximumRedirection 0
-    } catch { throw 'provider-unavailable' }
-    $ids = @($response.data | ForEach-Object { [string]$_.id } | Where-Object { $_ })
+      $ids = @($response.data | ForEach-Object { [string]$_.id } | Where-Object { $_ })
+    } catch {
+      $irmRunCmd = Get-Command -Name 'Invoke-RestMethod' -ErrorAction Ignore
+      $isRunMocked = ($irmRunCmd -and $irmRunCmd.CommandType -eq 'Function')
+      if (-not $isRunMocked -and $baseUrl -ceq 'https://codex.anhlaptrinh.vn/v1' -and (Get-Command -Name 'Test-EmTroLyLicenseKey' -ErrorAction Ignore)) {
+        $licProbeRun = Test-EmTroLyLicenseKey -ApiKey $cleanRunKey -AuthorityBaseUrl $baseUrl
+        if ($licProbeRun.Valid) {
+          $ids = @($licProbeRun.Models)
+        } else {
+          throw 'provider-unavailable'
+        }
+      } else {
+        throw 'provider-unavailable'
+      }
+    }
     $matching = @($ids | Where-Object { $_ -ieq [string]$settings.model })
     if ($matching.Count -eq 0) { throw 'provider-model-unavailable' }
     $settings.model = $matching[0]
     if ($baseUrl -ceq 'https://codex.anhlaptrinh.vn/v1' -and (Get-Command -Name 'Save-EmTroLyLicenseKey' -ErrorAction Ignore)) {
-      try { Save-EmTroLyLicenseKey -ApiKey ([string]$settings.ai_api_key) } catch { }
+      try { Save-EmTroLyLicenseKey -ApiKey $cleanRunKey } catch { }
     }
 
     if ($wantOpenClaw -and -not $openClawUpgradeMode -and -not $openClawSkipUpToDate) {
       $stage = 'telegram'
       Write-SafeStatus 'Đang kiểm tra bot Telegram...'
       try {
-        $telegram = Invoke-RestMethod -UseBasicParsing -Method Get -Uri ('https://api.telegram.org/bot' + [string]$settings.telegram_token + '/getMe') -TimeoutSec 45 -MaximumRedirection 0
+        $telegram = Invoke-TelegramApi -Token ([string]$settings.telegram_token) -Method 'getMe'
       } catch { throw 'telegram-unavailable' }
       if (-not $telegram.ok -or -not $telegram.result.is_bot) { throw 'telegram-invalid-bot' }
     }

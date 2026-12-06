@@ -1,4 +1,5 @@
-#!/usr/bin/env python3
+#!/usr/bin/env bash
+exec python3 - "$@" <<'PY'
 """Validate and resolve one delegated OpenClaw system-agent approval."""
 
 from __future__ import annotations
@@ -208,3 +209,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     main()
+PY

@@ -231,11 +231,20 @@ class ZaloQrDualDeliveryTests(unittest.TestCase):
 class LicenseAuthorityGateTests(unittest.TestCase):
     @unittest.skipUnless(SHELL and os.name == "nt", "Requires Windows PowerShell")
     def test_license_gate_accepts_valid_codex_key_and_locks_down_on_revocation(self):
-        state = {"revoked": False}
+        state = {"revoked": False, "cf_challenge": False, "seen_ua": ""}
 
         class MockProviderHandler(BaseHTTPRequestHandler):
             def do_GET(self):
+                state["seen_ua"] = self.headers.get("User-Agent", "")
                 auth = self.headers.get("Authorization", "")
+                if state["cf_challenge"]:
+                    raw = b"<html><head><title>Just a moment...</title></head><body>Cloudflare</body></html>"
+                    self.send_response(403)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
                 if state["revoked"] or auth != "Bearer sk-valid-anhlaptrinh-customer":
                     raw = json.dumps({"error": {"message": "Invalid API Key"}}).encode("utf-8")
                     self.send_response(401)
@@ -268,7 +277,10 @@ class LicenseAuthorityGateTests(unittest.TestCase):
                     "if ($badDomain.Valid) { throw 'external-domain-must-be-rejected' }\n"
                     "$ok = Test-EmTroLyLicenseKey -ApiKey 'sk-valid-anhlaptrinh-customer'\n"
                     "if (-not $ok.Valid -or $ok.Revoked) { throw ('valid-key-rejected:' + $ok.Message) }\n"
-                    "Save-EmTroLyLicenseKey -ApiKey 'sk-valid-anhlaptrinh-customer'\n"
+                    "$dirtyKey = ([char]0xFEFF + '  Bearer \"sk-valid-anhlaptrinh-customer' + [char]0x200B + '\"  ')\n"
+                    "$okDirty = Test-EmTroLyLicenseKey -ApiKey $dirtyKey\n"
+                    "if (-not $okDirty.Valid -or $okDirty.Revoked) { throw ('dirty-paste-key-rejected:' + $okDirty.Message) }\n"
+                    "Save-EmTroLyLicenseKey -ApiKey $dirtyKey\n"
                     "if ((Get-EmTroLySavedLicenseKey) -cne 'sk-valid-anhlaptrinh-customer') { throw 'saved-key-mismatch' }\n"
                     "# Verify DPAPI machine-bound activation rejects copied activation.dat on a different machine ID\n"
                     "Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'EmTroLyUI\\license.key') -Force -ErrorAction SilentlyContinue\n"
@@ -290,9 +302,41 @@ class LicenseAuthorityGateTests(unittest.TestCase):
                     timeout=20,
                 )
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertIn("AnhLapTrinh-EmTroLy", state["seen_ua"])
+
+                # Cloudflare HTML 403 must be flagged as NetworkError (NOT Revoked!)
+                state["cf_challenge"] = True
+                cf_probe = temp / "cf-probe.ps1"
+                cf_probe.write_text(
+                    f'$env:EMTROLY_LICENSE_API_BASE = "http://127.0.0.1:{port}/v1"\n'
+                    f'. ([ScriptBlock]::Create([IO.File]::ReadAllText("{helpers_ps1}", [Text.Encoding]::UTF8)))\n'
+                    "$cf = Test-EmTroLyLicenseKey -ApiKey 'sk-valid-anhlaptrinh-customer'\n"
+                    "if ($cf.Valid -or $cf.Revoked -or -not $cf.NetworkError) { throw ('cf-403-misclassified:' + ($cf | ConvertTo-Json -Compress)) }\n",
+                    encoding="utf-8-sig",
+                )
+                cf_res = subprocess.run(
+                    [SHELL, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(cf_probe)],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                )
+                self.assertEqual(cf_res.returncode, 0, cf_res.stdout + cf_res.stderr)
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_unix_license_gate_strips_invisible_unicode_and_bearer_prefix(self):
+        sys.path.insert(0, str(ROOT / "unix-installer"))
+        try:
+            import license_gate
+
+            dirty = "\ufeff  Bearer 'sk-e6c7d29634a7a310-\u200bj4tdbf-\u200ef9a0788c' \n"
+            self.assertEqual(
+                license_gate.normalize_license_key(dirty),
+                "sk-e6c7d29634a7a310-j4tdbf-f9a0788c",
+            )
+        finally:
+            sys.path.pop(0)
 
 
 class LatestModelsValidationTests(unittest.TestCase):

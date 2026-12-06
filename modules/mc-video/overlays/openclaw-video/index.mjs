@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { MAX_BRIEF, MAX_SCRIPT, plain, splitGenerationRequest } from "./generation-request.mjs";
 import {
   classifyContextualIntent,
+  getInstantTurnMedia,
   noteInstantTurnMedia,
   readUnifiedSession,
   recordInboundTurn,
@@ -317,6 +318,44 @@ export default {
       return [...new Set(rawPaths)].slice(0, 6);
     }
 
+    async function resolveUnixOpenClawCommand() {
+      for (const metaName of ["unix-cli.json", "installer-instance.json"]) {
+        const meta = await readJsonSafe(path.join(state, metaName));
+        if (!meta || typeof meta !== "object") continue;
+        for (const cmdKey of ["command_path", "commandPath", "shim_path"]) {
+          const cand = typeof meta[cmdKey] === "string" ? meta[cmdKey].trim() : "";
+          if (cand && (await stat(cand).then((s) => s.isFile(), () => false))) {
+            return { bin: cand, prefixArgs: [] };
+          }
+        }
+        const nodeBin = typeof meta.node === "string" ? meta.node.trim() : "";
+        const cliEntry = typeof (meta.cli_entry ?? meta.cliEntry) === "string" ? String(meta.cli_entry ?? meta.cliEntry).trim() : "";
+        if (
+          nodeBin &&
+          cliEntry &&
+          (await stat(nodeBin).then((s) => s.isFile(), () => false)) &&
+          (await stat(cliEntry).then((s) => s.isFile(), () => false))
+        ) {
+          return { bin: nodeBin, prefixArgs: [cliEntry] };
+        }
+      }
+      if (typeof process.argv[1] === "string" && /openclaw\.mjs$/i.test(process.argv[1])) {
+        if (await stat(process.argv[1]).then((s) => s.isFile(), () => false)) {
+          return { bin: process.execPath, prefixArgs: [process.argv[1]] };
+        }
+      }
+      for (const cand of [
+        path.join(process.env.HOME || "", ".local/bin/openclaw"),
+        "/usr/local/bin/openclaw",
+        "/usr/bin/openclaw",
+      ]) {
+        if (cand && (await stat(cand).then((s) => s.isFile(), () => false))) {
+          return { bin: cand, prefixArgs: [] };
+        }
+      }
+      return { bin: "openclaw", prefixArgs: [] };
+    }
+
     async function sendViaCliFallback(sender, text, mediaBuffer = null, fileTag = "mc") {
       const outDir = path.join(state, "media", "outbound");
       await mkdir(outDir, { recursive: true });
@@ -336,10 +375,10 @@ export default {
           { cwd: state, timeout: 90_000, windowsHide: true, maxBuffer: 4 * MIB }
         ));
       } else {
-        const ocBin = path.join(process.env.HOME || "", ".local/bin/openclaw");
+        const ocRunner = await resolveUnixOpenClawCommand();
         ({ stdout } = await execFileAsync(
-          ocBin,
-          cliArgs,
+          ocRunner.bin,
+          [...ocRunner.prefixArgs, ...cliArgs],
           {
             cwd: state,
             env: { ...process.env, OPENCLAW_STATE_DIR: state, OPENCLAW_CONFIG_PATH: path.join(state, "openclaw.json") },
@@ -794,7 +833,23 @@ export default {
       const k = key(sender);
       try {
         const unified = await readUnifiedSession(state, accountId, sender);
-        if (!shouldConsultAiRouter(event.content, unified)) return;
+        const turnMedia = getInstantTurnMedia(accountId, sender, event.messageId ?? ctx?.messageId);
+        const cleanMcText = stripReplyAndMediaTags(event.content);
+        if (
+          !cleanMcText &&
+          unified.activeApp === "mc-video" &&
+          unified.stage === "awaiting_approval" &&
+          (turnMedia.clips.length > 0 || turnMedia.images.length > 0)
+        ) {
+          return {
+            handled: true,
+            text:
+              turnMedia.clips.length > 0
+                ? "📹 Đã nhận và gắn video mới của anh vào kịch bản Video Người Dẫn AI hiện tại! Anh nhắn “Duyệt” để em bắt đầu dựng ngay nhé."
+                : "🖼️ Đã nhận và gắn ảnh người dẫn mới của anh vào kịch bản Video Người Dẫn AI hiện tại! Anh nhắn “Duyệt” để em bắt đầu dựng ngay nhé.",
+          };
+        }
+        if (turnMedia.clips.length === 0 && !shouldConsultAiRouter(event.content, unified)) return;
 
         const decision = await classifyContextualIntent({
           stateRoot: state,
@@ -824,7 +879,9 @@ export default {
               activeApp: decision.target_app === "video-factory-ai" ? "video-factory-ai" : null,
               stage: "idle",
               topic: carryTopic,
-              handoff: null,
+              handoff: decision.target_app
+                ? { targetApp: decision.target_app, prompt: carryTopic, ts: Date.now() }
+                : null,
             });
           }
           return;

@@ -8,6 +8,7 @@ set -euo pipefail
 
 TARGET_ID=""
 CONTAINER=""
+TELEGRAM_ACCOUNT=""
 DRY_RUN=false
 
 usage() {
@@ -28,6 +29,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --container|-c)
       CONTAINER="$2"
+      shift 2
+      ;;
+    --telegram-account)
+      TELEGRAM_ACCOUNT="$2"
       shift 2
       ;;
     --dry-run)
@@ -54,10 +59,26 @@ if [[ -z "$TARGET_ID" ]]; then
   usage
 fi
 
+if [[ -n "$TELEGRAM_ACCOUNT" && ! "$TELEGRAM_ACCOUNT" =~ ^[A-Za-z0-9_-]+$ ]]; then
+  echo "Lỗi: Telegram account không hợp lệ"
+  exit 1
+fi
+
+ACCOUNT_ARGS=()
+if [[ -n "$TELEGRAM_ACCOUNT" ]]; then
+  ACCOUNT_ARGS=(--telegram-account "$TELEGRAM_ACCOUNT")
+fi
+
 # ==============================================================================
 # Trường hợp 1: Chạy từ Host vào Docker container member
 # ==============================================================================
 if [[ -n "$CONTAINER" ]]; then
+  [[ "$CONTAINER" =~ ^user-([a-z][a-z0-9_-]{0,63})$ ]] || exit 2
+  MEMBER_LABEL="${BASH_REMATCH[1]}"
+  [[ -n "$TELEGRAM_ACCOUNT" ]] || { echo 'Cần chọn đúng Telegram account' >&2; exit 2; }
+  RELEASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../.." && pwd)"
+  python3 "$RELEASE_DIR/native/skills/telegram-zalo-owner-login/scripts/deploy.py" \
+    --member "$MEMBER_LABEL" --telegram-account "$TELEGRAM_ACCOUNT" --check
   echo "==> Đang gửi mã QR Zalo User cho container: $CONTAINER (Telegram ID: $TARGET_ID)..."
 
   # Đảm bảo container đang chạy
@@ -79,11 +100,11 @@ if [[ -n "$CONTAINER" ]]; then
   fi
 
   # Thực thi bên trong container
-  docker exec -it "$CONTAINER" bash -lc "
+  docker exec "$CONTAINER" bash -lc "
     set -a
     [ -f /root/.openclaw/token-codex.env ] && . /root/.openclaw/token-codex.env
     set +a
-    /root/.agents/skills/openclaw-zalo-qr-login/scripts/quick_send_zalo_qr.sh $TARGET_ID $DRY_FLAG
+    /root/.agents/skills/openclaw-zalo-qr-login/scripts/quick_send_zalo_qr.sh ${ACCOUNT_ARGS[*]} $TARGET_ID $DRY_FLAG
   "
   exit $?
 fi
@@ -98,10 +119,6 @@ LOCK_FILE="$OPENCLAW_DIR/state/zalo-qr-owner-login.lock"
 echo "==> Kiểm tra và chuẩn bị gửi QR Zalo User cho Telegram ID: $TARGET_ID"
 
 # 1. Dọn dẹp lock cũ nếu bị treo
-if [[ -f "$LOCK_FILE" ]]; then
-  echo "--> Xóa file lock cũ: $LOCK_FILE"
-  rm -f "$LOCK_FILE"
-fi
 
 # 2. Tự động kiểm tra và phân quyền owner cho Telegram ID trong openclaw.json nếu thiếu
 if [[ -f "$CONFIG_PATH" ]]; then
@@ -192,4 +209,4 @@ if [[ "$DRY_RUN" == true ]]; then
 fi
 
 echo "--> Bắt đầu phiên tạo QR và gửi tin nhắn ảnh tới Telegram ID $TARGET_ID..."
-node "$MJS_SCRIPT" --target "$TARGET_ID" "$ACTION_FLAG"
+node "$MJS_SCRIPT" "${ACCOUNT_ARGS[@]}" --target "$TARGET_ID" "$ACTION_FLAG"

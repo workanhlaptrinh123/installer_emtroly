@@ -33,7 +33,7 @@ class PolicyTests(unittest.TestCase):
 
     def test_resolve_main_workspace_from_entries(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory) / ".openclaw"
+            root = pathlib.Path(directory).resolve() / ".openclaw"
             workspace = root / "workspace"
             workspace.mkdir(parents=True)
             (root / "openclaw.json").write_text(
@@ -44,10 +44,10 @@ class PolicyTests(unittest.TestCase):
 
     def test_write_atomic_without_posix_owner_functions(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            target = pathlib.Path(directory) / "AGENTS.md"
-            with mock.patch.object(MODULE.os, "getuid", return_value=None), \
-                 mock.patch.object(MODULE.os, "getgid", return_value=None), \
-                 mock.patch.object(MODULE.os, "chown") as chown:
+            target = pathlib.Path(directory).resolve() / "AGENTS.md"
+            with mock.patch.object(MODULE.os, "getuid", return_value=None, create=True), \
+                 mock.patch.object(MODULE.os, "getgid", return_value=None, create=True), \
+                 mock.patch.object(MODULE.os, "chown", create=True) as chown:
                 MODULE.write_atomic(target, "test\n")
             self.assertEqual(target.read_text(encoding="utf-8"), "test\n")
             chown.assert_not_called()

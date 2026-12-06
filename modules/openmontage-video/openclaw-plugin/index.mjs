@@ -111,7 +111,46 @@ export default {
       await rm(awaitingPath(sender), { force: true }).catch(() => {});
     }
 
-    async function deliverJob(sender, jobId, serviceSignal) {
+    async function resolveUnixOpenClawCommand() {
+      for (const metaName of ["unix-cli.json", "installer-instance.json"]) {
+        const meta = await readJsonSafe(path.join(stateRoot, metaName));
+        if (!meta || typeof meta !== "object") continue;
+        for (const cmdKey of ["command_path", "commandPath", "shim_path"]) {
+          const cand = typeof meta[cmdKey] === "string" ? meta[cmdKey].trim() : "";
+          if (cand && (await stat(cand).then((s) => s.isFile(), () => false))) {
+            return { bin: cand, prefixArgs: [] };
+          }
+        }
+        const nodeBin = typeof meta.node === "string" ? meta.node.trim() : "";
+        const cliEntry = typeof (meta.cli_entry ?? meta.cliEntry) === "string" ? String(meta.cli_entry ?? meta.cliEntry).trim() : "";
+        if (
+          nodeBin &&
+          cliEntry &&
+          (await stat(nodeBin).then((s) => s.isFile(), () => false)) &&
+          (await stat(cliEntry).then((s) => s.isFile(), () => false))
+        ) {
+          return { bin: nodeBin, prefixArgs: [cliEntry] };
+        }
+      }
+      if (typeof process.argv[1] === "string" && /openclaw\.mjs$/i.test(process.argv[1])) {
+        if (await stat(process.argv[1]).then((s) => s.isFile(), () => false)) {
+          return { bin: process.execPath, prefixArgs: [process.argv[1]] };
+        }
+      }
+      const candidates = [
+        path.join(process.env.HOME || "", ".local/bin/openclaw"),
+        "/usr/local/bin/openclaw",
+        "/usr/bin/openclaw",
+      ];
+      for (const cand of candidates) {
+        if (cand && (await stat(cand).then((s) => s.isFile(), () => false))) {
+          return { bin: cand, prefixArgs: [] };
+        }
+      }
+      return { bin: "openclaw", prefixArgs: [] };
+    }
+
+    async function deliverJob(sender, jobId, serviceSignal, { forceResend = false } = {}) {
       const signal = AbortSignal.any([serviceSignal, AbortSignal.timeout(120_000)]);
       const guard = () => {
         signal.throwIfAborted();
@@ -123,8 +162,8 @@ export default {
       const stPath = statusPath(jobId);
       const st = await readJsonSafe(stPath);
       if (!st || st.state === "running") return false;
-      if (st.direct_delivery === "sent") return true;
-      if (st.direct_delivery === "sending") {
+      if (!forceResend && st.direct_delivery === "sent") return true;
+      if (!forceResend && st.direct_delivery === "sending") {
         const stMeta = await stat(stPath).catch(() => null);
         if (stMeta && Date.now() - stMeta.mtimeMs < 150_000) return false;
       }
@@ -209,10 +248,10 @@ export default {
             { cwd: stateRoot, timeout: 90_000, windowsHide: true, maxBuffer: 4 * MIB }
           ));
         } else {
-          const ocBin = path.join(process.env.HOME || "", ".local/bin/openclaw");
+          const ocRunner = await resolveUnixOpenClawCommand();
           ({ stdout } = await execFileAsync(
-            ocBin,
-            cliArgs,
+            ocRunner.bin,
+            [...ocRunner.prefixArgs, ...cliArgs],
             {
               cwd: stateRoot,
               env: { ...process.env, OPENCLAW_STATE_DIR: stateRoot, OPENCLAW_CONFIG_PATH: path.join(stateRoot, "openclaw.json") },
@@ -502,7 +541,15 @@ export default {
       if (!lastJob) return { text: "Chưa có video nào để gửi lại anh ạ." };
       const st = await readJsonSafe(statusPath(lastJob));
       if (st?.state === "done" && st.mp4_path) {
-        deliverJob(sender, lastJob, AbortSignal.timeout(120_000)).catch(() => {});
+        const sentNow = await deliverJob(sender, lastJob, AbortSignal.timeout(120_000), { forceResend: true }).catch(() => false);
+        if (!sentNow) {
+          const cur = await readJsonSafe(statusPath(lastJob));
+          if (cur && cur.direct_delivery === "sent") {
+            delete cur.direct_delivery;
+            await writeFile(statusPath(lastJob), JSON.stringify(cur, null, 2), { mode: 0o600 }).catch(() => {});
+          }
+          await writeFile(pendingPath(sender, lastJob), "", { mode: 0o600 }).catch(() => {});
+        }
         return { text: "Em đang gửi lại MP4 Video Đồ Họa Studio vào đây cho anh nhé!" };
       }
       await writeFile(pendingPath(sender, lastJob), "", { mode: 0o600 });
@@ -642,7 +689,7 @@ export default {
         const allClips = [...new Set(rawAllClips.filter(Boolean))];
         const allImages = [...new Set([...turnMedia.images, ...unified.images.map((x) => resolveMediaPath(stateRoot, x.path))].filter(Boolean))];
 
-        // Guard 2: Intercept captionless video/image uploads cleanly so OpenClaw never crashes on empty-caption media turns
+        // Guard 2: Intercept captionless video/image uploads cleanly without hijacking other active apps or general image turns
         if (!cleanUserText && (turnMedia.clips.length > 0 || turnMedia.images.length > 0)) {
           const localAwaitingPending = await getLocalAwaiting(sender);
           if (localAwaitingPending && unified.activeApp === "openmontage-video" && unified.stage === "awaiting_approval") {
@@ -662,6 +709,21 @@ export default {
                   : `🖼️ Đã nhận và gắn ảnh mới của anh (${mergedImages.length} ảnh) vào kịch bản hiện tại! Anh nhắn “Duyệt” để em xuất video ngay nhé.`,
             };
           }
+          // Yield to MC Video or other active apps when they own the current session
+          if (unified.activeApp && unified.activeApp !== "openmontage-video") {
+            const mcPluginActive =
+              unified.activeApp === "mc-video" &&
+              cfg?.plugins?.enabled !== false &&
+              cfg?.plugins?.entries?.["phongbanai-video"]?.enabled === true;
+            if (mcPluginActive || turnMedia.clips.length === 0) {
+              return;
+            }
+            const clipInfoOther = await formatStagedClipsBadge(turnMedia.clips);
+            return {
+              handled: true,
+              text: `📹 Em đã nhận và lưu sẵn video mới của anh (${clipInfoOther}) vào phiên hiện tại rồi ạ! Anh nhắn tiếp yêu cầu hoặc “Duyệt” để tiếp tục nhé.`,
+            };
+          }
           if (turnMedia.clips.length > 0) {
             const clipInfo = await formatStagedClipsBadge(turnMedia.clips);
             return {
@@ -672,6 +734,10 @@ export default {
                 "• **Video Đồ Họa Studio** (lồng giọng đọc + chữ chuyển động trên nền video này): VD *“Dùng video đồ họa nói về cuộc sống thoải mái”*\n" +
                 "• **Hậu kỳ giữ âm thanh gốc**: VD *“Hậu kỳ cắt khoảng lặng video này”*",
             };
+          }
+          // When idle (no active video app), pass captionless images through so general OCR/assistant workflows work normally
+          if (unified.activeApp !== "openmontage-video") {
+            return;
           }
           return {
             handled: true,
@@ -709,9 +775,21 @@ export default {
           unifiedSession: unified,
         });
 
-        // If THIS message attached a video clip and AI router classified caption as general_chat (e.g. a question about the clip),
-        // handle it directly here so OpenClaw 2026.12.1 never crashes on unanalyzed video attachments in the embedded agent!
-        if (turnMedia.clips.length > 0 && decision.intent === "general_chat") {
+        // If THIS message attached a video clip and AI router classified caption as general_chat:
+        // - Allow explicit non-editing requests (transcription/STT, summary, translation, Q&A) or active MC-Video sessions to pass through!
+        // - Otherwise guard casual remarks on unanalyzed video attachments from OpenClaw 2026.12.1 embedded-agent retry conflicts.
+        const hasUnanalyzedVideoTag = /\[video\s+attachment\s+not\s+analyzed:/i.test(rawCombinedSignal);
+        const isNonEditingVideoTask =
+          /\b(?:chep\s+loi|transcript|subtitles?|boc\s+bang|chuyen\s+(?:am\s+thanh|giong(?:\s+noi)?|tieng|video|clip)\s+(?:thanh|sang|ra)\s+(?:chu|van\s+ban|text)|tom\s+tat|phan\s+tich\s+noi\s+dung|dich\s+(?:video|clip|loi|phu\s+de)|google\s+drive|luu\s+(?:tep|file|video))\b/.test(
+            normUserText
+          );
+        if (
+          turnMedia.clips.length > 0 &&
+          decision.intent === "general_chat" &&
+          hasUnanalyzedVideoTag &&
+          !isNonEditingVideoTask &&
+          unified.activeApp !== "mc-video"
+        ) {
           const clipInfo = await formatStagedClipsBadge(turnMedia.clips);
           return {
             handled: true,

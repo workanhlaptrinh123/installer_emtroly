@@ -390,16 +390,20 @@ def resolve_local_media_path(raw_path: str | Path, oc_root: Path | None = None) 
 
 
 _RAW_MONTAGE_CUE_RE = re.compile(
-    r"\b(?:ghép\s+(?:nhiều\s+)?(?:video|clip)|ghep\s+(?:nhieu\s+)?(?:video|clip)|"
-    r"cắt\s+khoảng\s+lặng|cat\s+khoang\s+lang|giữ\s+(?:nguyên\s+)?(?:giọng|âm\s+thanh|tiếng)\s+gốc|"
+    r"(?<!lồng\s)(?<!long\s)\b(?:ghép\s+(?:nối\s+)?(?:nhiều\s+)?(?:video|clip)|ghep\s+(?:noi\s+)?(?:nhieu\s+)?(?:video|clip))\b|"
+    r"\b(?:cắt\s+khoảng\s+lặng|cat\s+khoang\s+lang|giữ\s+(?:nguyên\s+)?(?:giọng|âm\s+thanh|tiếng)\s+gốc|"
     r"giu\s+(?:nguyen\s+)?(?:giong|am\s+thanh|tieng)\s+goc|bóc\s+băng|lược\s+câu\s+vấp)\b",
     re.IGNORECASE,
 )
 
 _PRO_VOICEOVER_CUE_RE = re.compile(
-    r"\b(?:lồng\s+tiếng|long\s+tieng|giọng\s+(?:đọc|quang\s+huy|ai)|giong\s+(?:doc|quang\s+huy|ai)|"
+    r"\b(?:lồng\s+tiếng|long\s+tieng|lồng\s+ghép|long\s+ghep|"
+    r"giọng\s+(?:piper\s+)?(?:đọc|quang\s+huy|nam\s+minh|hoài\s+my|ai)|"
+    r"giong\s+(?:piper\s+)?(?:doc|quang\s+huy|nam\s+minh|hoai\s+my|ai)|piper|"
+    r"lời\s+(?:thoại|dẫn|đọc)|loi\s+(?:thoai|dan|doc)|b-roll|broll|"
     r"thuyết\s+minh|thuyet\s+minh|(?:phong\s+cách\s+)?video\s+đồ\s+họa|(?:phong\s+cach\s+)?video\s+do\s+hoa|"
-    r"motion\s+graphics?|kể\s+về|ke\s+ve|câu\s+chuyện|cau\s+chuyen)\b",
+    r"motion\s+graphics?|nói\s+về|noi\s+ve|giới\s+thiệu|gioi\s+thieu|chia\s+sẻ\s+về|chia\s+se\s+ve|"
+    r"kể\s+về|ke\s+ve|câu\s+chuyện|cau\s+chuyen)\b",
     re.IGNORECASE,
 )
 
@@ -1206,7 +1210,9 @@ def run_studio_job(
         trim_silence = bool((plan_override or {}).get("trimSilence", True))
         remove_retakes = bool((plan_override or {}).get("removeRetakes", True))
         explicit_mode = str((plan_override or {}).get("mode") or "").strip()
-        if explicit_mode == "footage_montage" or isinstance((plan_override or {}).get("segments"), list):
+        if explicit_mode in ("pro_broll", "ai_studio_pro") or isinstance((plan_override or {}).get("scenes"), list):
+            clip_mode = "pro_broll"
+        elif explicit_mode == "footage_montage" or isinstance((plan_override or {}).get("segments"), list):
             clip_mode = "footage_montage"
             pre_analysis = analyze_raw_clips(detected_clips, audio_dir / "_stt", trim_silence=trim_silence, remove_retakes=remove_retakes)
         else:

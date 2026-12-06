@@ -507,8 +507,17 @@ export function heuristicFallbackClassify(cleanText, unifiedSession) {
   if (activeApp && /\b(?:gui\s+lai|xin\s+lai)\b/.test(norm)) {
     return { intent: "resend_video", target_app: activeApp };
   }
-  if (explicitApp && VIDEO_DOMAIN_HINT_RE.test(norm) && !norm.endsWith("?")) {
-    return { intent: "create_new", target_app: explicitApp, merged_topic: cleanText };
+  const hasClips = (unifiedSession?.clips?.length || 0) > 0;
+  if (activeApp && /\b(?:lam\s+lai|dung\s+lai|xuat\s+lai|render\s+lai)\b/.test(norm)) {
+    return {
+      intent: "create_new",
+      target_app: explicitApp || activeApp,
+      merged_topic: unifiedSession?.topic || cleanText,
+    };
+  }
+  const defaultCreateApp = explicitApp || (hasClips ? "openmontage-video" : activeApp === "openmontage-video" ? "openmontage-video" : null);
+  if (defaultCreateApp && VIDEO_DOMAIN_HINT_RE.test(norm) && !norm.endsWith("?")) {
+    return { intent: "create_new", target_app: defaultCreateApp, merged_topic: cleanText };
   }
   return { intent: "general_chat", target_app: "other" };
 }
@@ -581,9 +590,9 @@ export async function classifyContextualIntent({
       "Bạn là Bộ Điều Phối Ngữ Cảnh AI (AI Context Router) của hệ thống Em Trợ Lý trên Telegram.\n" +
       "Nhiệm vụ: Đọc ngữ cảnh phiên hiện tại và câu người dùng vừa nhắn (hiểu tự nhiên tiếng Việt, từ viết tắt như 'a'='anh', 'e'='em', 'ko'='không', 'dc'='được', khẩu ngữ như 'ổn áp', 'triển thôi', 'quất luôn', câu gộp nhiều ý), sau đó trả về DUY NHẤT 1 JSON hợp lệ.\n\n" +
       "3 ứng dụng Video trong hệ thống:\n" +
-      '- "openmontage-video": Video Đồ Họa Studio (Motion graphics đa cảnh Remotion, infographic, B-Roll điện ảnh, hoặc ghép nối/cắt khoảng lặng video quay sẵn).\n' +
+      '- "openmontage-video": Video Đồ Họa Studio (Motion graphics đa cảnh Remotion, infographic, B-Roll điện ảnh, lồng giọng đọc thuyết minh trên nền video quay sẵn người dùng gửi, hoặc ghép nối/cắt khoảng lặng video quay sẵn — MẶC ĐỊNH ƯU TIÊN SỐ 1 khi phiên đang có video clip đính kèm `số video clip vừa đính kèm > 0` mà người dùng không nêu rõ MC/nhân vật AI).\n' +
       '- "mc-video": Video Người Dẫn AI (MC ảo / avatar khẩu hình thuyết trình kèm thẻ minh họa, hoặc dựng clip thô giữ giọng gốc).\n' +
-      '- "video-factory-ai": Video Ngắn AI (Video Reels/TikTok kể chuyện có nhân vật AI xuyên suốt các cảnh — mặc định khi khách chỉ nói "tạo video ngắn/reel" chung chung không nêu đồ họa hay MC).\n\n' +
+      '- "video-factory-ai": Video Ngắn AI (Video Reels/TikTok kể chuyện tạo bằng ảnh nhân vật AI xuyên suốt các cảnh — chỉ mặc định khi KHÔNG có video clip đính kèm và khách nói "tạo video ngắn/reel" chung chung không nêu đồ họa hay MC).\n\n' +
       "Các `intent` hợp lệ:\n" +
       '- "approve": Người dùng đồng ý/duyệt bản nháp đang chờ để bắt đầu dựng video (VD: "A duyệt nhé", "ok triển đi e", "ổn đó xuất luôn", "chốt nha", "làm đi em").\n' +
       '- "edit_draft": Người dùng góp ý sửa nội dung kịch bản đang chờ duyệt và muốn xem lại bản nháp mới trước khi dựng (điền rõ yêu cầu sửa vào `edit_instructions`).\n' +
@@ -647,6 +656,16 @@ export async function classifyContextualIntent({
           if (parsed && typeof parsed.intent === "string") {
             if (!parsed.target_app && unifiedSession?.activeApp) {
               parsed.target_app = unifiedSession.activeApp;
+            }
+            // video-factory-ai only generates static AI images and cannot use user-uploaded .mp4/.mov clips.
+            // When user attached real video clips and didn't explicitly ask for video-factory-ai or mc-video, route to openmontage-video!
+            if (
+              (unifiedSession?.clips?.length || 0) > 0 &&
+              (parsed.intent === "create_new" || parsed.intent === "switch_app") &&
+              parsed.target_app === "video-factory-ai" &&
+              !inferTargetAppFromText(norm, null)
+            ) {
+              parsed.target_app = "openmontage-video";
             }
             return { ...parsed, source: "ai" };
           }

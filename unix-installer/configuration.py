@@ -27,6 +27,7 @@ def create_config(settings, root, port):
     groups_cfg = {
         gid: {
             "groupPolicy": "allowlist",
+            "allowFrom": ["*"],
             "requireMention": False,
             "tools": {"allow": ["*"]},
             "toolsBySender": {"*": {"alsoAllow": ["exec", "process"]}},
