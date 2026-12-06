@@ -133,6 +133,12 @@ class OpenMontageVideoModuleTests(unittest.TestCase):
 
             ios_topic, _, _ = om_studio.parse_brief_options("dùng video đồ hoạ edit nói về cuộc sống thoải mái với video này e nja")
             self.assertEqual(ios_topic.lower(), "cuộc sống thoải mái")
+            multi_topic, multi_dur, multi_asp = om_studio.parse_brief_options(
+                "Chỉnh sửa 3 video clip đính kèm thành video dọc khoảng 20 giây, nội dung nói về cuộc sống lạc quan, yêu đời."
+            )
+            self.assertEqual(multi_dur, 20)
+            self.assertEqual(multi_asp, "9:16")
+            self.assertEqual(multi_topic.lower(), "cuộc sống lạc quan, yêu đời")
 
             plan_sample = om_studio.build_fallback_pro_storyboard(clean_t, 20, "16:9", "cinematic_broll")
             formatted_txt = om_studio.format_studio_plan_for_approval(clean_t, 20, "16:9", plan_sample, image_count=1)
@@ -292,6 +298,8 @@ assert.equal(
   "Tạo video 9:16 dọc"
 );
 assert.equal(hasMediaDownloadFailure("[media unavailable: download failed]"), true);
+assert.equal(hasMediaDownloadFailure("[media unavailable: file exceeds 20 MB limit]"), true);
+assert.equal(hasMediaDownloadFailure("[media unavailable: 2 of 3 attachments could not be downloaded]"), true);
 assert.equal(
   resolveMediaPath(stateRoot, "media://inbound/sample-clip.mp4"),
   path.join(stateRoot, "media", "inbound", "sample-clip.mp4")
@@ -1073,6 +1081,196 @@ const r12Mc = await onBeforeDispatch(
   baseCtx("116")
 );
 assert.equal(r12Mc, undefined, "'mcvideo ...' must yield cleanly from OpenMontage to MC Video plugin");
+
+// SCENARIO 13: Multi-video ALBUM upload (3 videos sent at once in a single turn -> replaces consumed clips & keeps all 3 in exact order!)
+const clipFallbackName = path.basename(clipFallbackPath);
+onMessageReceived(
+  {{
+    from: "telegram:6980864856",
+    senderId: "6980864856",
+    sessionKey: "agent:main:main",
+    messageId: "130",
+    content: "<media:video> <media:video> <media:video>",
+    media: [
+      {{ path: `media://inbound/${{clipOldName}}`, kind: "video", contentType: "video/mp4" }},
+      {{ path: `media://inbound/${{clipNewMovName}}`, kind: "video", contentType: "video/quicktime" }},
+      {{ path: `media://inbound/${{clipFallbackName}}`, kind: "video", contentType: "video/mp4" }},
+    ],
+  }},
+  baseCtx("130")
+);
+const r13Album = await onBeforeDispatch(
+  {{
+    messageId: "130",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "<media:video> <media:video> <media:video>\\n[Video attachment not analyzed: no video-understanding model is configured]",
+  }},
+  baseCtx("130")
+);
+assert.equal(r13Album?.handled, true);
+assert.match(r13Album.text, /gom sẵn \\*\\*3 video\\*\\*/);
+assert.match(r13Album.text, /IMG_4060\\.mp4[\\s\\S]*IMG_4062\\.mov[\\s\\S]*IMG_4099\\.mp4/);
+
+const r13Draft = await onBeforeDispatch(
+  {{
+    messageId: "131",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "vdh Chỉnh sửa 3 video clip đính kèm thành video dọc khoảng 20 giây, nội dung nói về cuộc sống lạc quan, yêu đời.",
+  }},
+  baseCtx("131")
+);
+assert.equal(r13Draft?.handled, true);
+assert.match(r13Draft.text, /Đã gắn 3 video đính kèm: IMG_4060\\.mp4, IMG_4062\\.mov, IMG_4099\\.mp4/);
+assert.match(r13Draft.text, /Chủ đề: cuộc sống lạc quan, yêu đời/i);
+const awaitingMulti = JSON.parse(await fs.readFile(path.join(omStateDir, awaitingName), "utf8"));
+assert.deepEqual(
+  awaitingMulti.clips,
+  [clipOldPath, clipNewMovPath, clipFallbackPath],
+  "Multi-video draft MUST preserve all 3 clips in exact upload order"
+);
+
+// SCENARIO 14: Consecutive multi-video uploads (sending 2 videos one-by-one) MUST purge the previous draft's 3 consumed clips and keep ONLY the 2 new clips!
+onMessageReceived(
+  {{
+    from: "telegram:6980864856",
+    senderId: "6980864856",
+    sessionKey: "agent:main:main",
+    messageId: "140",
+    content: "<media:video>",
+    media: [{{ path: `media://inbound/${{clipNewMovName}}`, kind: "video", contentType: "video/quicktime" }}],
+  }},
+  baseCtx("140")
+);
+const r14First = await onBeforeDispatch(
+  {{
+    messageId: "140",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "<media:video>",
+  }},
+  baseCtx("140")
+);
+assert.equal(r14First?.handled, true);
+assert.doesNotMatch(r14First.text, /IMG_4060\\.mp4/, "Old consumed clip IMG_4060 must NOT leak into new batch");
+
+onMessageReceived(
+  {{
+    from: "telegram:6980864856",
+    senderId: "6980864856",
+    sessionKey: "agent:main:main",
+    messageId: "141",
+    content: "<media:video>",
+    media: [{{ path: `media://inbound/${{clipFallbackName}}`, kind: "video", contentType: "video/mp4" }}],
+  }},
+  baseCtx("141")
+);
+const r14Second = await onBeforeDispatch(
+  {{
+    messageId: "141",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "<media:video>",
+  }},
+  baseCtx("141")
+);
+assert.equal(r14Second?.handled, true);
+assert.match(r14Second.text, /gom đủ \\*\\*2 video\\*\\*[\\s\\S]*IMG_4062\\.mov[\\s\\S]*IMG_4099\\.mp4/);
+const awaitingConsec = JSON.parse(await fs.readFile(path.join(omStateDir, awaitingName), "utf8"));
+assert.deepEqual(awaitingConsec.clips, [clipNewMovPath, clipFallbackPath]);
+
+// SCENARIO 15: Input-clip filename verification ("gửi lại video này xem IMG_4062.mov xem đúng ko") MUST NOT trigger `resend_video` (old MP4)!
+const sendsBeforeVerify = outboundSends;
+const r15Match = await onBeforeDispatch(
+  {{
+    messageId: "150",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "gửi lại video này xem  IMG_4062.mov xem đúng ko",
+  }},
+  baseCtx("150")
+);
+assert.equal(r15Match?.handled, true);
+assert.equal(outboundSends, sendsBeforeVerify, "Filename check must NEVER resend old finished output MP4");
+assert.match(r15Match.text, /Chuẩn xác 100%[\\s\\S]*IMG_4062\\.mov/);
+
+const r15Missing = await onBeforeDispatch(
+  {{
+    messageId: "151",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "gửi lại video này xem IMG_8888.mp4 xem đúng ko",
+  }},
+  baseCtx("151")
+);
+assert.equal(r15Missing?.handled, true);
+assert.equal(outboundSends, sendsBeforeVerify);
+assert.match(r15Missing.text, /chưa có tệp IMG_8888\\.mp4/);
+
+// SCENARIO 16: Partial multi-video album failure (`[media unavailable: 2 of 3 attachments could not be downloaded]`) + Oversize >20 MB notice
+// First seal previous clips via clear_attachments so we test partial album cleanly
+await onBeforeDispatch(
+  {{
+    messageId: "159",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "vdh xóa video",
+  }},
+  baseCtx("159")
+);
+onMessageReceived(
+  {{
+    from: "telegram:6980864856",
+    senderId: "6980864856",
+    sessionKey: "agent:main:main",
+    messageId: "160",
+    content: "Ghép 3 clip du lịch\\n[media unavailable: 2 of 3 attachments could not be downloaded]",
+    media: [{{ path: `media://inbound/${{clipNewMovName}}`, kind: "video", contentType: "video/quicktime" }}],
+  }},
+  baseCtx("160")
+);
+const r16Partial = await onBeforeDispatch(
+  {{
+    messageId: "160",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "Ghép 3 clip du lịch\\n[media unavailable: 2 of 3 attachments could not be downloaded]",
+  }},
+  baseCtx("160")
+);
+assert.equal(r16Partial?.handled, true);
+assert.match(r16Partial.text, /1\\/3 tệp[\\s\\S]*IMG_4062\\.mov[\\s\\S]*2 video còn thiếu/);
+
+const r16Oversize = await onBeforeDispatch(
+  {{
+    messageId: "161",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "Làm video mới từ file 4K\\n[media unavailable: file exceeds 20 MB limit]",
+  }},
+  baseCtx("161")
+);
+assert.equal(r16Oversize?.handled, true);
+assert.match(r16Oversize.text, /20 MB\\/tệp/);
 
 console.log("ALL_E2E_PLUGIN_SCENARIOS_PASSED");
 """;

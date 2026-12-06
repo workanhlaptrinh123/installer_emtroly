@@ -35,7 +35,7 @@ Skill này kết nối Em Trợ Lý với ứng dụng **Video Đồ Họa Studi
    $omDir = "$env:LOCALAPPDATA\EmTroLy\Apps\openmontage-video"
    & "$omDir\.venv\Scripts\python.exe" -X utf8 "$omDir\studio\telegram_studio_render.py" --job-id "om-<slug>" --prompt "<yeu_cau>" --plan-only
    ```
-   *(Luôn kiểm tra file ngữ cảnh đúng đường dẫn `$env:USERPROFILE\openclaw\unified-app-context.json` — tuyệt đối KHÔNG tìm ở `$env:LOCALAPPDATA\OpenClaw` — cùng thư mục `$env:USERPROFILE\openclaw\media\inbound`. Nếu có video hoặc ảnh đính kèm, BẮT BUỘC truyền `--clips "<clip1.mp4>"` và/hoặc `--images "<anh1.jpg>"`; hỗ trợ tự động cả đường dẫn ổ đĩa thật lẫn URI `media://inbound/...`)*
+   *(Luôn kiểm tra file ngữ cảnh đúng đường dẫn `$env:USERPROFILE\openclaw\unified-app-context.json` — tuyệt đối KHÔNG tìm ở `$env:LOCALAPPDATA\OpenClaw` — cùng thư mục `$env:USERPROFILE\openclaw\media\inbound`. Nếu người dùng gửi 1 hoặc nhiều video/ảnh đính kèm, BẮT BUỘC truyền đầy đủ danh sách `--clips "<clip1.mp4>" "<clip2.mp4>" ...` theo đúng thứ tự của đợt mới (`consumed != true`), tuyệt đối KHÔNG lấy nhầm clip cũ đã dựng của phiên trước; hỗ trợ tự động cả đường dẫn ổ đĩa thật lẫn URI `media://inbound/...`)*
    - Gửi nội dung `formatted_script` cho người dùng xem và mời nhắn **“Duyệt”**.
 
 2. **Lượt 2 — AI Hiểu Ngữ Cảnh Tự Nhiên (Duyệt 1 lần hoặc Vừa sửa nhẹ vừa chốt xuất luôn)**:

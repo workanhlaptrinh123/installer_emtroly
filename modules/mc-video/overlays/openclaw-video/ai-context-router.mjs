@@ -64,7 +64,10 @@ export function parseExplicitAppShortcut(rawText) {
 }
 
 const SHORT_FOLLOWUP_HINT_RE =
-  /\b(?:duyet|ok|oke|okay|oki|dong y|chot|trien|quat|lam|dung|xuat|sua|doi|thay|them|bo|rut gon|ngan|dai|xong chua|den dau|tien do|lau vay|sap xong|gui lai|xin lai|huy|thoi|khoan|doi anh|cho anh|anh nay|hinh nay|clip nay)\b/;
+  /\b(?:duyet|ok|oke|okay|oki|dong y|chot|trien|quat|lam|dung|xuat|sua|doi|thay|them|bo|rut gon|ngan|dai|xong chua|den dau|tien do|lau vay|sap xong|gui lai|xin lai|huy|thoi|khoan|doi anh|cho anh|anh nay|hinh nay|clip nay|cac video|cac clip|nhieu video|nhieu clip|may video|may clip|nhan dc|nhan duoc|xem dung|len kich ban)\b/;
+
+export const INPUT_CLIP_VERIFY_RE =
+  /\b(?:xem\s+dung|dung\s+(?:video|clip|tep|file|ko|khong|chua)|(?:ko|khong|chua)\s+nhan\s+(?:dc|duoc|du)|nhan\s+(?:dc|duoc|du)\s*(?:chua|ko|khong|may|bao\s+nhieu|video|clip)?|(?:img|vid|dsc|dji|pxl|mvi)_[a-z0-9_-]+|[^\s]+\.(?:mp4|mov|mkv|webm|m4v|avi)\b|video\s+moi\s+nhan|su\s+dung\s+lai\s+(?:video|clip)\s+cu|toan\s+nhan\s+(?:video|clip)\s+cu|dang\s+(?:giu|dung|chon)\s+(?:nhung\s+|may\s+)?(?:video|clip))\b/i;
 
 export function plainVi(input) {
   return String(input ?? "")
@@ -76,8 +79,44 @@ export function plainVi(input) {
     .trim();
 }
 
+export function parseMediaDownloadFailure(rawText) {
+  const m = /\[media unavailable:\s*([^\]]+)\]/i.exec(String(rawText ?? ""));
+  if (!m) return null;
+  const detail = m[1].trim();
+  const partialMatch = /(\d+)\s+of\s+(\d+)\s+attachments?\s+could\s+not\s+be\s+downloaded/i.exec(detail);
+  if (partialMatch) {
+    const failedCount = Number(partialMatch[1]);
+    const totalCount = Number(partialMatch[2]);
+    return {
+      failed: true,
+      reason: failedCount < totalCount ? "partial_batch" : "all_batch_failed",
+      failedCount,
+      totalCount,
+      detail,
+    };
+  }
+  const oversizeMatch = /file\s+exceeds\s+([^\s]+(?:\s*[KMGT]?B)?)\s+limit/i.exec(detail);
+  if (oversizeMatch) {
+    return {
+      failed: true,
+      reason: "oversize",
+      limitLabel: oversizeMatch[1].trim(),
+      failedCount: 1,
+      totalCount: 1,
+      detail,
+    };
+  }
+  return {
+    failed: true,
+    reason: "timeout",
+    failedCount: 1,
+    totalCount: 1,
+    detail,
+  };
+}
+
 export function hasMediaDownloadFailure(rawText) {
-  return /\[media unavailable:\s*download failed\]/i.test(String(rawText ?? ""));
+  return Boolean(parseMediaDownloadFailure(rawText));
 }
 
 export function resolveMediaPath(stateRoot, rawPath) {
@@ -246,6 +285,8 @@ function pruneSession(sess, now = Date.now(), stateRoot = "") {
       clips: [],
       recentMessages: [],
       handoff: null,
+      holdForMoreMedia: false,
+      lastMediaConsumedAt: 0,
       updatedAt: 0,
     };
   }
@@ -253,12 +294,12 @@ function pruneSession(sess, now = Date.now(), stateRoot = "") {
   const images = Array.isArray(sess.images)
     ? sess.images
         .filter((x) => x?.path && Number(x.expires || 0) > now)
-        .map((x) => ({ ...x, path: resolveMediaPath(stateRoot, x.path) }))
+        .map((x) => ({ ...x, path: resolveMediaPath(stateRoot, x.path), consumed: Boolean(x.consumed) }))
     : [];
   const clips = Array.isArray(sess.clips)
     ? sess.clips
         .filter((x) => x?.path && Number(x.expires || 0) > now)
-        .map((x) => ({ ...x, path: resolveMediaPath(stateRoot, x.path) }))
+        .map((x) => ({ ...x, path: resolveMediaPath(stateRoot, x.path), consumed: Boolean(x.consumed) }))
     : [];
   const recentMessages = Array.isArray(sess.recentMessages)
     ? sess.recentMessages
@@ -280,8 +321,14 @@ function pruneSession(sess, now = Date.now(), stateRoot = "") {
     clips,
     recentMessages,
     handoff,
+    holdForMoreMedia: expired ? false : Boolean(sess.holdForMoreMedia),
+    lastMediaConsumedAt: expired ? 0 : Number(sess.lastMediaConsumedAt || 0),
     updatedAt: Number(sess.updatedAt || 0),
   };
+}
+
+export function markMediaEntriesConsumed(entries) {
+  return Array.isArray(entries) ? entries.map((x) => ({ ...x, consumed: true })) : [];
 }
 
 export function readUnifiedSession(stateRoot, accountId, sender) {
@@ -339,33 +386,72 @@ export function updateUnifiedSession(stateRoot, accountId, sender, updater) {
 
 export function recordInboundTurn(stateRoot, accountId, sender, { text = "", images = [], clips = [] } = {}) {
   const cleanText = stripReplyAndMediaTags(text);
+  const normText = plainVi(cleanText);
   const resolvedImages = images.map((p) => resolveMediaPath(stateRoot, p)).filter(Boolean);
   const resolvedClips = clips.map((p) => resolveMediaPath(stateRoot, p)).filter(Boolean);
   return updateUnifiedSession(stateRoot, accountId, sender, (cur, now) => {
-    // When previous job already finished (or session was idle) and user uploads a brand new video/photo
-    // more than 90s after older attachments, replace stale attachments from previous jobs instead of keeping old ones first!
-    const MULTI_UPLOAD_WINDOW_MS = 90 * 1000;
-    const isFreshJobBatch = cur.stage === "done" || cur.stage === "idle";
+    // Multi-video batch isolation:
+    // - Clips/images already consumed by a previous draft or render (`consumed: true`) are AUTOMATICALLY replaced
+    //   when the user uploads a new batch (unless the user explicitly asked to append more clips or triggered `hold_for_media`).
+    // - Multiple videos sent together in an album OR sent one-by-one consecutively before drafting (`consumed: false`)
+    //   accumulate cleanly in exact chronological upload order (`1 -> 2 -> 3...`) up to 12 files!
+    const UNCONSUMED_BATCH_GAP_MS = 20 * 60 * 1000;
+    const LEGACY_DONE_STALE_MS = 10 * 60 * 1000;
+    const isExplicitAppend =
+      Boolean(cur.holdForMoreMedia) ||
+      /\b(?:them|bo\s+sung|gop\s+them|ghep\s+them|gui\s+them)\s+(?:may\s+|vai\s+|\d+\s+)?(?:video|clip|anh|hinh|tep)\b/.test(
+        normText
+      );
+
+    const isItemConsumed = (x) => {
+      if (x?.consumed === true) return true;
+      if (
+        (cur.stage === "done" || cur.stage === "idle") &&
+        Number(cur.lastMediaConsumedAt || 0) > 0 &&
+        Number(x?.addedAt || 0) <= Number(cur.lastMediaConsumedAt || 0)
+      ) {
+        return true;
+      }
+      if (
+        (cur.stage === "done" || cur.stage === "idle") &&
+        Number(x?.addedAt || 0) > 0 &&
+        now - Number(x.addedAt) > LEGACY_DONE_STALE_MS
+      ) {
+        return true;
+      }
+      return false;
+    };
 
     const mergeSmartMedia = (existing, incoming) => {
       if (!incoming.length) return existing;
-      const newestExistingAddedAt = existing.reduce(
-        (mx, x) => Math.max(mx, Number(x.addedAt || (Number(x.expires || 0) - ATTACH_TTL_MS) || 0)),
-        0
-      );
-      const baseList =
-        isFreshJobBatch && newestExistingAddedAt > 0 && now - newestExistingAddedAt > MULTI_UPLOAD_WINDOW_MS
-          ? []
-          : existing;
+      let baseList;
+      if (isExplicitAppend) {
+        baseList = existing.map((x) => ({ ...x, consumed: false }));
+      } else {
+        const unconsumed = existing.filter((x) => !isItemConsumed(x));
+        const newestUnconsumedAt = unconsumed.reduce(
+          (mx, x) => Math.max(mx, Number(x.addedAt || (Number(x.expires || 0) - ATTACH_TTL_MS) || 0)),
+          0
+        );
+        baseList =
+          unconsumed.length > 0 && (newestUnconsumedAt === 0 || now - newestUnconsumedAt <= UNCONSUMED_BATCH_GAP_MS)
+            ? unconsumed
+            : [];
+      }
+
       const byPath = new Map(baseList.map((x) => [x.path, x]));
       for (const rawP of incoming) {
         const p = String(rawP);
-        // Re-inserting moves the newly uploaded file to the end (most recent)
-        byPath.delete(p);
-        byPath.set(p, { path: p, addedAt: now, expires: now + ATTACH_TTL_MS });
+        if (byPath.has(p)) {
+          // Preserve relative order on duplicate multi-plugin `message_received` hooks for the same album
+          byPath.set(p, { ...byPath.get(p), path: p, addedAt: now, expires: now + ATTACH_TTL_MS, consumed: false });
+        } else {
+          byPath.set(p, { path: p, addedAt: now, expires: now + ATTACH_TTL_MS, consumed: false });
+        }
       }
-      return [...byPath.values()].slice(-8);
+      return [...byPath.values()].slice(-12);
     };
+
     const nextImages = mergeSmartMedia(cur.images, resolvedImages);
     const nextClips = mergeSmartMedia(cur.clips, resolvedClips);
     const nextMsgs = [...cur.recentMessages];
@@ -379,6 +465,7 @@ export function recordInboundTurn(stateRoot, accountId, sender, { text = "", ima
       images: nextImages,
       clips: nextClips,
       recentMessages: nextMsgs.slice(-6),
+      ...(resolvedClips.length > 0 || resolvedImages.length > 0 ? { holdForMoreMedia: false } : {}),
     };
   });
 }
@@ -463,6 +550,7 @@ export function shouldConsultAiRouter(rawText, unifiedSession) {
 
   if (unifiedSession?.handoff?.targetApp) return true;
   if (unifiedSession?.stage === "awaiting_approval" && unifiedSession?.activeApp) return true;
+  if (unifiedSession?.stage === "awaiting_media" && unifiedSession?.activeApp) return true;
   if (unifiedSession?.stage === "rendering" && unifiedSession?.activeApp) return true;
   if ((unifiedSession?.images?.length || 0) > 0 || (unifiedSession?.clips?.length || 0) > 0) {
     if (VIDEO_DOMAIN_HINT_RE.test(norm) || SHORT_FOLLOWUP_HINT_RE.test(norm)) return true;
@@ -562,7 +650,13 @@ export function heuristicFallbackClassify(cleanText, unifiedSession) {
   if (activeApp && /\b(?:xong\s+chua|den\s+dau|tien\s+do|sap\s+xong|lau\s+vay|lau\s+the|co\s+video\s+chua)\b/.test(norm)) {
     return { intent: "check_status", target_app: activeApp };
   }
-  if (activeApp && /\b(?:gui\s+lai|xin\s+lai)\b/.test(norm)) {
+  const hasUnconsumedClips = (unifiedSession?.clips ?? []).some((c) => !c.consumed);
+  if (
+    activeApp &&
+    /\b(?:gui\s+lai|xin\s+lai)\b/.test(norm) &&
+    !INPUT_CLIP_VERIFY_RE.test(norm) &&
+    !hasUnconsumedClips
+  ) {
     return { intent: "resend_video", target_app: activeApp };
   }
   const hasClips = (unifiedSession?.clips?.length || 0) > 0;
@@ -678,15 +772,20 @@ export async function classifyContextualIntent({
       '- "edit_draft": Người dùng góp ý sửa nội dung kịch bản đang chờ duyệt và muốn xem lại bản nháp mới trước khi dựng (điền rõ yêu cầu sửa vào `edit_instructions`).\n' +
       '- "edit_and_approve": Người dùng VỪA dặn chỉnh sửa nhẹ VỪA bảo làm/xuất video luôn trong cùng 1 câu (VD: "câu 2 hơi dài rút gọn chút rồi làm luôn cho anh nhé", "đổi sang khung dọc rồi xuất luôn đi e"). Điền yêu cầu sửa vào `edit_instructions`.\n' +
       '- "check_status": Hỏi tiến độ bản dựng (VD: "xong chưa e?", "ủa lâu vậy?", "đến đâu rồi?", "sắp có video chưa?").\n' +
-      '- "resend_video": Yêu cầu gửi lại file video MP4 vừa làm xong.\n' +
+      '- "resend_video": Yêu cầu gửi lại file video thành phẩm MP4 mà hệ thống vừa kết xuất xong (VD: "gửi lại video thành phẩm vừa làm giúp anh"). TUYỆT ĐỐI KHÔNG chọn resend_video khi người dùng đang hỏi kiểm tra tệp đầu vào vừa tải lên như "gửi lại video IMG_4063.mp4 xem đúng ko", "nhận được mấy video chưa", "vẫn dùng lại video cũ à".\n' +
       '- "clear_attachments": Yêu cầu xóa/bỏ ảnh hoặc video đính kèm trước đó.\n' +
-      '- "hold_for_media": Báo chờ/tạm hoãn để gửi thêm ảnh hoặc clip (VD: "khoan từ từ để a gửi thêm tấm ảnh"). Viết câu đáp lịch sự vào `reply_text`.\n' +
+      '- "hold_for_media": Báo chờ/tạm hoãn để gửi thêm ảnh hoặc gửi nhiều video clip (VD: "khoan từ từ để a gửi thêm 2 video nữa"). Viết câu đáp lịch sự vào `reply_text`.\n' +
       '- "switch_app": Đang ở 1 app nhưng muốn chuyển chủ đề/kịch bản/ảnh hiện tại sang app video khác (VD: "thôi đừng làm MC nữa, lấy kịch bản này qua làm Video Đồ Họa đi"). Đặt `target_app` là app đích và `merged_topic` là chủ đề đầy đủ.\n' +
       '- "cancel": Hủy bỏ bản nháp hiện tại, không làm nữa. Viết câu đáp lịch sự vào `reply_text`.\n' +
       '- "create_new": Yêu cầu tạo một video mới (không phải sửa bản nháp cũ). Đặt `target_app` đúng 1 trong 3 app trên và gộp ngữ cảnh tin nhắn gần nhất vào `merged_topic`.\n' +
       '- "general_chat": Câu hỏi hoặc trò chuyện khác không phải thao tác trên ứng dụng video (VD: hỏi thời tiết, code, đăng bài, Zalo, tài liệu...). Đặt `target_app`: "other".\n\n' +
       "Chỉ trả về JSON:\n" +
       '{"intent":"...","target_app":"openmontage-video|mc-video|video-factory-ai|other","edit_instructions":"","merged_topic":"","reply_text":""}';
+
+    const stagedClipNames = (unifiedSession?.clips || [])
+      .map((c) => path.basename(String(c?.path || "")).replace(/---[0-9a-f-]{20,}(?=\.[^.]+$)/i, ""))
+      .filter(Boolean);
+    const unconsumedClipCount = (unifiedSession?.clips || []).filter((c) => !c?.consumed).length;
 
     const userContextPayload =
       `[TRẠNG THÁI HIỆN TẠI]\n` +
@@ -695,7 +794,7 @@ export async function classifyContextualIntent({
       `- topic hiện tại: ${unifiedSession?.topic || "(trống)"}\n` +
       `- tóm tắt kịch bản nháp: ${(unifiedSession?.draftSummary || "(trống)").slice(0, 600)}\n` +
       `- số ảnh vừa đính kèm: ${unifiedSession?.images?.length || 0}\n` +
-      `- số video clip vừa đính kèm: ${unifiedSession?.clips?.length || 0}\n` +
+      `- số video clip vừa đính kèm: ${unifiedSession?.clips?.length || 0} (mới chưa dựng: ${unconsumedClipCount}; tên file: ${stagedClipNames.join(", ") || "không có"})\n` +
       `- các tin nhắn gần đây:\n${recentTextSummary || "(không có)"}\n\n` +
       `[TIN NHẮN MỚI CỦA NGƯỜI DÙNG]\n"${clean}"`;
 
@@ -736,6 +835,9 @@ export async function classifyContextualIntent({
           if (parsed && typeof parsed.intent === "string") {
             if (!parsed.target_app && unifiedSession?.activeApp) {
               parsed.target_app = unifiedSession.activeApp;
+            }
+            if (parsed.intent === "resend_video" && INPUT_CLIP_VERIFY_RE.test(norm)) {
+              parsed.intent = "general_chat";
             }
             // video-factory-ai only generates static AI images and cannot use user-uploaded .mp4/.mov clips.
             // When user attached real video clips and didn't explicitly ask for video-factory-ai or mc-video, route to openmontage-video!

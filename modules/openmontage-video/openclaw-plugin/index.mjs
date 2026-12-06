@@ -5,10 +5,13 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import {
+  INPUT_CLIP_VERIFY_RE,
   classifyContextualIntent,
   getInstantTurnMedia,
   hasMediaDownloadFailure,
+  markMediaEntriesConsumed,
   noteInstantTurnMedia,
+  parseMediaDownloadFailure,
   plainVi,
   readUnifiedSession,
   recordInboundTurn,
@@ -111,24 +114,40 @@ export default {
       }
     }
 
-    async function getLocalAwaiting(sender) {
+    async function getLocalAwaiting(sender, unified = null) {
       const local = await readJsonSafe(awaitingPath(sender));
       if (!local || Date.now() - Number(local.createdAt ?? 0) > APPROVAL_TTL) return null;
+      if (
+        unified &&
+        unified.stage !== "awaiting_approval" &&
+        Number(local.createdAt ?? 0) <= Number(unified.updatedAt ?? 0)
+      ) {
+        await rm(awaitingPath(sender), { force: true }).catch(() => {});
+        return null;
+      }
       return local;
     }
 
-    async function setOmApproval(sender, info, draftSummary = "") {
+    async function setOmApproval(sender, info, draftSummary = "", { consumeMedia = true } = {}) {
       await mkdir(deliveryDir, { recursive: true });
       const now = Date.now();
       await writeFile(awaitingPath(sender), JSON.stringify({ ...info, createdAt: now }, null, 2), { mode: 0o600 });
-      await updateUnifiedSession(stateRoot, accountId, sender, {
+      await updateUnifiedSession(stateRoot, accountId, sender, (cur) => ({
         activeApp: "openmontage-video",
         stage: "awaiting_approval",
         jobId: info.jobId || "",
         topic: info.prompt || "",
         draftSummary: String(draftSummary || "").slice(0, 1400),
         handoff: null,
-      });
+        holdForMoreMedia: false,
+        ...(consumeMedia
+          ? {
+              clips: markMediaEntriesConsumed(cur.clips),
+              images: markMediaEntriesConsumed(cur.images),
+              lastMediaConsumedAt: now,
+            }
+          : {}),
+      }));
     }
 
     async function clearOmApproval(sender) {
@@ -204,10 +223,13 @@ export default {
           text = `Video Đồ Họa Studio đã xong nhưng vượt giới hạn 49 MB của Telegram (${st.mp4_path}).`;
         } else {
           buf = rawBuf;
+          const usedClipsCount = Number(st.used_user_clips || 0);
           const modeLabel =
             st.mode === "footage_montage"
               ? "Hậu kỳ Video Quay Sẵn"
-              : Number(st.used_user_clips || 0) > 0
+              : usedClipsCount > 1
+              ? `${st.scene_count ?? 5} cảnh Studio Pro · Đã lồng ghép ${usedClipsCount} video của anh`
+              : usedClipsCount === 1
               ? `${st.scene_count ?? 5} cảnh Studio Pro · Đã lồng ghép video của anh`
               : `${st.scene_count ?? 5} cảnh Studio Pro`;
           const voiceInfo = st.voice ? ` · ${st.voice}` : "";
@@ -244,11 +266,15 @@ export default {
           ...(asset ? { mediaUrl: asset.path, mediaLocalRoots: [path.dirname(asset.path)] } : {}),
         });
         if (!confirmed?.messageId) throw new Error("Telegram OpenMontage delivery not confirmed");
-        await updateUnifiedSession(stateRoot, accountId, sender, {
+        await updateUnifiedSession(stateRoot, accountId, sender, (cur, now) => ({
           activeApp: "openmontage-video",
           stage: st.state === "done" ? "done" : "idle",
           jobId,
-        }).catch(() => {});
+          clips: markMediaEntriesConsumed(cur.clips),
+          images: markMediaEntriesConsumed(cur.images),
+          lastMediaConsumedAt: now,
+          holdForMoreMedia: false,
+        })).catch(() => {});
         return true;
       } catch (adapterErr) {
         guard();
@@ -289,11 +315,15 @@ export default {
         if (!(parsed?.messageId || parsed?.payload?.messageId)) {
           throw adapterErr;
         }
-        await updateUnifiedSession(stateRoot, accountId, sender, {
+        await updateUnifiedSession(stateRoot, accountId, sender, (cur, now) => ({
           activeApp: "openmontage-video",
           stage: st.state === "done" ? "done" : "idle",
           jobId,
-        }).catch(() => {});
+          clips: markMediaEntriesConsumed(cur.clips),
+          images: markMediaEntriesConsumed(cur.images),
+          lastMediaConsumedAt: now,
+          holdForMoreMedia: false,
+        })).catch(() => {});
         return true;
       }
     }
@@ -371,16 +401,20 @@ export default {
       };
     }
 
-    async function recoverRecentInboundMediaFallback(rawSignalText) {
+    async function recoverRecentInboundMediaFallback(rawSignalText, unified = null) {
       const combined = String(rawSignalText ?? "");
-      const wantsVideo = /<media:(?:video|document)\b|\[video\s+attachment\b/i.test(combined);
-      const wantsImage = /<media:(?:image|photo)\b|\[(?:image|photo)\s+attachment\b/i.test(combined);
+      const videoTagMatches = combined.match(/<media:(?:video|document)\b|\[video\s+attachment\b/gi) || [];
+      const imageTagMatches = combined.match(/<media:(?:image|photo)\b|\[(?:image|photo)\s+attachment\b/gi) || [];
+      const wantsVideo = videoTagMatches.length > 0;
+      const wantsImage = imageTagMatches.length > 0;
       if (!wantsVideo && !wantsImage) return { clips: [], images: [] };
 
       const inboundDir = path.join(stateRoot, "media", "inbound");
       const entries = await readdir(inboundDir, { withFileTypes: true }).catch(() => []);
       const now = Date.now();
       const RECENT_WINDOW_MS = 3 * 60 * 1000;
+      const ALBUM_CLUSTER_MS = 45 * 1000;
+      const minFreshMtime = Number(unified?.lastMediaConsumedAt || 0);
       const foundVideos = [];
       const foundImages = [];
 
@@ -388,18 +422,27 @@ export default {
         if (!ent.isFile()) continue;
         const full = path.join(inboundDir, ent.name);
         const st = await stat(full).catch(() => null);
-        if (!st || !st.size || now - st.mtimeMs > RECENT_WINDOW_MS) continue;
+        if (!st || !st.size || now - st.mtimeMs > RECENT_WINDOW_MS || st.mtimeMs <= minFreshMtime) continue;
         if (wantsVideo && /\.(?:mp4|mov|mkv|webm|m4v|avi)$/i.test(ent.name)) {
           foundVideos.push({ path: full, mtimeMs: st.mtimeMs });
         } else if (wantsImage && /\.(?:jpe?g|png|webp|bmp)$/i.test(ent.name)) {
           foundImages.push({ path: full, mtimeMs: st.mtimeMs });
         }
       }
-      foundVideos.sort((a, b) => b.mtimeMs - a.mtimeMs);
-      foundImages.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      foundVideos.sort((a, b) => a.mtimeMs - b.mtimeMs);
+      foundImages.sort((a, b) => a.mtimeMs - b.mtimeMs);
+
+      const pickRecentCluster = (sortedItems, expectedCount) => {
+        if (!sortedItems.length) return [];
+        const newestMtime = sortedItems[sortedItems.length - 1].mtimeMs;
+        const clustered = sortedItems.filter((x) => newestMtime - x.mtimeMs <= ALBUM_CLUSTER_MS);
+        const takeCount = Math.max(expectedCount, clustered.length, 1);
+        return sortedItems.slice(-Math.min(12, takeCount)).map((x) => x.path);
+      };
+
       return {
-        clips: foundVideos.length ? [foundVideos[0].path] : [],
-        images: foundImages.length ? [foundImages[0].path] : [],
+        clips: pickRecentCluster(foundVideos, videoTagMatches.length),
+        images: pickRecentCluster(foundImages, imageTagMatches.length),
       };
     }
 
@@ -497,14 +540,18 @@ export default {
       await writeFile(stFile, JSON.stringify({ job_id: jobId, state: "running", stage: "starting" }), { mode: 0o600 });
       await writeFile(latestPath(sender), jobId, { mode: 0o600 });
       await writeFile(pendingPath(sender, jobId), "", { mode: 0o600 });
-      await updateUnifiedSession(stateRoot, accountId, sender, {
+      await updateUnifiedSession(stateRoot, accountId, sender, (cur, now) => ({
         activeApp: "openmontage-video",
         stage: "rendering",
         jobId,
         topic: approvedPrompt,
+        clips: markMediaEntriesConsumed(cur.clips),
+        images: markMediaEntriesConsumed(cur.images),
+        lastMediaConsumedAt: now,
+        holdForMoreMedia: false,
         recentMessages: [],
         handoff: null,
-      });
+      }));
 
       const spawnArgs = [
         "-X", "utf8", runnerScript,
@@ -609,7 +656,7 @@ export default {
           return { text: "🗑️ Đã xóa danh sách ảnh và clip đính kèm trước đó." };
         }
 
-        const localAwaiting = await getLocalAwaiting(sender);
+        const localAwaiting = await getLocalAwaiting(sender, unified);
         if (localAwaiting && /^(?:duyet|ok|oke|okay|dong y|chot)[!.?\s]*$/.test(norm)) {
           return launchApprovedRender(sender, localAwaiting);
         }
@@ -661,13 +708,21 @@ export default {
       });
     }
 
+    function cleanClipDisplayName(clipPath) {
+      return path.basename(String(clipPath || "")).replace(/---[0-9a-f-]{20,}(?=\.[^.]+$)/i, "");
+    }
+
     async function formatStagedClipsBadge(clipPaths) {
+      const visible = clipPaths.slice(0, 6);
       const labels = [];
-      for (const cp of clipPaths.slice(-3)) {
-        const base = path.basename(cp).replace(/---[0-9a-f-]{20,}(?=\.[^.]+$)/i, "");
+      for (const cp of visible) {
+        const base = cleanClipDisplayName(cp);
         const st = await stat(cp).catch(() => null);
         const mb = st?.size ? `${(st.size / MIB).toFixed(1)} MB` : "";
         labels.push(mb ? `${base} (${mb})` : base);
+      }
+      if (clipPaths.length > visible.length) {
+        labels.push(`+${clipPaths.length - visible.length} video khác`);
       }
       return labels.join(", ");
     }
@@ -691,27 +746,87 @@ export default {
           return { handled: true, text: APP_SHORTCUTS_GUIDE };
         }
 
-        // Guard 1: Intercept ANY Telegram media download timeout (with or without caption)
-        // Clear stale clips so a follow-up text message NEVER silently renders an old video by mistake!
-        if (hasMediaDownloadFailure(event.content) || hasMediaDownloadFailure(event.body)) {
-          await updateUnifiedSession(stateRoot, accountId, sender, {
-            clips: [],
-            ...(cleanUserText ? { topic: cleanUserText } : {}),
+        // Guard 1: Intercept ALL Telegram media download failures (oversize >20MB, partial multi-video batch, or network timeout)
+        // Clear consumed stale clips from older jobs while preserving any unconsumed clips already gathered in the current multi-video batch!
+        const mediaFail = parseMediaDownloadFailure(event.content) || parseMediaDownloadFailure(event.body);
+        if (mediaFail || hasMediaDownloadFailure(event.content) || hasMediaDownloadFailure(event.body)) {
+          const reason = mediaFail?.reason || "timeout";
+          if (unified.stage !== "awaiting_approval") {
+            await clearOmApproval(sender);
+          }
+          const updatedAfterFail = await updateUnifiedSession(stateRoot, accountId, sender, (cur, now) => {
+            const unconsumedPrev = cur.clips.filter((c) => !c.consumed);
+            const newestUnconsumedAt = unconsumedPrev.reduce((mx, x) => Math.max(mx, Number(x.addedAt || 0)), 0);
+            const preserveActiveMultiUpload =
+              reason === "partial_batch" ||
+              Boolean(cur.holdForMoreMedia) ||
+              (!cleanUserText && unconsumedPrev.length > 0 && newestUnconsumedAt > 0 && now - newestUnconsumedAt <= 60_000);
+            const baseUnconsumed = preserveActiveMultiUpload ? unconsumedPrev : [];
+            const byPath = new Map(baseUnconsumed.map((x) => [x.path, x]));
+            for (const p of turnMedia.clips) {
+              const rp = resolveMediaPath(stateRoot, p);
+              if (rp) {
+                byPath.set(rp, { path: rp, addedAt: now, expires: now + 2 * 60 * 60 * 1000, consumed: false });
+              }
+            }
+            const keptClips = [...byPath.values()].slice(-12);
+            return {
+              activeApp: cur.activeApp || "openmontage-video",
+              stage: cur.stage === "awaiting_approval" ? "awaiting_approval" : "awaiting_media",
+              clips: keptClips,
+              holdForMoreMedia: keptClips.length > 0,
+              ...(cleanUserText ? { topic: cleanUserText } : {}),
+            };
           });
+          const keptPaths = updatedAfterFail.clips.map((c) => c.path);
+          const keptBadge = keptPaths.length ? await formatStagedClipsBadge(keptPaths) : "";
+          const savedPromptLine = cleanUserText
+            ? `\n• Em vẫn giữ sẵn yêu cầu *“${cleanUserText.slice(0, 120)}”* của anh.`
+            : "";
+
+          if (reason === "partial_batch") {
+            const okCount = Math.max(turnMedia.clips.length, Math.max(0, (mediaFail?.totalCount || 0) - (mediaFail?.failedCount || 0)));
+            return {
+              handled: true,
+              text:
+                `⚠️ Anh vừa gửi gộp **${mediaFail.totalCount} tệp** cùng lúc nhưng Telegram mới tải kịp **${okCount}/${mediaFail.totalCount} tệp**` +
+                (keptBadge ? ` (**${keptBadge}**)` : "") +
+                `, còn **${mediaFail.failedCount} tệp** chưa tải được (do quá hạn 120 giây tải chùm hoặc tệp nặng trên 20 MB).` +
+                savedPromptLine +
+                `\n👉 Em đã lưu sẵn ${keptPaths.length} video vừa nhận (và xóa hẳn video cũ trước đó). Anh gửi bổ sung **${mediaFail.failedCount} video còn thiếu** (gửi từng tệp dưới 20 MB sẽ nhanh hơn) để em ghép đủ trọn bộ nhé!`,
+            };
+          }
+
+          if (reason === "oversize") {
+            const limitLbl = mediaFail?.limitLabel || "20 MB";
+            return {
+              handled: true,
+              text:
+                `⚠️ Video anh vừa gửi vượt giới hạn tải xuống **${limitLbl}/tệp** của Telegram Bot API (thường gặp với file \`.MOV\` 4K gốc trên điện thoại).` +
+                (keptBadge
+                  ? `\n• Em vẫn đang giữ **${keptPaths.length} video** hợp lệ anh vừa tải lên trong đợt này (**${keptBadge}**).`
+                  : "\n• Em đã xóa bộ nhớ đệm video cũ để tránh dựng nhầm sang video trước.") +
+                savedPromptLine +
+                "\n👉 Anh nén nhẹ video về HD 720p/1080p dưới 20 MB (hoặc cắt thành 2–3 đoạn ngắn gửi cùng lúc, hoặc mở bàn dựng `http://127.0.0.1:4750` trên máy để kéo thả file dung lượng lớn) rồi gửi lại giúp em nhé!",
+            };
+          }
+
           return {
             handled: true,
             text:
-              "⚠️ Tệp video anh vừa gửi bị nghẽn mạng từ máy chủ Telegram nên chưa kịp tải xuống máy (em đã xóa bộ nhớ đệm cũ để tránh dựng nhầm sang video trước).\n" +
-              (cleanUserText
-                ? `Em vẫn giữ sẵn yêu cầu *“${cleanUserText.slice(0, 120)}”* của anh — anh bấm gửi lại tệp video đó giúp em nhé!`
-                : "Anh bấm gửi lại tệp video đó giúp em nhé!"),
+              "⚠️ Tệp video anh vừa gửi bị nghẽn mạng từ máy chủ Telegram nên chưa kịp tải xuống máy" +
+              (keptBadge
+                ? ` (em vẫn giữ sẵn **${keptPaths.length} video** đã nhận trong đợt này: **${keptBadge}**).`
+                : " (em đã xóa bộ nhớ đệm cũ để tránh dựng nhầm sang video trước).") +
+              savedPromptLine +
+              "\n👉 Anh bấm gửi lại tệp video đó (nếu gửi nhiều file `.MOV` nặng, gửi từng file dưới 20 MB sẽ ổn định hơn) giúp em nhé!",
           };
         }
 
         // Layer-2 Fallback: If `message_received` was delayed/skipped or messageId differed, scan `media/inbound` directly
         // whenever OpenClaw's dispatch payload indicates an attached video/image (`<media:video>` or `[Video attachment...]`)!
         if (turnMedia.clips.length === 0 && turnMedia.images.length === 0) {
-          const recovered = await recoverRecentInboundMediaFallback(rawCombinedSignal);
+          const recovered = await recoverRecentInboundMediaFallback(rawCombinedSignal, unified);
           if (recovered.clips.length > 0 || recovered.images.length > 0) {
             turnMedia = recovered;
             noteInstantTurnMedia(stateRoot, accountId, sender, event.messageId ?? ctx?.messageId, recovered);
@@ -723,41 +838,49 @@ export default {
           }
         }
 
-        // Prioritize the newest clip when user explicitly says "video này" / "clip này" or just uploaded a fresh clip
+        // Preserve ALL clips in the current batch in exact chronological upload order (`1 -> 2 -> 3...`).
+        // Stale clips from finished/older jobs are already pruned by `recordInboundTurn` via `consumed` tracking!
         const sessionClips = unified.clips.map((x) => resolveMediaPath(stateRoot, x.path)).filter(Boolean);
-        const rawAllClips =
-          turnMedia.clips.length > 0 && /\b(?:video|clip)\s+nay\b/.test(normUserText)
-            ? [...turnMedia.clips]
-            : turnMedia.clips.length > 0
-            ? [...new Set([...turnMedia.clips, ...sessionClips])]
-            : /\b(?:video|clip)\s+nay\b/.test(normUserText) && sessionClips.length > 1
-            ? [sessionClips[sessionClips.length - 1]]
-            : sessionClips;
-        const allClips = [...new Set(rawAllClips.filter(Boolean))];
-        const allImages = [...new Set([...turnMedia.images, ...unified.images.map((x) => resolveMediaPath(stateRoot, x.path))].filter(Boolean))];
+        const chronologicalClips = [...new Set([...sessionClips, ...turnMedia.clips].filter(Boolean))];
+        const wantsOnlyLatestClip =
+          chronologicalClips.length > 1 &&
+          /\bchi\s+(?:lay|dung|chon|giu)\s+(?:1\s+|mot\s+)?(?:video|clip)\s+(?:cuoi(?:\s+cung)?|moi\s+nhat)\b/.test(
+            normUserText
+          );
+        const allClips = wantsOnlyLatestClip ? [chronologicalClips[chronologicalClips.length - 1]] : chronologicalClips;
+        const allImages = [
+          ...new Set([...unified.images.map((x) => resolveMediaPath(stateRoot, x.path)), ...turnMedia.images].filter(Boolean)),
+        ];
 
-        // Guard 2: Intercept captionless video/image uploads cleanly without hijacking other active apps or general image turns
+        // Guard 2: Intercept captionless single OR multi-video uploads cleanly without hijacking other active apps
         if (!cleanUserText && (turnMedia.clips.length > 0 || turnMedia.images.length > 0)) {
-          const localAwaitingPending = await getLocalAwaiting(sender);
+          const localAwaitingPending = await getLocalAwaiting(sender, unified);
           if (localAwaitingPending && unified.activeApp === "openmontage-video" && unified.stage === "awaiting_approval") {
-            const mergedClips = turnMedia.clips.length > 0 ? [...turnMedia.clips] : allClips;
-            const mergedImages = turnMedia.images.length > 0 ? [...turnMedia.images] : allImages;
+            const mergedClips = allClips.length > 0 ? allClips : turnMedia.clips;
+            const mergedImages = allImages.length > 0 ? allImages : turnMedia.images;
             await setOmApproval(
               sender,
               { ...localAwaitingPending, clips: mergedClips, images: mergedImages },
-              unified.draftSummary
+              unified.draftSummary,
+              { consumeMedia: false }
             );
             const clipInfo = mergedClips.length ? await formatStagedClipsBadge(mergedClips) : "";
             return {
               handled: true,
               text:
                 turnMedia.clips.length > 0
-                  ? `📹 Đã nhận và gắn video mới của anh (${clipInfo}) vào kịch bản Video Đồ Họa Studio hiện tại! Anh nhắn “Duyệt” để em dựng ngay trên nền video mới này nhé.`
+                  ? mergedClips.length > 1
+                    ? `📹 Đã nhận và gom đủ **${mergedClips.length} video** của anh (**${clipInfo}**) vào kịch bản Video Đồ Họa Studio hiện tại! Anh có thể gửi thêm clip nữa hoặc nhắn **“Duyệt”** để em dựng ngay trọn bộ nhé.`
+                    : `📹 Đã nhận và thay thế bằng video mới của anh (**${clipInfo}**) vào kịch bản Video Đồ Họa Studio hiện tại! Anh có thể gửi tiếp clip thứ 2 hoặc nhắn **“Duyệt”** để em dựng ngay nhé.`
                   : `🖼️ Đã nhận và gắn ảnh mới của anh (${mergedImages.length} ảnh) vào kịch bản hiện tại! Anh nhắn “Duyệt” để em xuất video ngay nhé.`,
             };
           }
-          // Yield to MC Video or other active apps when they own the current session
-          if (unified.activeApp && unified.activeApp !== "openmontage-video") {
+          // Yield to MC Video or other active apps ONLY when they are actively mid-workflow (awaiting_approval / rendering)
+          if (
+            unified.activeApp &&
+            unified.activeApp !== "openmontage-video" &&
+            (unified.stage === "awaiting_approval" || unified.stage === "rendering")
+          ) {
             const mcPluginActive =
               unified.activeApp === "mc-video" &&
               cfg?.plugins?.enabled !== false &&
@@ -765,21 +888,36 @@ export default {
             if (mcPluginActive || turnMedia.clips.length === 0) {
               return;
             }
-            const clipInfoOther = await formatStagedClipsBadge(turnMedia.clips);
+            const clipInfoOther = await formatStagedClipsBadge(allClips.length ? allClips : turnMedia.clips);
             return {
               handled: true,
-              text: `📹 Em đã nhận và lưu sẵn video mới của anh (${clipInfoOther}) vào phiên hiện tại rồi ạ! Anh nhắn tiếp yêu cầu hoặc “Duyệt” để tiếp tục nhé.`,
+              text: `📹 Em đã nhận và lưu sẵn **${(allClips.length ? allClips : turnMedia.clips).length} video** (${clipInfoOther}) vào phiên hiện tại rồi ạ! Anh nhắn tiếp yêu cầu hoặc “Duyệt” để tiếp tục nhé.`,
             };
           }
           if (turnMedia.clips.length > 0) {
-            const clipInfo = await formatStagedClipsBadge(turnMedia.clips);
+            const stagedBatch = allClips.length ? allClips : turnMedia.clips;
+            const clipInfo = await formatStagedClipsBadge(stagedBatch);
+            const pendingTopicHint =
+              unified.stage === "awaiting_media" && unified.topic
+                ? `\n💡 Em vẫn nhớ yêu cầu vừa rồi của anh (*“${unified.topic.slice(0, 110)}”*) — nếu đã gửi đủ tất cả clip, anh nhắn **“Lên kịch bản”** để em soạn ngay nhé!`
+                : "";
+            if (stagedBatch.length > 1) {
+              return {
+                handled: true,
+                text:
+                  `📹 Em đã nhận và gom sẵn **${stagedBatch.length} video** cho bản dựng mới của anh: **${clipInfo}**!\n` +
+                  "• Nếu còn clip muốn ghép chung, anh cứ gửi tiếp ngay bên dưới.\n" +
+                  `• Khi đã gửi đủ, anh nhắn yêu cầu dựng (VD: *“vdh ghép ${stagedBatch.length} video này nói về cuộc sống”* hoặc *“Hậu kỳ cắt khoảng lặng ghép các clip này”*) nhé!` +
+                  pendingTopicHint,
+              };
+            }
             return {
               handled: true,
               text:
                 `📹 Em đã nhận và lưu sẵn video mới của anh rồi ạ: **${clipInfo}**!\n` +
-                "Anh nhắn tiếp yêu cầu ngay bên dưới để em lên kịch bản duyệt 1 lần nhé:\n" +
-                "• **Video Đồ Họa Studio** (lồng giọng đọc + chữ chuyển động trên nền video này): VD *“Dùng video đồ họa nói về cuộc sống thoải mái”*\n" +
-                "• **Hậu kỳ giữ âm thanh gốc**: VD *“Hậu kỳ cắt khoảng lặng video này”*",
+                "• **Nếu dùng nhiều video**: anh cứ gửi tiếp các clip tiếp theo vào đây, em sẽ tự gom chung theo đúng thứ tự.\n" +
+                "• **Lên kịch bản ngay**: nhắn chủ đề bên dưới (VD: *“Dùng video đồ họa nói về cuộc sống thoải mái”* hoặc *“Hậu kỳ cắt khoảng lặng video này”*)." +
+                pendingTopicHint,
             };
           }
           // When idle (no active video app), pass captionless images through so general OCR/assistant workflows work normally
@@ -793,22 +931,85 @@ export default {
           };
         }
 
-        // Guard 3: Direct verification questions ("video này e nhận đc ko?", "em nhận được video chưa?")
-        // Must NEVER pass video-attached messages into OpenClaw 2026.12.1 embedded LLM (avoids `Input completion retry conflicts` bug)
+        // Guard 3: Direct verification / receipt / filename questions ("video này e nhận đc ko?", "gửi lại video này xem IMG_4063.mp4 xem đúng ko", "nhận được mấy video?")
+        // Must NEVER misroute input-clip checks into `resend_video` (old rendered MP4) or OpenClaw embedded LLM!
         const isReceiptQuestion =
-          /\b(?:nhan\s+(?:dc|duoc)\b|(?:ko|khong)\s+nhan\s+(?:dc|duoc)|xem\s+dung\s+(?:video|clip)\s+chua|video\s+vua\s+gui)\b/.test(
+          /\b(?:nhan\s+(?:dc|duoc|du)\b|(?:ko|khong|chua)\s+nhan\s+(?:dc|duoc|du)|xem\s+dung\s*(?:video|clip|tep|file|ko|khong|chua)?|(?:video|clip)\s+vua\s+gui|may\s+(?:video|clip)|bao\s+nhieu\s+(?:video|clip)|dang\s+(?:giu|dung|chon)\s+(?:nhung\s+|may\s+)?(?:video|clip)|su\s+dung\s+lai\s+(?:video|clip)\s+cu|toan\s+nhan\s+(?:video|clip)\s+cu|gui\s+lai\s+(?:video|clip)[\s\S]*xem)\b/.test(
             normUserText
           );
-        if (isReceiptQuestion && (turnMedia.clips.length > 0 || allClips.length > 0)) {
-          const activeCheckClips = turnMedia.clips.length > 0 ? turnMedia.clips : [allClips[allClips.length - 1]];
-          const clipInfo = await formatStagedClipsBadge(activeCheckClips);
+        if (isReceiptQuestion) {
+          if (allClips.length === 0) {
+            return {
+              handled: true,
+              text:
+                "⚠️ Hiện tại trong phiên làm việc mới **chưa có tệp video nào** lưu thành công trên máy (tệp anh gửi trước đó có thể nặng trên 20 MB hoặc bị nghẽn mạng khi tải từ Telegram).\n" +
+                "👉 Anh gửi lại tệp video (dưới 20 MB/tệp) vào đây để em kiểm tra và báo tên file ngay khi nhận được nhé!",
+            };
+          }
+          const fullBadge = await formatStagedClipsBadge(allClips);
+          const askedFileMatch = /\b((?:img|vid|dsc|dji|pxl|mvi)_[a-z0-9_-]+(?:\.[a-z0-9]{2,4})?|[a-z0-9_-]+\.(?:mp4|mov|mkv|webm|m4v|avi))\b/i.exec(
+            cleanUserText
+          );
+          if (askedFileMatch) {
+            const askedRaw = askedFileMatch[1];
+            const askedStem = askedRaw.replace(/\.[a-z0-9]{2,4}$/i, "").toLowerCase();
+            const matchedClip = allClips.find((cp) => cleanClipDisplayName(cp).toLowerCase().includes(askedStem));
+            if (!matchedClip) {
+              return {
+                handled: true,
+                text:
+                  `⚠️ Em kiểm tra thì trong bộ nhớ hiện tại **chưa có tệp ${askedRaw}** (hiện chỉ đang lưu **${allClips.length} video**: **${fullBadge}**).\n` +
+                  `• Có thể tệp **${askedRaw}** vượt quá 20 MB hoặc bị nghẽn mạng lúc tải từ Telegram — anh gửi lại riêng tệp **${askedRaw}** giúp em nhé!`,
+              };
+            }
+            const matchedBadge = await formatStagedClipsBadge([matchedClip]);
+            return {
+              handled: true,
+              text:
+                `✅ Chuẩn xác 100% ạ — em **đã nhận đúng tệp ${matchedBadge}** của anh!\n` +
+                `• Danh sách video đang chọn cho bản dựng mới (**${allClips.length} video**): **${fullBadge}**\n` +
+                "• Anh nhắn chủ đề hoặc yêu cầu dựng (hoặc nhắn *“Lên kịch bản”* nếu đã nói chủ đề ở trên) để em lên kịch bản ngay trên đúng bộ video này nhé!",
+            };
+          }
           return {
             handled: true,
             text:
-              `✅ Dạ em **đã nhận được đầy đủ** video của anh rồi ạ!\n` +
-              `• Tệp đang chọn làm tư liệu chính: **${clipInfo}**\n` +
-              "• Anh nhắn chủ đề muốn dựng (VD: *“Dùng video đồ họa nói về cuộc sống thoải mái với video này”*) để em lên kịch bản ngay trên đúng tệp này nhé!",
+              `✅ Dạ em **đã nhận đầy đủ ${allClips.length} video** làm tư liệu chính: **${fullBadge}**!\n` +
+              "• Nếu muốn ghép thêm clip khác, anh cứ gửi tiếp vào đây.\n" +
+              "• Hoặc nhắn chủ đề muốn dựng (VD: *“Dùng video đồ họa nói về cuộc sống thoải mái”*) để em lên kịch bản ngay trên đúng các tệp này nhé!",
           };
+        }
+
+        // Guard 3b: When waiting for media retry (`stage === "awaiting_media"`) and user sends follow-up topic details without media yet
+        if (
+          unified.stage === "awaiting_media" &&
+          turnMedia.clips.length === 0 &&
+          turnMedia.images.length === 0 &&
+          cleanUserText &&
+          !/^\/?(?:huy|thoi|bo|xoa)\b/i.test(normUserText)
+        ) {
+          if (allClips.length > 0 && /\b(?:len\s+kich\s+ban|lam\s+luon|dung\s+luon|tao\s+luon|ok\s+lam)\b/.test(normUserText)) {
+            const topicToUse = unified.topic || cleanUserText;
+            const reply = await buildDraftResponse(sender, topicToUse, allClips, allImages);
+            return { handled: true, text: reply.text };
+          }
+          if (allClips.length === 0) {
+            const mergedPendingTopic =
+              unified.topic && !unified.topic.toLowerCase().includes(cleanUserText.toLowerCase())
+                ? `${unified.topic}. ${cleanUserText}`
+                : cleanUserText;
+            await updateUnifiedSession(stateRoot, accountId, sender, {
+              activeApp: unified.activeApp || "openmontage-video",
+              stage: "awaiting_media",
+              topic: mergedPendingTopic,
+            });
+            return {
+              handled: true,
+              text:
+                `📝 Em đã ghi nhận yêu cầu: *“${mergedPendingTopic.slice(0, 140)}”*!\n` +
+                "👉 Hiện em vẫn đang chờ anh gửi lại tệp video (dưới 20 MB/tệp) vào đây để gắn vào kịch bản ngay nhé.",
+            };
+          }
         }
 
         if (turnMedia.clips.length === 0 && !shouldConsultAiRouter(event.content, unified)) return;
@@ -857,12 +1058,13 @@ export default {
           !isNonEditingVideoTask &&
           unified.activeApp !== "mc-video"
         ) {
-          const clipInfo = await formatStagedClipsBadge(turnMedia.clips);
+          const stagedBatch = allClips.length ? allClips : turnMedia.clips;
+          const clipInfo = await formatStagedClipsBadge(stagedBatch);
           return {
             handled: true,
             text:
-              `✅ Dạ em **đã nhận được video** của anh rồi ạ (**${clipInfo}** — đã lưu làm tư liệu chính)!\n` +
-              "Anh nhắn yêu cầu dựng video (VD: *“Dùng video đồ họa nói về cuộc sống thoải mái với video này”*) để em lên kịch bản duyệt 1 lần ngay nhé!",
+              `✅ Dạ em **đã nhận được ${stagedBatch.length > 1 ? `${stagedBatch.length} video` : "video"}** của anh rồi ạ (**${clipInfo}** — đã lưu làm tư liệu chính)!\n` +
+              "Anh nhắn yêu cầu dựng video (VD: *“Dùng video đồ họa nói về cuộc sống thoải mái”*) để em lên kịch bản duyệt 1 lần ngay nhé!",
           };
         }
 
@@ -901,17 +1103,45 @@ export default {
           return;
         }
 
-        const localAwaiting = await getLocalAwaiting(sender);
+        const localAwaiting = await getLocalAwaiting(sender, unified);
+        const hasFreshUnconsumedClips =
+          turnMedia.clips.length > 0 ||
+          unified.clips.some((c) => !c.consumed || Number(c.addedAt || 0) > Number(localAwaiting?.createdAt || 0));
+        const hasFreshUnconsumedImages =
+          turnMedia.images.length > 0 ||
+          unified.images.some((img) => !img.consumed || Number(img.addedAt || 0) > Number(localAwaiting?.createdAt || 0));
+
+        const resolveEffectiveClips = () =>
+          hasFreshUnconsumedClips && allClips.length > 0
+            ? allClips
+            : localAwaiting?.clips?.length
+            ? localAwaiting.clips
+            : allClips;
+        const resolveEffectiveImages = () =>
+          hasFreshUnconsumedImages && allImages.length > 0
+            ? allImages
+            : localAwaiting?.images?.length
+            ? localAwaiting.images
+            : allImages;
 
         switch (decision.intent) {
           case "clear_attachments": {
-            await updateUnifiedSession(stateRoot, accountId, sender, { images: [], clips: [], recentMessages: [] });
+            await clearOmApproval(sender);
+            await updateUnifiedSession(stateRoot, accountId, sender, {
+              images: [],
+              clips: [],
+              recentMessages: [],
+              holdForMoreMedia: false,
+            });
             return { handled: true, text: "🗑️ Đã xóa danh sách ảnh và clip đính kèm trước đó." };
           }
           case "hold_for_media": {
+            await updateUnifiedSession(stateRoot, accountId, sender, { holdForMoreMedia: true });
             return {
               handled: true,
-              text: decision.reply_text || "Dạ vâng anh, anh cứ gửi thêm ảnh hoặc video vào đây nhé, em vẫn giữ sẵn kịch bản chờ anh ạ!",
+              text:
+                decision.reply_text ||
+                "Dạ vâng anh, anh cứ gửi tiếp các ảnh hoặc video vào đây nhé, em sẽ tự gom chung vào kịch bản hiện tại chờ anh ạ!",
             };
           }
           case "cancel": {
@@ -921,6 +1151,7 @@ export default {
               stage: "idle",
               draftSummary: "",
               handoff: null,
+              holdForMoreMedia: false,
             });
             return {
               handled: true,
@@ -932,6 +1163,13 @@ export default {
             return { handled: true, text: reply.text };
           }
           case "resend_video": {
+            if (INPUT_CLIP_VERIFY_RE.test(normUserText) && allClips.length > 0) {
+              const fullBadge = await formatStagedClipsBadge(allClips);
+              return {
+                handled: true,
+                text: `✅ Hiện em đang giữ **${allClips.length} video** đầu vào của anh (**${fullBadge}**). Anh nhắn chủ đề hoặc **“Duyệt”** để em xuất bản dựng mới nhé!`,
+              };
+            }
             const reply = await buildResendReply(sender);
             return { handled: true, text: reply.text };
           }
@@ -946,22 +1184,10 @@ export default {
               );
               return { handled: true, text: reply.text };
             }
-            const effectiveClips =
-              turnMedia.clips.length > 0
-                ? turnMedia.clips
-                : localAwaiting.clips?.length
-                ? localAwaiting.clips
-                : allClips;
-            const effectiveImages =
-              turnMedia.images.length > 0
-                ? turnMedia.images
-                : localAwaiting.images?.length
-                ? localAwaiting.images
-                : allImages;
             const mergedAwaiting = {
               ...localAwaiting,
-              clips: effectiveClips,
-              images: effectiveImages,
+              clips: resolveEffectiveClips(),
+              images: resolveEffectiveImages(),
             };
             const reply = await launchApprovedRender(sender, mergedAwaiting);
             return { handled: true, text: reply.text };
@@ -977,22 +1203,10 @@ export default {
               );
               return { handled: true, text: reply.text };
             }
-            const effectiveClips =
-              turnMedia.clips.length > 0
-                ? turnMedia.clips
-                : localAwaiting.clips?.length
-                ? localAwaiting.clips
-                : allClips;
-            const effectiveImages =
-              turnMedia.images.length > 0
-                ? turnMedia.images
-                : localAwaiting.images?.length
-                ? localAwaiting.images
-                : allImages;
             const mergedAwaiting = {
               ...localAwaiting,
-              clips: effectiveClips,
-              images: effectiveImages,
+              clips: resolveEffectiveClips(),
+              images: resolveEffectiveImages(),
             };
             const reply = await launchApprovedRender(sender, mergedAwaiting, editNote);
             return { handled: true, text: reply.text };
@@ -1001,19 +1215,13 @@ export default {
             const editNote = decision.edit_instructions || cleanUserText;
             const basePrompt = localAwaiting?.prompt || unified.topic || "";
             const nextPrompt = basePrompt ? `${basePrompt}. Chỉnh sửa kịch bản theo yêu cầu của anh: ${editNote}` : editNote;
-            const clips =
-              turnMedia.clips.length > 0
-                ? turnMedia.clips
-                : localAwaiting?.clips?.length
-                ? localAwaiting.clips
-                : allClips;
-            const images =
-              turnMedia.images.length > 0
-                ? turnMedia.images
-                : localAwaiting?.images?.length
-                ? localAwaiting.images
-                : allImages;
-            const reply = await buildDraftResponse(sender, nextPrompt, clips, images, localAwaiting?.jobId);
+            const reply = await buildDraftResponse(
+              sender,
+              nextPrompt,
+              resolveEffectiveClips(),
+              resolveEffectiveImages(),
+              localAwaiting?.jobId
+            );
             return { handled: true, text: reply.text };
           }
           case "create_new": {
