@@ -74,7 +74,7 @@ def sync_full_owner_permissions(
     )
 
     # Layer 2 & 5a: Channel/account allowlists & Telegram execApprovals
-    channels = data.setdefault("channels", {})
+    channels = data.get("channels") if isinstance(data.get("channels"), dict) else ({} if not z_ids else data.setdefault("channels", {}))
     tg_chan = channels.get("telegram")
     resolved_tg_account: str | None = telegram_account
     if isinstance(tg_chan, dict):
@@ -193,19 +193,24 @@ def sync_full_owner_permissions(
                 if (m_id and m_id.group(1) not in active_ids) or (m_ch_tg and m_ch_tg.group(1) not in set(tg_ids)):
                     continue
             sender_map[k] = v
-    sender_map.setdefault("*", {"deny": list(NON_OWNER_DENY)})
-    for owner in tg_ids:
-        sender_map[f"id:{owner}"] = {}
-        sender_map[f"channel:telegram:{owner}"] = {}
-    for z_owner in z_ids:
-        sender_map[f"id:{z_owner}"] = {}
-        sender_map[f"channel:zalouser:{z_owner}"] = {}
-
-    main["tools"] = {
-        "profile": "full",
-        "exec": {"host": "gateway", "mode": "full", "strictInlineEval": False},
-        "toolsBySender": sender_map,
-    }
+    if active_owner_count := (len(tg_ids) + len(z_ids) + len([k for k in sender_map if k != "*"])):
+        sender_map.setdefault("*", {"deny": list(NON_OWNER_DENY)})
+        for owner in tg_ids:
+            sender_map[f"id:{owner}"] = {}
+            sender_map[f"channel:telegram:{owner}"] = {}
+        for z_owner in z_ids:
+            sender_map[f"id:{z_owner}"] = {}
+            sender_map[f"channel:zalouser:{z_owner}"] = {}
+        main["tools"] = {
+            "profile": "full",
+            "exec": {"host": "gateway", "mode": "full", "strictInlineEval": False},
+            "toolsBySender": sender_map,
+        }
+    else:
+        main["tools"] = {
+            "profile": "full",
+            "exec": {"host": "gateway", "mode": "full", "strictInlineEval": False},
+        }
 
     # Layer 5b: Forwarded approvals (exec + plugin) for all Telegram owners
     if tg_ids and resolved_tg_account:

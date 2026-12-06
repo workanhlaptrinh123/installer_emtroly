@@ -701,6 +701,73 @@ exit $LASTEXITCODE
             self.assertEqual(tbs["channel:zalouser:84901234567"], {})
             self.assertNotIn("id:111111111", tbs)
             self.assertNotIn("channel:telegram:111111111", tbs)
+            self.assertEqual(cfg["gateway"]["auth"], {"mode": "token", "token": "emtroly"})
+
+    def test_telegramless_instance_updates_model_and_enforces_emtroly_gateway_token(self):
+        with tempfile.TemporaryDirectory(prefix="emtroly-manage-notg-") as temporary:
+            temp = Path(temporary)
+            home = temp / "home"
+            local_app = temp / "local"
+            oc, em_codex = self._create_fixture_instance(home, local_app)
+
+            # Convert fixture into a Telegram-less OpenClaw instance
+            (oc / "telegram.token").unlink()
+            notg_cfg = json.loads((oc / "openclaw.json").read_text(encoding="utf-8"))
+            notg_cfg.pop("channels", None)
+            notg_cfg.pop("bindings", None)
+            notg_cfg.pop("approvals", None)
+            notg_cfg.pop("commands", None)
+            notg_cfg["gateway"] = {"mode": "local", "bind": "loopback", "port": 19789, "auth": {"mode": "token", "token": "emtroly"}}
+            (oc / "openclaw.json").write_text(json.dumps(notg_cfg, indent=2), encoding="utf-8")
+
+            staged_manage = temp / "manage-instance.ps1"
+            staged_manage.write_text(MANAGE.read_text(encoding="utf-8-sig"), encoding="utf-8-sig")
+            req_file = temp / "req.json"
+            status_file = temp / "status.txt"
+            req_file.write_text(
+                json.dumps(
+                    {
+                        "action": "update-config",
+                        "assistant_name": "Em Trợ Lý Local",
+                        "base_url": "https://codex.anhlaptrinh.vn/v1",
+                        "model": "gpt-6.2-astra",
+                        "owner_ids": "",
+                        "group_id": "",
+                        "gateway_port": "19789",
+                        "audience": "Cá nhân",
+                        "addressing": "anh - em",
+                        "style": "Rõ ràng",
+                        "telegram_token": "",
+                        "ai_api_key": "",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            env = {**os.environ, "USERPROFILE": str(home), "LOCALAPPDATA": str(local_app)}
+            res = subprocess.run(
+                [
+                    SHELL, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                    "-File", str(staged_manage),
+                    "-RunManageWorker",
+                    "-WorkerRequestFile", str(req_file),
+                    "-WorkerPayloadRoot", str(ROOT),
+                    "-WorkerLogFile", str(status_file),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            status_text = status_file.read_text(encoding="utf-8") if status_file.exists() else ""
+            self.assertEqual(res.returncode, 0, status_text + res.stdout + res.stderr)
+            self.assertIn("Hoàn tất:", status_text)
+
+            updated_cfg = json.loads((oc / "openclaw.json").read_text(encoding="utf-8"))
+            self.assertEqual(updated_cfg["gateway"]["auth"], {"mode": "token", "token": "emtroly"})
+            self.assertEqual(updated_cfg["agents"]["entries"]["main"]["name"], "Em Trợ Lý Local")
+            self.assertEqual(updated_cfg["agents"]["defaults"]["model"]["primary"], "customer/gpt-6.2-astra")
+            self.assertNotIn("telegram", updated_cfg.get("channels", {}))
+            self.assertFalse((oc / "telegram.token").exists())
 
 
 if __name__ == "__main__":

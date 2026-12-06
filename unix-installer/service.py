@@ -72,7 +72,7 @@ def _json(node, entry, env, arguments):
         raise RuntimeError("Gateway returned invalid status") from None
 
 
-def install_and_verify(node, entry, env, port, wait_seconds=90, enable_zalo=True, force_reinstall=False):
+def install_and_verify(node, entry, env, port, wait_seconds=90, enable_zalo=True, force_reinstall=False, has_telegram=True):
     if platform.system() == "Linux" and isinstance(env, dict):
         _populate_linux_user_bus_env(env)
         ensure_linux_linger()
@@ -87,7 +87,10 @@ def install_and_verify(node, entry, env, port, wait_seconds=90, enable_zalo=True
         try:
             health = _json(node, entry, env, ["gateway", "health", "--json"])
             loaded = set(health.get("plugins", {}).get("loaded") or [])
-            required_plugins = {"zalouser", "telegram-zalo-owner-login"} if enable_zalo else set()
+            if enable_zalo:
+                required_plugins = {"zalouser", "telegram-zalo-owner-login"} if has_telegram else {"zalouser"}
+            else:
+                required_plugins = set()
             if health.get("ok") is True and required_plugins.issubset(loaded):
                 break
         except RuntimeError:
@@ -95,7 +98,7 @@ def install_and_verify(node, entry, env, port, wait_seconds=90, enable_zalo=True
         if time.monotonic() >= deadline:
             raise RuntimeError("Gateway or required plugins did not become healthy")
         time.sleep(2)
-    if not enable_zalo:
+    if not enable_zalo or not has_telegram:
         return health
     inspection = _json(node, entry, env, ["plugins", "inspect", "telegram-zalo-owner-login", "--runtime", "--json"])
     plugin = inspection.get("plugin", {})

@@ -130,18 +130,31 @@ def validate(settings):
     assistant_name = text("assistant_name")
     if not assistant_name:
         raise ValueError("missing-assistant-name")
-    owners = text("owner_ids")
-    if not re.fullmatch(r"[1-9][0-9]*(,[1-9][0-9]*)*", owners):
-        raise ValueError("invalid-owners")
-    owners = owners.split(",")
-    if len(owners) != len(set(owners)):
-        raise ValueError("duplicate-owners")
+    telegram = text("telegram_token")
+    owners_raw = text("owner_ids")
+    if telegram:
+        if not re.fullmatch(r"[0-9]{5,}:[A-Za-z0-9_-]{20,}", telegram):
+            raise ValueError("invalid-telegram-token")
+        if not re.fullmatch(r"[1-9][0-9]*(,[1-9][0-9]*)*", owners_raw):
+            raise ValueError("invalid-owners")
+        owners = owners_raw.split(",")
+        if len(owners) != len(set(owners)):
+            raise ValueError("duplicate-owners")
+    else:
+        if owners_raw:
+            if not re.fullmatch(r"[1-9][0-9]*(,[1-9][0-9]*)*", owners_raw):
+                raise ValueError("invalid-owners")
+            owners = owners_raw.split(",")
+            if len(owners) != len(set(owners)):
+                raise ValueError("duplicate-owners")
+        else:
+            owners = []
     group = text("group_id")
     if group and not re.fullmatch(r"-[1-9][0-9]*(,-[1-9][0-9]*)*", group):
         raise ValueError("invalid-group")
-    telegram = text("telegram_token")
-    if not re.fullmatch(r"[0-9]{5,}:[A-Za-z0-9_-]{20,}", telegram):
-        raise ValueError("invalid-telegram-token")
+    raw_gw_token = text("gateway_token")
+    if raw_gw_token and raw_gw_token != "emtroly":
+        raise ValueError("invalid-gateway-token")
     api_key = text("ai_api_key")
     if not api_key:
         raise ValueError("missing-api-key")
@@ -167,15 +180,19 @@ def validate(settings):
     configure_zalo = settings.get("configure_zalo", True) is not False
     qr_owner = text("qr_owner_id")
     if configure_zalo:
-        if not qr_owner and settings.get("configure_zalo") is True:
-            qr_owner = owners[0]
-        if qr_owner not in owners:
-            raise ValueError("invalid-qr-owner")
+        if telegram:
+            if not qr_owner and settings.get("configure_zalo") is True:
+                qr_owner = owners[0]
+            if qr_owner not in owners:
+                raise ValueError("invalid-qr-owner")
+        elif qr_owner:
+            if not re.fullmatch(r"[1-9][0-9]*", qr_owner) or (owners and qr_owner not in owners):
+                raise ValueError("invalid-qr-owner")
     return {
         "member": member, "assistant_name": assistant_name, "owner_ids": owners,
-        "group_id": group, "telegram_token": telegram, "ai_api_key": api_key,
+        "group_id": group, "telegram_token": telegram, "gateway_token": "emtroly", "ai_api_key": api_key,
         "model": model, "base_url": base_url.rstrip("/"), "gateway_port": int(raw_port),
-        "qr_owner_id": qr_owner if configure_zalo else "", "configure_zalo": configure_zalo,
+        "qr_owner_id": qr_owner if (configure_zalo and telegram) else "", "configure_zalo": configure_zalo,
         "skip_editor": bool(settings.get("skip_editor", False)),
         "audience": text("audience"),
         "addressing": text("addressing"), "style": text("style"),

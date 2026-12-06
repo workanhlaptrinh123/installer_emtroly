@@ -173,7 +173,8 @@ function Get-EmTroLyInstalledState {
     if ($cfg.gateway -and $cfg.gateway.port) {
       $gatewayPort = [string]$cfg.gateway.port
     }
-    if ($cfg.plugins -and $cfg.plugins.entries -and $cfg.plugins.entries.zalouser -and $cfg.plugins.entries.zalouser.enabled -eq $true) {
+    if (($cfg.plugins -and $cfg.plugins.entries -and $cfg.plugins.entries.zalouser -and $cfg.plugins.entries.zalouser.enabled -eq $true) -or
+        ($cfg.channels -and $cfg.channels.zalouser -and $cfg.channels.zalouser.enabled -eq $true)) {
       $inlineZaloEnabled = $true
     }
     if ($cfg.channels -and $cfg.channels.telegram) {
@@ -988,14 +989,21 @@ function Invoke-ManageWorkerMain {
         throw 'invalid-base-url'
       }
       if ($model -notin @('gpt-6.2-sol', 'GPT-6.1-terra', 'gpt-6.2-astra')) { throw 'invalid-model' }
-      if ($ownerIdsRaw -notmatch '^[1-9][0-9]*(,[1-9][0-9]*)*$') { throw 'invalid-owners' }
-      $owners = @($ownerIdsRaw -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
       if (-not [string]::IsNullOrWhiteSpace($groupId) -and $groupId -notmatch '^-[1-9][0-9]*(,-[1-9][0-9]*)*$') { throw 'invalid-group' }
       $port = 0
       if (-not [int]::TryParse($portRaw, [ref]$port) -or ($port -ne 0 -and ($port -lt 1024 -or $port -gt 65000))) { throw 'invalid-port' }
 
       $tokenPath = Join-Path $root 'telegram.token'
       $secretPath = Join-Path $root 'member-provider.secret'
+      $hasExistingTokenFile = (Test-Path -LiteralPath $tokenPath -PathType Leaf) -and ((Get-Item -LiteralPath $tokenPath).Length -gt 5)
+      $hasTelegramActive = (-not [string]::IsNullOrWhiteSpace($newToken)) -or $hasExistingTokenFile
+
+      if ($hasTelegramActive) {
+        if ($ownerIdsRaw -notmatch '^[1-9][0-9]*(,[1-9][0-9]*)*$') { throw 'invalid-owners' }
+      } elseif (-not [string]::IsNullOrWhiteSpace($ownerIdsRaw) -and $ownerIdsRaw -notmatch '^[1-9][0-9]*(,[1-9][0-9]*)*$') {
+        throw 'invalid-owners'
+      }
+      $owners = @($ownerIdsRaw -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 
       if (-not [string]::IsNullOrWhiteSpace($newToken)) {
         if ($newToken -notmatch '^[0-9]{5,}:[A-Za-z0-9_-]{20,}$') { throw 'invalid-telegram-token' }
@@ -1004,8 +1012,6 @@ function Invoke-ManageWorkerMain {
           $tgCheck = Invoke-RestMethod -UseBasicParsing -Method Get -Uri ("https://api.telegram.org/bot$newToken/getMe") -TimeoutSec 45 -MaximumRedirection 0
         } catch { throw 'telegram-unavailable' }
         if (-not $tgCheck.ok -or -not $tgCheck.result.is_bot) { throw 'telegram-invalid-bot' }
-      } elseif (-not (Test-Path -LiteralPath $tokenPath -PathType Leaf)) {
-        throw 'invalid-telegram-token'
       }
 
       $activeApiKey = $newApiKey
@@ -1045,7 +1051,7 @@ cfg_path = Path(sys.argv[1])
 assistant_name = sys.argv[2]
 base_url = sys.argv[3]
 model = sys.argv[4]
-owners = [x.strip() for x in sys.argv[5].split(",") if x.strip()]
+owners = [] if sys.argv[5] == "__NONE__" else [x.strip() for x in sys.argv[5].split(",") if x.strip()]
 group_raw = "" if sys.argv[6] == "__NONE__" else sys.argv[6].strip()
 group_ids = []
 if group_raw:
@@ -1055,6 +1061,8 @@ if group_raw:
         if g_clean and _re.fullmatch(r"-[1-9][0-9]*", g_clean) and g_clean not in group_ids:
             group_ids.append(g_clean)
 port = int(sys.argv[7])
+has_telegram = (sys.argv[8] == "1")
+token_file_path = sys.argv[9]
 
 data = json.loads(cfg_path.read_text(encoding="utf-8"))
 agents = data.setdefault("agents", {})
@@ -1071,65 +1079,94 @@ cust["models"] = [{"id": model, "name": model}]
 if "openai" in providers and isinstance(providers["openai"], dict):
     providers["openai"]["baseUrl"] = base_url
 
+gw = data.setdefault("gateway", {})
+gw.setdefault("mode", "local")
+gw.setdefault("bind", "loopback")
+gw["auth"] = {"mode": "token", "token": "emtroly"}
 if port >= 1024:
-    data.setdefault("gateway", {})["port"] = port
+    gw["port"] = port
 
-tg = data.setdefault("channels", {}).setdefault("telegram", {})
-account_name = tg.get("defaultAccount") or "emtroly"
-accounts = tg.setdefault("accounts", {})
-if account_name not in accounts or not isinstance(accounts[account_name], dict):
-    first_keys = list(accounts.keys())
-    if first_keys:
-        account_name = first_keys[0]
-    else:
-        accounts[account_name] = {"enabled": True}
+account_name = "emtroly"
+if has_telegram:
+    tg = data.setdefault("channels", {}).setdefault("telegram", {})
+    tg["enabled"] = True
+    tg.setdefault("dmPolicy", "allowlist")
+    tg.setdefault("groupPolicy", "allowlist")
+    tg.setdefault("commands", {"native": True, "nativeSkills": False})
+    account_name = tg.get("defaultAccount") or "emtroly"
+    tg["defaultAccount"] = account_name
+    accounts = tg.setdefault("accounts", {})
+    if account_name not in accounts or not isinstance(accounts[account_name], dict):
+        first_keys = list(accounts.keys())
+        if first_keys:
+            account_name = first_keys[0]
+            tg["defaultAccount"] = account_name
+        else:
+            accounts[account_name] = {"enabled": True, "tokenFile": token_file_path, "dmPolicy": "allowlist"}
 
-acc = accounts[account_name]
-tg["allowFrom"] = list(owners)
-acc["allowFrom"] = list(owners)
-tg.setdefault("execApprovals", {})["approvers"] = list(owners)
-acc.setdefault("execApprovals", {})["approvers"] = list(owners)
+    acc = accounts[account_name]
+    acc["enabled"] = True
+    if not acc.get("tokenFile") and not acc.get("botToken"):
+        acc["tokenFile"] = token_file_path
+    acc.setdefault("dmPolicy", "allowlist")
+    tg["allowFrom"] = list(owners)
+    acc["allowFrom"] = list(owners)
+    tg.setdefault("execApprovals", {"enabled": "auto", "target": "dm"})["approvers"] = list(owners)
+    acc.setdefault("execApprovals", {"enabled": "auto", "target": "dm"})["approvers"] = list(owners)
 
-acc["groupPolicy"] = "allowlist"
-acc.setdefault("groupAllowFrom", ["*"])
-if group_ids:
-    acc["groups"] = {
-        gid: {
-            "groupPolicy": "allowlist",
-            "requireMention": False,
-            "tools": {"allow": ["*"]},
-            "toolsBySender": {"*": {"alsoAllow": ["exec", "process"]}},
+    acc["groupPolicy"] = "allowlist"
+    acc.setdefault("groupAllowFrom", ["*"])
+    if group_ids:
+        acc["groups"] = {
+            gid: {
+                "groupPolicy": "allowlist",
+                "requireMention": False,
+                "tools": {"allow": ["*"]},
+                "toolsBySender": {"*": {"alsoAllow": ["exec", "process"]}},
+            }
+            for gid in group_ids
         }
-        for gid in group_ids
-    }
-else:
-    acc["groups"] = {}
+    else:
+        acc["groups"] = {}
 
-existing_non_tg_owners = [
-    x for x in data.get("commands", {}).get("ownerAllowFrom", [])
-    if isinstance(x, str) and x != "*" and not x.startswith("telegram:") and not x.isdigit()
-]
-data.setdefault("commands", {})["ownerAllowFrom"] = [f"telegram:{o}" for o in owners] + existing_non_tg_owners
-for kind in ("exec", "plugin"):
-    pol = data.setdefault("approvals", {}).setdefault(kind, {})
-    pol["enabled"] = True
-    pol["mode"] = "targets"
-    pol["agentFilter"] = ["main"]
-    non_tg = [
-        t for t in pol.get("targets", [])
-        if isinstance(t, dict) and t.get("channel") != "telegram"
+    bindings = data.setdefault("bindings", [])
+    if not any(
+        isinstance(b, dict)
+        and b.get("agentId") == "main"
+        and isinstance(b.get("match"), dict)
+        and b["match"].get("channel") == "telegram"
+        and b["match"].get("accountId") == account_name
+        for b in bindings
+    ):
+        bindings.append({"agentId": "main", "match": {"channel": "telegram", "accountId": account_name}})
+
+    existing_non_tg_owners = [
+        x for x in data.get("commands", {}).get("ownerAllowFrom", [])
+        if isinstance(x, str) and x != "*" and not x.startswith("telegram:") and not x.isdigit()
     ]
-    tg_targets = [{"channel": "telegram", "accountId": account_name, "to": o} for o in owners]
-    pol["targets"] = non_tg + tg_targets
+    data.setdefault("commands", {})["ownerAllowFrom"] = [f"telegram:{o}" for o in owners] + existing_non_tg_owners
+    for kind in ("exec", "plugin"):
+        pol = data.setdefault("approvals", {}).setdefault(kind, {})
+        pol["enabled"] = True
+        pol["mode"] = "targets"
+        pol["agentFilter"] = ["main"]
+        non_tg = [
+            t for t in pol.get("targets", [])
+            if isinstance(t, dict) and t.get("channel") != "telegram"
+        ]
+        tg_targets = [{"channel": "telegram", "accountId": account_name, "to": o} for o in owners]
+        pol["targets"] = non_tg + tg_targets
 
 cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 print(account_name)
 '@
       [IO.File]::WriteAllText($pyScript, $pyCode, $utf8NoBom)
+      $ownersArg = if ($owners.Count -eq 0) { '__NONE__' } else { ($owners -join ',') }
       $groupArg = if ([string]::IsNullOrWhiteSpace($groupId)) { '__NONE__' } else { $groupId }
+      $hasTgArg = if ($hasTelegramActive) { '1' } else { '0' }
       $pyExeManage = Resolve-EmTroLyPythonExe
       try {
-        $accountOut = (& $pyExeManage $pyScript $configPath $assistantName $baseUrl $resolvedModel ($owners -join ',') $groupArg ([string]$port) | Out-String).Trim()
+        $accountOut = (& $pyExeManage $pyScript $configPath $assistantName $baseUrl $resolvedModel $ownersArg $groupArg ([string]$port) $hasTgArg $tokenPath | Out-String).Trim()
         if ($LASTEXITCODE -ne 0) { throw 'config-patch-failed' }
       } finally {
         Remove-Item -LiteralPath $pyScript -Force -ErrorAction SilentlyContinue
@@ -1152,16 +1189,22 @@ print(account_name)
       Remove-Item Env:OPENCLAW_BIN -ErrorAction SilentlyContinue
       if ($instance -and $instance.profile) { $env:OPENCLAW_PROFILE = [string]$instance.profile }
 
+      if (-not [string]::IsNullOrWhiteSpace($newToken)) {
+        [IO.File]::WriteAllText($tokenPath, "$newToken`n", $utf8NoBom)
+        Protect-EmTroLySecretFile $tokenPath
+      }
+
       $ensurePy = Join-Path $PayloadDir 'native\skills\tao-tro-ly-openclaw-windows-macos-linux\scripts\ensure_default_telegram_owner.py'
       $finalizePy = Join-Path $PayloadDir 'native\finalize_permissions.py'
-      if (Test-Path -LiteralPath $ensurePy -PathType Leaf) {
+      if ($hasTelegramActive -and $owners.Count -gt 0 -and (Test-Path -LiteralPath $ensurePy -PathType Leaf)) {
         $ownerArgs = @($ensurePy, '--openclaw-root', $root, '--account-id', $accountName, '--agent-id', 'main', '--apply', '--backup-dir', (Join-Path $backupDir 'owner'))
         foreach ($o in $owners) { $ownerArgs += @('--owner-id', $o) }
         $ownerRes = Invoke-EmTroLyNativeQuiet -FilePath $pyExeManage -ArgumentList $ownerArgs -TimeoutSeconds 120
         if ($ownerRes.ExitCode -ne 0) { throw 'owner-sync-failed' }
       }
       if (Test-Path -LiteralPath $finalizePy -PathType Leaf) {
-        $finRes = Invoke-EmTroLyNativeQuiet -FilePath $pyExeManage -ArgumentList @($finalizePy, '--config', $configPath, '--owners', ($owners -join ',')) -TimeoutSeconds 120
+        $finArgs = if ($owners.Count -gt 0) { @($finalizePy, '--config', $configPath, '--owners', ($owners -join ',')) } else { @($finalizePy, '--config', $configPath) }
+        $finRes = Invoke-EmTroLyNativeQuiet -FilePath $pyExeManage -ArgumentList $finArgs -TimeoutSeconds 120
         if ($finRes.ExitCode -ne 0) { throw 'permission-sync-failed' }
       }
 
@@ -1183,13 +1226,15 @@ print(account_name)
         $appGetRes = Invoke-EmTroLyNativeQuiet -FilePath $nodeUpdateExe -ArgumentList @($cliEntry, 'approvals', 'get', '--json') -TimeoutSeconds 90
         $approvalState = ($appGetRes.Stdout | Out-String) | ConvertFrom-Json
         $updatedCfg = ([IO.File]::ReadAllText($configPath, [System.Text.Encoding]::UTF8)).TrimStart([char]0xFEFF) | ConvertFrom-Json
-        $checkSettings = [pscustomobject]@{ member = $accountName; owner_ids = ($owners -join ',') }
+        $checkSettings = [pscustomobject]@{
+          member         = $accountName
+          owner_ids      = ($owners -join ',')
+          telegram_token = $(if ($hasTelegramActive) { 'configured' } else { '' })
+        }
         Test-MemberInstallerPermissions -Settings $checkSettings -Config $updatedCfg -ApprovalState $approvalState
       }
 
       if (-not [string]::IsNullOrWhiteSpace($newToken)) {
-        [IO.File]::WriteAllText($tokenPath, "$newToken`n", $utf8NoBom)
-        Protect-EmTroLySecretFile $tokenPath
         if (Test-Path -LiteralPath (Join-Path $root 'workspace\skills\telegram-zalo-owner-login\SKILL.md') -PathType Leaf) {
           try { Sync-EmTroLyTelegramMenu -Token $newToken } catch { }
         }
@@ -1247,10 +1292,14 @@ requires_openai_auth = true
     if ($action -eq 'install-zalo') {
       $state = Get-EmTroLyInstalledState
       $owners = @($state.OwnerIds -split ',' | Where-Object { $_ -match '^[1-9][0-9]*$' })
-      if ($owners.Count -eq 0) { throw 'invalid-owners' }
       $qrOwner = ([string]$req.qr_owner_id).Trim()
-      if ([string]::IsNullOrWhiteSpace($qrOwner)) { $qrOwner = $owners[0] }
-      if ($qrOwner -notin $owners) { throw 'invalid-qr-owner' }
+      if ($state.HasTelegramToken) {
+        if ($owners.Count -eq 0) { throw 'invalid-owners' }
+        if ([string]::IsNullOrWhiteSpace($qrOwner)) { $qrOwner = $owners[0] }
+        if ($qrOwner -notin $owners) { throw 'invalid-qr-owner' }
+      } else {
+        $qrOwner = ''
+      }
 
       $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
       if (-not (Test-Path -LiteralPath $psExe -PathType Leaf)) { $psExe = Join-Path $PSHOME 'pwsh' }
@@ -1280,11 +1329,15 @@ requires_openai_auth = true
       $zaloOnboard = Join-Path $PayloadDir 'zalo\onboard-zalouser-windows.ps1'
       $zaloConfigure = Join-Path $PayloadDir 'zalo\configure-zalo.py'
       $zaloQr = Join-Path $root 'workspace\skills\openclaw-zalo-qr-login\scripts\send_zalo_qr_to_telegram_owner.mjs'
-      $zaloRes = Invoke-SafeSubProcess -FilePath $psExe -ArgumentList @(
+      $zaloArgs = @(
         '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $zaloOnboard,
-        '-Root', $root, '-TelegramAccount', $state.AccountName, '-OwnerId', $qrOwner,
+        '-Root', $root, '-TelegramAccount', $state.AccountName,
         '-ConfigureScript', $zaloConfigure, '-QrScript', $zaloQr, '-Quick'
-      ) -TimeoutSeconds 300
+      )
+      if (-not [string]::IsNullOrWhiteSpace($qrOwner)) {
+        $zaloArgs += @('-OwnerId', $qrOwner)
+      }
+      $zaloRes = Invoke-SafeSubProcess -FilePath $psExe -ArgumentList $zaloArgs -TimeoutSeconds 300
       if ($zaloRes.ExitCode -ne 0) { throw 'zalo-plugin-not-loaded' }
 
       $tokenFile = Join-Path $root 'telegram.token'

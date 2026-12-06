@@ -69,6 +69,40 @@ class SettingsTests(unittest.TestCase):
             settings.validate(data)
         self.assertNotIn("invalid secret token", str(error.exception))
 
+    def test_optional_empty_telegram_and_fixed_emtroly_gateway_token(self):
+        data = sample()
+        data["telegram_token"] = ""
+        data["owner_ids"] = ""
+        data["group_id"] = ""
+        data["qr_owner_id"] = ""
+        data["configure_zalo"] = True
+        normalized = settings.normalize(data)
+        validated = settings.validate(normalized)
+        self.assertEqual(validated["telegram_token"], "")
+        self.assertEqual(validated["owner_ids"], [])
+        self.assertEqual(validated["qr_owner_id"], "")
+        self.assertEqual(validated["gateway_token"], "emtroly")
+
+        cfg_root = Path(tempfile.gettempdir()).resolve() / "emtroly-no-tg-test"
+        cfg = configuration.create_config(validated, cfg_root, 19789)
+        self.assertEqual(cfg["gateway"]["auth"], {"mode": "token", "token": "emtroly"})
+        self.assertNotIn("channels", cfg)
+        self.assertNotIn("bindings", cfg)
+        self.assertNotIn("approvals", cfg)
+        self.assertNotIn("toolsBySender", cfg["agents"]["entries"]["main"]["tools"])
+
+        # Providing Telegram token without owner_ids is still rejected
+        missing_owners = sample()
+        missing_owners["owner_ids"] = ""
+        with self.assertRaisesRegex(ValueError, "invalid-owners"):
+            settings.validate(missing_owners)
+
+        # Overriding gateway_token away from emtroly is rejected
+        bad_gw_tok = sample()
+        bad_gw_tok["gateway_token"] = "not-emtroly"
+        with self.assertRaisesRegex(ValueError, "invalid-gateway-token"):
+            settings.validate(bad_gw_tok)
+
 
 if __name__ == "__main__":
     unittest.main()

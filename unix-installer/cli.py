@@ -31,6 +31,7 @@ ERROR_MESSAGES = {
     "invalid-model": "Model không được hỗ trợ.",
     "invalid-base-url": "Provider URL phải là HTTPS và không chứa thông tin đăng nhập.",
     "invalid-port": "Port phải là 0 hoặc nằm trong khoảng 1024–65000.",
+    "invalid-gateway-token": "Gateway Token mặc định phải là emtroly.",
     "full-access-consent-required": "Chưa đồng ý Full Exec; không cài trợ lý.",
 }
 
@@ -72,20 +73,21 @@ def prompt(label, default=""):
 def collect():
     os_title = "macOS" if platform.system() == "Darwin" else "Linux / Ubuntu"
     print(f"\nCài Em Trợ Lý trọn gói cho {os_title} (Ưu tiên cài Codex CLI & tự sửa lỗi)")
-    print("Cần Internet và một bot Telegram riêng. Không cần quét QR trong lúc cài.")
+    print("Cần Internet. Telegram là tùy chọn (nhấn Enter để bỏ qua). Gateway Token mặc định: emtroly.")
     values = {
         "member": prompt("Tên instance", "member01"),
         "assistant_name": prompt("Tên trợ lý", "Trợ lý"),
-        "owner_ids": prompt("Telegram owner ID (bắt buộc, cách nhau bằng dấu phẩy)", DEFAULT_OWNERS),
+        "owner_ids": prompt("Telegram owner ID (tùy chọn — Enter để bỏ qua, cách nhau bằng dấu phẩy)", DEFAULT_OWNERS),
     }
-    values["owner_ids"] = ",".join(owner.strip() for owner in values["owner_ids"].split(","))
-    first_owner = values["owner_ids"].split(",", 1)[0].strip()
+    values["owner_ids"] = ",".join(owner.strip() for owner in values["owner_ids"].split(",") if owner.strip())
+    first_owner = values["owner_ids"].split(",", 1)[0].strip() if values["owner_ids"] else ""
     group_id = prompt("Telegram group IDs (tùy chọn, số âm, cách bởi dấu phẩy — không cần tag/mention; Enter để bỏ qua)")
     print("Token và API key sẽ hiện trên màn hình khi nhập; không chia sẻ màn hình hoặc ảnh chụp.")
     values.update({
         "qr_owner_id": first_owner,
         "group_id": group_id,
-        "telegram_token": prompt("Telegram bot token"),
+        "telegram_token": prompt("Telegram bot token (tùy chọn — Enter để bỏ qua)"),
+        "gateway_token": "emtroly",
         "base_url": DEFAULT_BASE_URL,
         "ai_api_key": prompt("Provider API key"),
         "model": "gpt-6.2-sol",
@@ -96,7 +98,7 @@ def collect():
     })
     if prompt("Tùy chỉnh nâng cao? [y/N]", "N").lower() == "y":
         values.update({
-            "qr_owner_id": prompt("Owner ID nhận QR", first_owner),
+            "qr_owner_id": prompt("Owner ID nhận QR (tùy chọn)", first_owner),
             "base_url": prompt("Provider URL", DEFAULT_BASE_URL),
             "model": prompt("Model", values["model"]),
             "gateway_port": prompt("Gateway port (0 = tự động)", "0"),
@@ -104,13 +106,14 @@ def collect():
             "addressing": prompt("Cách xưng hô (có thể bỏ trống)"),
             "style": prompt("Phong cách trả lời (có thể bỏ trống)"),
         })
-    print(f"\nCấu hình áp dụng: instance={values['member']}, provider={values['base_url']}, model={values['model']}")
-    print("Các Telegram ID sẽ được cấp Full Exec: " + values["owner_ids"])
-    if values.get("group_id", "").strip():
-        print("Các nhóm Telegram được cấp Full Exec cho thành viên trong nhóm: " + values["group_id"])
-    print("Các ID/nhóm này có thể chạy lệnh và truy cập tệp của user này, kể cả người không phải là bạn.")
-    print("Chỉ tiếp tục nếu bạn tin tưởng TẤT CẢ các ID; nhấn Ctrl+C và chạy lại để thay đổi.")
-    values["accept_full_access"] = prompt("Nhập DONGY để cấp quyền cho các ID trên và bắt đầu") == "DONGY"
+    print(f"\nCấu hình áp dụng: instance={values['member']}, provider={values['base_url']}, model={values['model']}, gateway_token=emtroly")
+    if values["telegram_token"]:
+        print("Các Telegram ID sẽ được cấp Full Exec: " + values["owner_ids"])
+        if values.get("group_id", "").strip():
+            print("Các nhóm Telegram được cấp Full Exec cho thành viên trong nhóm: " + values["group_id"])
+    else:
+        print("Chế độ cài nhanh không gắn Telegram (truy cập qua OpenClaw Dashboard Web với Gateway Token: emtroly).")
+    values["accept_full_access"] = prompt("Nhập DONGY để xác nhận cấp quyền Full Exec và bắt đầu") == "DONGY"
     return settings.normalize(values)
 
 

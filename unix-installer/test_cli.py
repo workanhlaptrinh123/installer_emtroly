@@ -126,6 +126,19 @@ class TerminalInstallerTests(unittest.TestCase):
         self.assertEqual(execute.call_args.args[0], str(target))
         self.assertTrue(execute.call_args.args[2]["PATH"].startswith(str(target.parent) + cli.os.pathsep))
 
+    def test_collect_allows_skipping_telegram_and_defaults_gateway_token_to_emtroly(self):
+        inputs = iter(["", "", "", "", "", "test-only-key", "", "DONGY"])
+        output = io.StringIO()
+        with patch("builtins.input", side_effect=lambda _: next(inputs)), redirect_stdout(output):
+            values = cli.collect()
+        self.assertEqual(values["telegram_token"], "")
+        self.assertEqual(values["owner_ids"], "")
+        self.assertEqual(values["gateway_token"], "emtroly")
+        validated = cli.settings.validate(values)
+        self.assertEqual(validated["gateway_token"], "emtroly")
+        self.assertEqual(validated["owner_ids"], [])
+        self.assertIn("gateway_token=emtroly", output.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

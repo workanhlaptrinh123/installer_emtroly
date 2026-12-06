@@ -126,8 +126,9 @@ def install(values, source, progress=lambda message: None, *, _notify_telegram: 
     check_disk_space(home)
     if platform.system() == "Linux" and not oc_ver_existing:
         service.check_linux_user_service()
-    progress("Đang kiểm tra Telegram và nhà cung cấp AI...")
-    if not oc_ver_existing:
+    has_telegram = bool(values_checked.get("telegram_token"))
+    progress("Đang kiểm tra Telegram và nhà cung cấp AI..." if has_telegram else "Đang kiểm tra nhà cung cấp AI (Telegram tùy chọn: bỏ qua)...")
+    if not oc_ver_existing and has_telegram:
         telegram.verify_bot(values_checked["telegram_token"])
     values = dict(values)
     values["model"] = provider.verify(values_checked["base_url"], values_checked["ai_api_key"], values_checked["model"])
@@ -290,9 +291,12 @@ def install(values, source, progress=lambda message: None, *, _notify_telegram: 
         def _start_and_verify_gateway():
             progress("Đang khởi động và kiểm tra Gateway...")
             if enable_zalo:
-                service.install_and_verify(node, entry, env, port)
-                progress("Đang đăng ký lệnh Telegram...")
-                telegram.ensure_menu(values_checked["telegram_token"])
+                if has_telegram:
+                    service.install_and_verify(node, entry, env, port)
+                    progress("Đang đăng ký lệnh Telegram...")
+                    telegram.ensure_menu(values_checked["telegram_token"])
+                else:
+                    service.install_and_verify(node, entry, env, port, enable_zalo=True, has_telegram=False)
             else:
                 service.install_and_verify(node, entry, env, port, enable_zalo=False)
             helper_path = source / "native/install_unix_cli.py"
@@ -505,11 +509,19 @@ def upgrade_openclaw_runtime(root: Path, home: Path, source: Path, progress=lamb
     port = 19789
     tg_account = "emtroly"
     cfg = {}
+    has_tg_upgrade = False
     if cfg_path.is_file():
         try:
             cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-            port = int(cfg.get("gateway", {}).get("port") or 19789)
+            gw_obj = cfg.setdefault("gateway", {})
+            gw_obj.setdefault("mode", "local")
+            gw_obj.setdefault("bind", "loopback")
+            if gw_obj.get("auth") != {"mode": "token", "token": "emtroly"}:
+                gw_obj["auth"] = {"mode": "token", "token": "emtroly"}
+                cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            port = int(gw_obj.get("port") or 19789)
             tg_block = cfg.get("channels", {}).get("telegram", {})
+            has_tg_upgrade = bool(isinstance(tg_block, dict) and tg_block and tg_block.get("enabled") is not False)
             if tg_block.get("defaultAccount"):
                 tg_account = str(tg_block["defaultAccount"])
             elif isinstance(tg_block.get("accounts"), dict) and tg_block["accounts"]:
@@ -519,6 +531,7 @@ def upgrade_openclaw_runtime(root: Path, home: Path, source: Path, progress=lamb
     enable_zalo = (
         (root / "workspace/skills/telegram-zalo-owner-login/SKILL.md").is_file()
         or bool(cfg.get("plugins", {}).get("entries", {}).get("zalouser", {}).get("enabled"))
+        or bool(cfg.get("channels", {}).get("zalouser", {}).get("enabled"))
     )
 
     if (source / "modules").is_dir() and (source / "profiles").is_dir() and (source / "native" / "skills").is_dir():
@@ -542,7 +555,7 @@ def upgrade_openclaw_runtime(root: Path, home: Path, source: Path, progress=lamb
             if z_plugin.get("enabled") is not True:
                 runtime._run([node, entry, "plugins", "enable", "zalouser"], env, 120, "Zalo plugin activation")
             qr_script = root / "workspace/skills/telegram-zalo-owner-login/scripts/deploy-native.py"
-            if qr_script.is_file():
+            if has_tg_upgrade and qr_script.is_file():
                 runtime._run(python_command(qr_script, "--root", root, "--home", home, "--node", node,
                                             "--cli-entry", entry, "--telegram-account", tg_account,
                                             "--zalo-account", "default", "--agent", "main", "--ensure"),
@@ -567,7 +580,10 @@ def upgrade_openclaw_runtime(root: Path, home: Path, source: Path, progress=lamb
         except Exception:
             pass
 
-    service.install_and_verify(node, entry, env, port, enable_zalo=enable_zalo, force_reinstall=True)
+    if has_tg_upgrade:
+        service.install_and_verify(node, entry, env, port, enable_zalo=enable_zalo, force_reinstall=True)
+    else:
+        service.install_and_verify(node, entry, env, port, enable_zalo=enable_zalo, force_reinstall=True, has_telegram=False)
     if _notify_telegram:
         telegram.send_owner_install_notice(
             target_type="emtroly",

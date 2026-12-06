@@ -45,6 +45,18 @@ class ServiceTests(unittest.TestCase):
         with patch.object(service, "_run", return_value="{}"), self.assertRaises(RuntimeError):
             service.install_and_verify("node", "cli", {}, 18789, wait_seconds=0)
 
+    def test_gateway_success_without_telegram_checks_zalouser_only(self):
+        calls = []
+        def run(command, env, timeout, step):
+            calls.append(command)
+            if "health" in command:
+                return json.dumps({"ok": True, "plugins": {"loaded": ["zalouser"]}})
+            if "inspect" in command:
+                raise AssertionError("telegram-zalo-owner-login should not be inspected when Telegram is omitted")
+            return "{}"
+        with patch.object(service, "_run", side_effect=run):
+            self.assertTrue(service.install_and_verify("node", "cli", {}, 18789, enable_zalo=True, has_telegram=False)["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

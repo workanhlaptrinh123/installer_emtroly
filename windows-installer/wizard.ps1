@@ -1010,14 +1010,14 @@ $xamlText = @'
                     <Border Width="22" Height="22" CornerRadius="6" Background="#EFF6FF" Margin="0,0,8,0">
                       <TextBlock Text="2" FontSize="12" FontWeight="Bold" Foreground="#2563EB" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
-                    <TextBlock Text="Kết nối Telegram Bot &amp; Quyền hoạt động" FontSize="14.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                    <TextBlock Text="Kết nối Telegram Bot &amp; Quyền hoạt động (Telegram tùy chọn — có thể bỏ trống)" FontSize="14.5" FontWeight="Bold" VerticalAlignment="Center"/>
                   </StackPanel>
                 </DockPanel>
 
                 <!-- Primary Input: Bot Token + Auto-fetch IDs + Test Connection -->
                 <DockPanel Margin="0,0,0,5">
                   <Button x:Name="OpenTelegramWebBtn" DockPanel.Dock="Right" Background="Transparent" BorderThickness="0" Padding="6,0" Cursor="Hand" VerticalAlignment="Center" Content="Mở Telegram Web (@BotFather) ↗" FontSize="11.5" FontWeight="SemiBold" Foreground="#2563EB" ToolTip="Mở Telegram Web trên trình duyệt — dùng thay thế ngay nếu Telegram Desktop trên máy chưa cài hoặc báo lỗi update"/>
-                  <TextBlock x:Name="TokenFieldLabel" Style="{StaticResource FieldLabel}" Text="Telegram Bot Token (tạo qua @BotFather — dán mã rồi bấm Lấy ID tự động)" Margin="0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock x:Name="TokenFieldLabel" Style="{StaticResource FieldLabel}" Text="Telegram Bot Token (tùy chọn — để trống nếu chưa dùng Telegram, hoặc dán mã @BotFather rồi bấm Lấy ID)" Margin="0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                 </DockPanel>
                 <Grid Margin="0,0,0,5">
                   <Grid.ColumnDefinitions>
@@ -1080,12 +1080,14 @@ $xamlText = @'
                       <Grid Margin="0,0,0,10">
                         <Grid.ColumnDefinitions>
                           <ColumnDefinition Width="1.2*"/>
-                          <ColumnDefinition Width="12"/>
-                          <ColumnDefinition Width="1.3*"/>
-                          <ColumnDefinition Width="12"/>
-                          <ColumnDefinition Width="0.9*"/>
-                          <ColumnDefinition Width="12"/>
-                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="10"/>
+                          <ColumnDefinition Width="1.2*"/>
+                          <ColumnDefinition Width="10"/>
+                          <ColumnDefinition Width="0.8*"/>
+                          <ColumnDefinition Width="10"/>
+                          <ColumnDefinition Width="0.95*"/>
+                          <ColumnDefinition Width="10"/>
+                          <ColumnDefinition Width="0.95*"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0">
                           <TextBlock Style="{StaticResource FieldLabel}" Text="Mô hình AI (Model)" Margin="0,0,0,4"/>
@@ -1100,6 +1102,10 @@ $xamlText = @'
                           <TextBox x:Name="PortBox" Style="{StaticResource ModernInput}" Height="34" Text="0"/>
                         </StackPanel>
                         <StackPanel Grid.Column="6">
+                          <TextBlock Style="{StaticResource FieldLabel}" Text="Gateway Token" Margin="0,0,0,4"/>
+                          <TextBox x:Name="GatewayTokenBox" Style="{StaticResource ModernInput}" Height="34" Text="emtroly" IsEnabled="False" Background="#F1F5F9" Foreground="#334155" ToolTip="OpenClaw Gateway Token mặc định cố định luôn là emtroly"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="8">
                           <TextBlock Style="{StaticResource FieldLabel}" Text="Owner nhận QR Zalo" Margin="0,0,0,4"/>
                           <TextBox x:Name="QrOwnerBox" Style="{StaticResource ModernInput}" Height="34"/>
                         </StackPanel>
@@ -1592,7 +1598,7 @@ $xamlText = @'
                   </Border>
                   <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,12,0">
                     <TextBlock Text="4. Em Trợ Lý (OpenClaw, Telegram &amp; Zalo)" FontSize="14" FontWeight="Bold" Foreground="#0F172A"/>
-                    <TextBlock x:Name="ModDetail4" Text="Cài đặt Node.js, Python, FFmpeg, OpenClaw 2026.12.1 &amp; Gateway Watchdog độc lập." FontSize="12" Foreground="#64748B" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="ModDetail4" Text="Cài đặt Node.js, Python, FFmpeg, OpenClaw 2026.12.1 &amp; Gateway Watchdog (Gateway Token mặc định: emtroly · Telegram tùy chọn)." FontSize="12" Foreground="#64748B" Margin="0,3,0,0" TextWrapping="Wrap"/>
                     <Button x:Name="ModConfig4Btn" Style="{StaticResource SecondaryBtn}" Content="Sửa cấu hình Telegram / Model →" Height="26" Padding="10,0" FontSize="11.5" HorizontalAlignment="Left" Margin="0,5,0,0" Visibility="Collapsed"/>
                   </StackPanel>
                   <Border x:Name="ModBadge4" Grid.Column="3" MinWidth="102" Background="#F1F5F9" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="10,4" Margin="0,0,12,0" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -1606,17 +1612,25 @@ $xamlText = @'
                   <StackPanel>
                     <DockPanel Margin="0,0,0,10">
                       <CheckBox x:Name="ModZaloCheck" DockPanel.Dock="Right" Content="Kèm plugin Zalo QR (/zaloqr)" IsChecked="True" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A" VerticalAlignment="Center"/>
-                      <TextBlock Text="Thông số Telegram (chỉ bắt buộc khi cài Phần 4 · OpenClaw):" FontSize="12.5" FontWeight="Bold" Foreground="#334155" VerticalAlignment="Center"/>
+                      <TextBlock Text="Cấu hình OpenClaw (Gateway Token cố định: emtroly · Telegram tùy chọn, có thể để trống):" FontSize="12.5" FontWeight="Bold" Foreground="#334155" VerticalAlignment="Center"/>
                     </DockPanel>
-                    <TextBlock Text="Telegram Bot Token" FontSize="11.5" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,4"/>
                     <Grid Margin="0,0,0,10">
                       <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="165"/>
+                        <ColumnDefinition Width="10"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="10"/>
                         <ColumnDefinition Width="144"/>
                       </Grid.ColumnDefinitions>
-                      <PasswordBox x:Name="ModTokenPwdBox" Grid.Column="0" Style="{StaticResource ModernPassword}" Height="34"/>
-                      <Button x:Name="ModAutoFetchBtn" Grid.Column="2" Style="{StaticResource SecondaryBtn}" Content="Lấy ID tự động" Height="34" Padding="10,0" FontSize="12"/>
+                      <StackPanel Grid.Column="0">
+                        <TextBlock Text="OpenClaw Gateway Token" FontSize="11.5" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,4"/>
+                        <TextBox x:Name="ModGatewayTokenBox" Style="{StaticResource ModernInput}" Height="34" Text="emtroly" IsEnabled="False" Background="#F1F5F9" Foreground="#334155"/>
+                      </StackPanel>
+                      <StackPanel Grid.Column="2">
+                        <TextBlock Text="Telegram Bot Token (tùy chọn — bỏ trống được)" FontSize="11.5" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,4"/>
+                        <PasswordBox x:Name="ModTokenPwdBox" Style="{StaticResource ModernPassword}" Height="34"/>
+                      </StackPanel>
+                      <Button x:Name="ModAutoFetchBtn" Grid.Column="4" Style="{StaticResource SecondaryBtn}" Content="Lấy ID tự động" Height="34" Padding="10,0" FontSize="12" VerticalAlignment="Bottom"/>
                     </Grid>
                     <Grid Margin="0,0,0,4">
                       <Grid.ColumnDefinitions>
@@ -3163,8 +3177,8 @@ function Update-DashboardCards {
     $dashHeroSub.Text = "Chế độ: Đã Cài Em Trợ Lý (bản cài sẵn trên máy) · Model: $($st.Model)"
   } else {
     $grpHeroDisplay = if ([string]::IsNullOrWhiteSpace($st.GroupId)) { 'Không gắn nhóm (chỉ DM)' } else { $st.GroupId }
-    $ownerHeroDisplay = if ([string]::IsNullOrWhiteSpace($st.OwnerIds)) { 'Theo cấu hình sẵn có' } else { $st.OwnerIds }
-    $dashHeroSub.Text = "Model: $($st.Model) · Owner IDs: $ownerHeroDisplay · Group: $grpHeroDisplay"
+    $ownerHeroDisplay = if ([string]::IsNullOrWhiteSpace($st.OwnerIds)) { 'Chưa gắn Telegram (tùy chọn)' } else { $st.OwnerIds }
+    $dashHeroSub.Text = "Model: $($st.Model) · Gateway Token: emtroly · Owner IDs: $ownerHeroDisplay · Group: $grpHeroDisplay"
   }
   $dashOpenWebBtn.IsEnabled = (-not [string]::IsNullOrWhiteSpace($dash.GatewayUrl))
 
@@ -3182,7 +3196,7 @@ function Update-DashboardCards {
     $cardGwBadge.BorderBrush = New-Brush '#A7F3D0'
     $cardGwBadgeText.Foreground = New-Brush '#065F46'
     $cardGwBadgeText.Text = '✓ Đang kết nối'
-    $cardGwStatus.Text = "Đang hoạt động tốt tại cổng $($dash.GatewayPort) (127.0.0.1:$($dash.GatewayPort))"
+    $cardGwStatus.Text = "Đang hoạt động tốt tại cổng $($dash.GatewayPort) (127.0.0.1:$($dash.GatewayPort) · Token: emtroly)"
     $dashRestartBtn.Content = 'Kiểm tra & Khởi động lại'
   } elseif ($isAssumedOnly) {
     $cardGwDot.Fill = New-Brush '#059669'
@@ -3217,12 +3231,12 @@ function Update-DashboardCards {
     $cardTgBadgeText.Text = '✓ Đã cài sẵn'
     $cardTgStatus.Text = 'Đang sử dụng kết nối Bot Telegram theo bản Em Trợ Lý đã cài sẵn trên máy.'
   } else {
-    $cardTgDot.Fill = New-Brush '#DC2626'
-    $cardTgBadge.Background = New-Brush '#FEF2F2'
-    $cardTgBadge.BorderBrush = New-Brush '#FECACA'
-    $cardTgBadgeText.Foreground = New-Brush '#B91C1C'
-    $cardTgBadgeText.Text = '✕ Thiếu Token'
-    $cardTgStatus.Text = 'Chưa thấy tệp telegram.token — vào Cấu hình nhanh để cập nhật lại Token.'
+    $cardTgDot.Fill = New-Brush '#94A3B8'
+    $cardTgBadge.Background = New-Brush '#F1F5F9'
+    $cardTgBadge.BorderBrush = New-Brush '#E2E8F0'
+    $cardTgBadgeText.Foreground = New-Brush '#64748B'
+    $cardTgBadgeText.Text = '○ Chưa gắn (Tùy chọn)'
+    $cardTgStatus.Text = 'Chưa gắn Bot Telegram (không bắt buộc) · Đang dùng qua Dashboard Web (Token: emtroly) / Zalo. Bấm bên dưới để thêm Bot khi cần.'
   }
 
   $isZaloLinked = ($st.ZaloInstalled -and $dash.PSObject.Properties['ZaloLinked'] -and $dash.ZaloLinked)
@@ -4705,7 +4719,7 @@ function Exit-InstalledEmTroLyMode {
   if ($setupZaloBox) { $setupZaloBox.Visibility = [System.Windows.Visibility]::Visible }
   if ($setupExtraExpander) { $setupExtraExpander.IsExpanded = $false }
   $installOptionsCard.Visibility = [System.Windows.Visibility]::Visible
-  $tokenFieldLabel.Text = 'Telegram Bot Token (tạo qua @BotFather — dán mã rồi bấm Lấy ID tự động)'
+  $tokenFieldLabel.Text = 'Telegram Bot Token (tùy chọn — để trống nếu chưa dùng Telegram, hoặc dán mã @BotFather rồi bấm Lấy ID)'
   $apiKeyFieldLabel.Text = 'Provider API Key (dùng chung Em Trợ Lý & Codex CLI)'
   if (-not [string]::IsNullOrWhiteSpace($script:sessionApiKeyFallback) -and [string]::IsNullOrWhiteSpace($apiKeyBox.Text)) {
     $apiKeyBox.Text = $script:sessionApiKeyFallback
@@ -4752,7 +4766,6 @@ function Test-FormInputs([bool]$ForManageConfig = $false) {
   if ([string]::IsNullOrWhiteSpace($assistantBox.Text)) { if ($setupExtraExpander) { $setupExtraExpander.IsExpanded = $true }; Show-Error 'Hãy nhập tên trợ lý hiển thị.'; return $false }
   if ($baseUrlBox.Text.Trim().TrimEnd('/') -cne 'https://codex.anhlaptrinh.vn/v1') { Show-Error 'Chỉ hỗ trợ máy chủ chính thức https://codex.anhlaptrinh.vn/v1.'; return $false }
   if ([string]$modelBox.SelectedItem -notin @('gpt-6.2-sol', 'GPT-6.1-terra', 'gpt-6.2-astra')) { if ($setupExtraExpander) { $setupExtraExpander.IsExpanded = $true }; Show-Error 'Model phải là gpt-6.2-sol, GPT-6.1-terra hoặc gpt-6.2-astra.'; return $false }
-  if ($ownersBox.Text.Trim() -notmatch '^[1-9][0-9]*(,[1-9][0-9]*)*$') { if ($setupExtraExpander) { $setupExtraExpander.IsExpanded = $true }; Show-Error 'Telegram Owner IDs không hợp lệ (hãy bấm "Lấy ID tự động" hoặc nhập số dương).'; return $false }
   if (-not [string]::IsNullOrWhiteSpace($groupBox.Text) -and $groupBox.Text.Trim() -notmatch '^-[1-9][0-9]*(,-[1-9][0-9]*)*$') { if ($setupExtraExpander) { $setupExtraExpander.IsExpanded = $true }; Show-Error 'Telegram Group ID phải là số âm (ví dụ: -1001234567890, nhiều nhóm cách nhau bởi dấu phẩy), hoặc xóa trống để bỏ qua nếu không dùng nhóm.'; return $false }
   $portVal = 0
   if (-not [int]::TryParse($portBox.Text.Trim(), [ref]$portVal) -or ($portVal -ne 0 -and ($portVal -lt 1024 -or $portVal -gt 65000))) {
@@ -4761,20 +4774,55 @@ function Test-FormInputs([bool]$ForManageConfig = $false) {
   }
 
   if ($ForManageConfig) {
+    $stManageForm = Get-EmTroLyInstalledState
+    $hasManageTg = (-not [string]::IsNullOrWhiteSpace($tokenBox.Text)) -or ($stManageForm -and $stManageForm.HasTelegramToken)
     if (-not [string]::IsNullOrWhiteSpace($tokenBox.Text) -and $tokenBox.Text.Trim() -notmatch '^[0-9]{5,}:[A-Za-z0-9_-]{20,}$') {
-      Show-Error 'Telegram Bot Token mới không đúng định dạng (hoặc xóa trống để giữ nguyên Token cũ).'
+      Show-Error 'Telegram Bot Token mới không đúng định dạng (hoặc xóa trống để giữ nguyên trạng thái hiện tại).'
+      return $false
+    }
+    if ($hasManageTg) {
+      if ($ownersBox.Text.Trim() -notmatch '^[1-9][0-9]*(,[1-9][0-9]*)*$') {
+        if ($setupExtraExpander) { $setupExtraExpander.IsExpanded = $true }
+        Show-Error 'Khi sử dụng Telegram Bot, hãy nhập ít nhất một Telegram Owner ID hợp lệ (số dương, hoặc bấm "Lấy ID tự động").'
+        return $false
+      }
+    } elseif (-not [string]::IsNullOrWhiteSpace($ownersBox.Text) -and $ownersBox.Text.Trim() -notmatch '^[1-9][0-9]*(,[1-9][0-9]*)*$') {
+      if ($setupExtraExpander) { $setupExtraExpander.IsExpanded = $true }
+      Show-Error 'Telegram Owner IDs không hợp lệ (hãy nhập số dương hoặc xóa trống nếu không dùng Telegram).'
       return $false
     }
   } else {
-    if ([string]::IsNullOrWhiteSpace($tokenBox.Text)) { Show-Error 'Hãy nhập Telegram Bot Token.'; return $false }
+    $hasFreshTg = (-not [string]::IsNullOrWhiteSpace($tokenBox.Text))
+    if ($hasFreshTg) {
+      if ($tokenBox.Text.Trim() -notmatch '^[0-9]{5,}:[A-Za-z0-9_-]{20,}$') {
+        Show-Error 'Telegram Bot Token không đúng định dạng (hoặc xóa trống nếu chưa muốn kết nối Telegram).'
+        return $false
+      }
+      if ($ownersBox.Text.Trim() -notmatch '^[1-9][0-9]*(,[1-9][0-9]*)*$') {
+        if ($setupExtraExpander) { $setupExtraExpander.IsExpanded = $true }
+        Show-Error 'Khi nhập Telegram Bot Token, hãy bấm "Lấy ID tự động" hoặc nhập Telegram Owner IDs (số dương).'
+        return $false
+      }
+    } elseif (-not [string]::IsNullOrWhiteSpace($ownersBox.Text) -and $ownersBox.Text.Trim() -notmatch '^[1-9][0-9]*(,[1-9][0-9]*)*$') {
+      if ($setupExtraExpander) { $setupExtraExpander.IsExpanded = $true }
+      Show-Error 'Telegram Owner IDs không hợp lệ (hãy nhập số dương hoặc xóa trống nếu chưa dùng Telegram).'
+      return $false
+    }
     if ([string]::IsNullOrWhiteSpace($apiKeyBox.Text)) { if ($setupExtraExpander) { $setupExtraExpander.IsExpanded = $true }; Show-Error 'Hãy nhập Provider API Key.'; return $false }
     if (-not $fullAccessCheck.Checked) { Show-Error 'Hãy tích xác nhận bạn hiểu và đồng ý cấp quyền Full Exec.'; return $false }
     if ($zaloCheck.Checked) {
-      if ([string]::IsNullOrWhiteSpace($qrOwnerBox.Text) -or ((',' + $ownersBox.Text.Trim() + ',') -notmatch (',' + [regex]::Escape($qrOwnerBox.Text.Trim()) + ','))) {
-        $qrOwnerBox.Text = (($ownersBox.Text -split ',')[0]).Trim()
+      if (-not [string]::IsNullOrWhiteSpace($ownersBox.Text)) {
+        if ([string]::IsNullOrWhiteSpace($qrOwnerBox.Text) -or ((',' + $ownersBox.Text.Trim() + ',') -notmatch (',' + [regex]::Escape($qrOwnerBox.Text.Trim()) + ','))) {
+          $qrOwnerBox.Text = (($ownersBox.Text -split ',')[0]).Trim()
+        }
       }
-      if ($qrOwnerBox.Text.Trim() -notmatch '^[1-9][0-9]*$' -or ((',' + $ownersBox.Text.Trim() + ',') -notmatch (',' + [regex]::Escape($qrOwnerBox.Text.Trim()) + ','))) {
-        Show-Error 'QR Owner ID phải nằm trong danh sách Telegram Owner IDs.'
+      if ($hasFreshTg) {
+        if ($qrOwnerBox.Text.Trim() -notmatch '^[1-9][0-9]*$' -or ((',' + $ownersBox.Text.Trim() + ',') -notmatch (',' + [regex]::Escape($qrOwnerBox.Text.Trim()) + ','))) {
+          Show-Error 'QR Owner ID phải nằm trong danh sách Telegram Owner IDs.'
+          return $false
+        }
+      } elseif (-not [string]::IsNullOrWhiteSpace($qrOwnerBox.Text) -and $qrOwnerBox.Text.Trim() -notmatch '^[1-9][0-9]*$') {
+        Show-Error 'QR Owner ID phải là số dương (hoặc xóa trống khi chưa dùng Telegram).'
         return $false
       }
     }
@@ -5500,12 +5548,19 @@ function Start-ModularInstall([string[]]$SelectedList, [switch]$ForceReinstall) 
     } else {
       if (-not [string]::IsNullOrWhiteSpace($modTokenPwdBox.Password)) { $tokenBox.Text = $modTokenPwdBox.Password.Trim() }
       if (-not [string]::IsNullOrWhiteSpace($modOwnersBox.Text)) { $ownersBox.Text = $modOwnersBox.Text.Trim() }
-      $groupBox.Text = $modGroupBox.Text.Trim()
+      if (-not [string]::IsNullOrWhiteSpace($modGroupBox.Text)) { $groupBox.Text = $modGroupBox.Text.Trim() }
       if ([string]::IsNullOrWhiteSpace($apiKeyBox.Text)) { $apiKeyBox.Text = $effectiveKey }
       $zaloCheck.Checked = [bool]$modZaloCheck.IsChecked
       $fullAccessCheck.Checked = $true
       if (-not (Test-FormInputs -ForManageConfig $false)) { return }
-      $modExecScope = if ([string]::IsNullOrWhiteSpace($groupBox.Text)) { 'các Owner IDs đã chọn' } else { 'các Owner IDs và nhóm Telegram đã chọn' }
+      $modHasTg = (-not [string]::IsNullOrWhiteSpace($tokenBox.Text))
+      $modExecScope = if (-not $modHasTg) {
+        'trợ lý OpenClaw trên máy (Gateway Token mặc định: emtroly)'
+      } elseif ([string]::IsNullOrWhiteSpace($groupBox.Text)) {
+        'các Owner IDs đã chọn'
+      } else {
+        'các Owner IDs và nhóm Telegram đã chọn'
+      }
       $ansExecMod = [System.Windows.MessageBox]::Show(
         $window,
         "Cài đặt Phần 4 (OpenClaw) sẽ cấp quyền Full Exec cho $modExecScope. Bạn xác nhận tin tưởng và tiếp tục?",
@@ -5543,6 +5598,7 @@ function Start-ModularInstall([string[]]$SelectedList, [switch]$ForceReinstall) 
       owner_ids          = $ownersBox.Text.Trim()
       group_id           = $groupBox.Text.Trim()
       gateway_port       = if ([string]::IsNullOrWhiteSpace($portBox.Text)) { '0' } else { $portBox.Text.Trim() }
+      gateway_token      = 'emtroly'
       audience           = $audienceBox.Text.Trim()
       addressing         = $addressingBox.Text.Trim()
       style              = $styleBox.Text.Trim()
@@ -5891,6 +5947,7 @@ function Start-ManageAction([string]$ActionName, [string]$ErrorDetail = '', [str
       owner_ids      = $ownersBox.Text.Trim()
       group_id       = $groupBox.Text.Trim()
       gateway_port   = $portBox.Text.Trim()
+      gateway_token  = 'emtroly'
       audience       = $audienceBox.Text.Trim()
       addressing     = $addressingBox.Text.Trim()
       style          = $styleBox.Text.Trim()
@@ -6621,11 +6678,23 @@ function Start-Install {
     if (-not $SmokeTest) { Save-CurrentFormDraft }
     if (-not (Test-FormInputs -ForManageConfig $false)) { return }
     if (-not $SmokeTest) { Save-CurrentFormDraft }
-    $execScopeMsg = if ([string]::IsNullOrWhiteSpace($groupBox.Text)) { 'Các Owner IDs đã chọn có thể yêu cầu đọc, sửa tệp và chạy lệnh trên máy. Bạn có tin tưởng họ?' } else { 'Các Owner IDs và thành viên trong nhóm Telegram đã chọn có thể yêu cầu đọc, sửa tệp và chạy lệnh trên máy. Bạn có tin tưởng họ?' }
+    $hasTgSetup = (-not [string]::IsNullOrWhiteSpace($tokenBox.Text))
+    $execScopeMsg = if (-not $hasTgSetup) {
+      'Trợ lý OpenClaw trên máy (Gateway Token mặc định: emtroly) sẽ được cấp quyền đọc, sửa tệp và chạy lệnh. Bạn xác nhận tiếp tục?'
+    } elseif ([string]::IsNullOrWhiteSpace($groupBox.Text)) {
+      'Các Owner IDs đã chọn có thể yêu cầu đọc, sửa tệp và chạy lệnh trên máy. Bạn có tin tưởng họ?'
+    } else {
+      'Các Owner IDs và thành viên trong nhóm Telegram đã chọn có thể yêu cầu đọc, sửa tệp và chạy lệnh trên máy. Bạn có tin tưởng họ?'
+    }
     $ansExec = [System.Windows.MessageBox]::Show($window, $execScopeMsg, 'Xác nhận Full Exec', [System.Windows.MessageBoxButton]::YesNo, [System.Windows.MessageBoxImage]::Warning)
     if ($ansExec -ne [System.Windows.MessageBoxResult]::Yes) { return }
     if ($zaloCheck.Checked) {
-      $ansZalo = [System.Windows.MessageBox]::Show($window, 'Zalo dùng danh sách cho phép. Sau khi cài xong, Owner nhắn /zaloqr trong Telegram riêng của bot để quét mã QR. Bạn đồng ý?', 'Xác nhận cài Zalo', [System.Windows.MessageBoxButton]::YesNo, [System.Windows.MessageBoxImage]::Question)
+      $zaloConfirmMsg = if ($hasTgSetup) {
+        'Zalo dùng danh sách cho phép. Sau khi cài xong, Owner nhắn /zaloqr trong Telegram riêng của bot (hoặc bấm Quét QR Zalo trên màn hình) để quét mã QR. Bạn đồng ý?'
+      } else {
+        'Đã chọn cài Zalo cá nhân. Sau khi cài xong, bạn có thể bấm "Quét QR Zalo" ngay trên màn hình phần mềm Em Trợ Lý để đăng nhập. Bạn đồng ý?'
+      }
+      $ansZalo = [System.Windows.MessageBox]::Show($window, $zaloConfirmMsg, 'Xác nhận cài Zalo', [System.Windows.MessageBoxButton]::YesNo, [System.Windows.MessageBoxImage]::Question)
       if ($ansZalo -ne [System.Windows.MessageBoxResult]::Yes) { return }
     }
   }
@@ -6650,6 +6719,7 @@ function Start-Install {
         owner_ids = $ownersBox.Text.Trim()
         group_id = $groupBox.Text.Trim()
         gateway_port = $portBox.Text.Trim()
+        gateway_token = 'emtroly'
         audience = $audienceBox.Text.Trim()
         addressing = $addressingBox.Text.Trim()
         style = $styleBox.Text.Trim()
@@ -8351,16 +8421,6 @@ $modCheck4.Add_Click({
   & $syncModPrimaryBtnText
 })
 $modInstall4Btn.Add_Click({
-  $msClick4 = if (Get-Command Get-EmTroLyModularStatus -ErrorAction SilentlyContinue) { Get-EmTroLyModularStatus } else { $null }
-  if ((-not $msClick4 -or -not $msClick4.OpenClawInstalled) -and
-      [string]::IsNullOrWhiteSpace($modTokenPwdBox.Password) -and
-      [string]::IsNullOrWhiteSpace($tokenBox.Text) -and
-      $modOpenClawInputsBox.Visibility -ne [System.Windows.Visibility]::Visible) {
-    $modCheck4.IsChecked = $true
-    $modOpenClawInputsBox.Visibility = [System.Windows.Visibility]::Visible
-    [void]$modTokenPwdBox.Focus()
-    return
-  }
   Start-ModularInstall @('openclaw')
 })
 $modAutoFetchBtn.Add_Click({

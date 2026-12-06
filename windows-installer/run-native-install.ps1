@@ -843,7 +843,8 @@ requires_openai_auth = true
       try { Save-EmTroLyLicenseKey -ApiKey $cleanRunKey } catch { }
     }
 
-    if ($wantOpenClaw -and -not $openClawUpgradeMode -and -not $openClawSkipUpToDate) {
+    $hasTelegramToken = (-not [string]::IsNullOrWhiteSpace([string]$settings.telegram_token))
+    if ($wantOpenClaw -and -not $openClawUpgradeMode -and -not $openClawSkipUpToDate -and $hasTelegramToken) {
       $stage = 'telegram'
       Write-SafeStatus 'Đang kiểm tra bot Telegram...'
       try {
@@ -1352,7 +1353,8 @@ requires_openai_auth = true
           }
           $health = if (-not [string]::IsNullOrWhiteSpace($hvRaw)) { $hvRaw | ConvertFrom-Json } else { $null }
           if ($hvExit -eq 0 -and $health -and $health.ok) {
-            if (-not $zaloEnabled -or ('zalouser' -in @($health.plugins.loaded) -and 'telegram-zalo-owner-login' -in @($health.plugins.loaded))) {
+            $needTgZaloPlugin = ($zaloEnabled -and $hasTelegramToken)
+            if (-not $zaloEnabled -or ('zalouser' -in @($health.plugins.loaded) -and (-not $needTgZaloPlugin -or 'telegram-zalo-owner-login' -in @($health.plugins.loaded)))) {
               break
             }
           }
@@ -1362,38 +1364,40 @@ requires_openai_auth = true
       if (-not $health -or -not $health.ok) { throw 'gateway-health-failed' }
       if ($zaloEnabled) {
         if ('zalouser' -notin @($health.plugins.loaded)) { throw 'zalo-plugin-not-loaded' }
-        if ('telegram-zalo-owner-login' -notin @($health.plugins.loaded)) { throw 'zalo-qr-plugin-not-loaded' }
-        $inspection = $null
-        $qrTools = @()
-        for ($ivTry = 1; $ivTry -le $maxVerifyTries; $ivTry++) {
-          try {
-            $prevIvEap = $ErrorActionPreference
-            $ivRaw = ''
-            $ivExit = 1
+        if ($hasTelegramToken) {
+          if ('telegram-zalo-owner-login' -notin @($health.plugins.loaded)) { throw 'zalo-qr-plugin-not-loaded' }
+          $inspection = $null
+          $qrTools = @()
+          for ($ivTry = 1; $ivTry -le $maxVerifyTries; $ivTry++) {
             try {
-              $ErrorActionPreference = 'Continue'
-              $ivRaw = (& $nodeVerify $cliEntry plugins inspect telegram-zalo-owner-login --runtime --json 2>$null | Out-String)
-              $ivExit = $LASTEXITCODE
-            } finally {
-              $ErrorActionPreference = $prevIvEap
-            }
-            $inspection = if (-not [string]::IsNullOrWhiteSpace($ivRaw)) { $ivRaw | ConvertFrom-Json } else { $null }
-            $qrTools = if ($inspection -and $inspection.plugin) { @($inspection.plugin.toolNames) } else { @() }
-            if ($inspection) {
-              foreach ($tool in @($inspection.tools)) { $qrTools += @($tool.names) }
-            }
-            if ($ivExit -eq 0 -and $inspection -and $inspection.plugin.status -eq 'loaded' -and $inspection.plugin.enabled -eq $true -and
-                'zaloqr' -in @($inspection.commands) -and 'zalostatus' -in @($inspection.commands) -and
-                'telegram_zalo_login_qr' -in $qrTools) { break }
-          } catch { }
-          if ($ivTry -lt $maxVerifyTries) { Start-Sleep -Seconds 2 }
+              $prevIvEap = $ErrorActionPreference
+              $ivRaw = ''
+              $ivExit = 1
+              try {
+                $ErrorActionPreference = 'Continue'
+                $ivRaw = (& $nodeVerify $cliEntry plugins inspect telegram-zalo-owner-login --runtime --json 2>$null | Out-String)
+                $ivExit = $LASTEXITCODE
+              } finally {
+                $ErrorActionPreference = $prevIvEap
+              }
+              $inspection = if (-not [string]::IsNullOrWhiteSpace($ivRaw)) { $ivRaw | ConvertFrom-Json } else { $null }
+              $qrTools = if ($inspection -and $inspection.plugin) { @($inspection.plugin.toolNames) } else { @() }
+              if ($inspection) {
+                foreach ($tool in @($inspection.tools)) { $qrTools += @($tool.names) }
+              }
+              if ($ivExit -eq 0 -and $inspection -and $inspection.plugin.status -eq 'loaded' -and $inspection.plugin.enabled -eq $true -and
+                  'zaloqr' -in @($inspection.commands) -and 'zalostatus' -in @($inspection.commands) -and
+                  'telegram_zalo_login_qr' -in $qrTools) { break }
+            } catch { }
+            if ($ivTry -lt $maxVerifyTries) { Start-Sleep -Seconds 2 }
+          }
+          if (-not $inspection -or $inspection.plugin.status -ne 'loaded' -or $inspection.plugin.enabled -ne $true -or
+              'zaloqr' -notin @($inspection.commands) -or 'zalostatus' -notin @($inspection.commands) -or
+              'telegram_zalo_login_qr' -notin $qrTools) { throw 'zalo-qr-command-not-registered' }
+          $script:stage = 'telegram-menu'
+          Write-SafeStatus 'Đang đồng bộ menu Telegram: /zaloqr và /zalostatus...'
+          Ensure-TelegramCommandMenu -Token ([string]$settings.telegram_token)
         }
-        if (-not $inspection -or $inspection.plugin.status -ne 'loaded' -or $inspection.plugin.enabled -ne $true -or
-            'zaloqr' -notin @($inspection.commands) -or 'zalostatus' -notin @($inspection.commands) -or
-            'telegram_zalo_login_qr' -notin $qrTools) { throw 'zalo-qr-command-not-registered' }
-        $script:stage = 'telegram-menu'
-        Write-SafeStatus 'Đang đồng bộ menu Telegram: /zaloqr và /zalostatus...'
-        Ensure-TelegramCommandMenu -Token ([string]$settings.telegram_token)
       }
     }
 
@@ -1558,10 +1562,14 @@ requires_openai_auth = true
     }
 
     if ($editorCompletedEarly) {
-      if ($zaloEnabled) {
+      if ($zaloEnabled -and $hasTelegramToken) {
         Write-SafeStatus 'Hoàn tất: Đã cài trọn gói từ A–Z gồm Codex CLI, Antigravity IDE, Codex Extension, OpenClaw, Zalo (/zaloqr, /zalostatus), tạo ảnh và DOCX/Excel/PowerPoint.'
-      } else {
+      } elseif ($zaloEnabled) {
+        Write-SafeStatus 'Hoàn tất: Đã cài trọn gói từ A–Z gồm Codex CLI, Antigravity IDE, Codex Extension, OpenClaw (Gateway Token: emtroly), Zalo cá nhân, tạo ảnh và DOCX/Excel/PowerPoint (Telegram tùy chọn: chưa gắn).'
+      } elseif ($hasTelegramToken) {
         Write-SafeStatus 'Hoàn tất: Đã cài trọn gói từ A–Z gồm Codex CLI, Antigravity IDE, Codex Extension, OpenClaw, Telegram, tạo ảnh và DOCX/Excel/PowerPoint (đã bỏ qua Zalo theo lựa chọn).'
+      } else {
+        Write-SafeStatus 'Hoàn tất: Đã cài trọn gói từ A–Z gồm Codex CLI, Antigravity IDE, Codex Extension, OpenClaw (Gateway Token: emtroly), tạo ảnh và DOCX/Excel/PowerPoint (Telegram tùy chọn: chưa gắn).'
       }
       Invoke-SafeTelegramInstallNotice -TargetType 'emtroly' -SettingsObj $settings -OpenClawRoot $root
       exit 0
@@ -1641,6 +1649,7 @@ requires_openai_auth = true
     'invalid-model' = 'Mô hình đã chọn không được hỗ trợ.'
     'invalid-base-url' = 'URL nhà cung cấp phải dùng HTTPS, không chứa tài khoản, truy vấn hoặc phần neo.'
     'invalid-port' = 'Cổng Gateway phải là 0 hoặc từ 1024 đến 65000.'
+    'invalid-gateway-token' = 'Gateway Token mặc định phải là emtroly.'
     'full-access-consent-required' = 'Cần xác nhận đã hiểu cảnh báo Full Exec.'
     'invalid-qr-owner' = 'QR owner phải thuộc danh sách Telegram Owner IDs.'
     'zalo-required' = 'Bộ cài yêu cầu bật plugin Zalo.'
