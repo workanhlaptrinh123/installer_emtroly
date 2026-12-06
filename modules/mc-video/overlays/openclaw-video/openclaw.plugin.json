@@ -1,0 +1,21 @@
+{
+  "id": "phongbanai-video",
+  "name": "Video Người Dẫn AI",
+  "description": "Tạo và hậu kỳ Video Người Dẫn AI (mcvideo / vdmc) trong Telegram riêng của chủ bot.",
+  "commandAliases": [
+    {"name": "mcvideo", "kind": "runtime-slash"},
+    {"name": "vdmc", "kind": "runtime-slash"},
+    {"name": "nguoidan", "kind": "runtime-slash"},
+    {"name": "taovideo", "kind": "runtime-slash"}
+  ],
+  "activation": {"onStartup": true},
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "accountId": {"type": "string", "minLength": 1},
+      "rawEditorDir": {"type": "string", "minLength": 1},
+      "editorPort": {"type": "integer", "minimum": 1024, "maximum": 65535}
+    }
+  }
+}

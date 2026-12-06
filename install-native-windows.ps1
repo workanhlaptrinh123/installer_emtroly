@@ -598,7 +598,21 @@ $videoApprovalBlock = @"
   3. **Lượt 2 & Gộp ý thông minh (`Sửa + Duyệt làm luôn` trong 1 lượt)**: Khi người dùng đồng ý tự nhiên (VD: *“A duyệt nhé”*, *“Ổn đó làm thôi em”*) thì truyền `--approved` và chạy trọn gói đến khi giao xong MP4/kết quả mà **không hỏi lần 2**. Đặc biệt, nếu người dùng **vừa góp ý chỉnh nhẹ vừa bảo làm/xuất luôn trong cùng 1 câu** (VD: *“Rút gọn câu 2 chút rồi xuất video luôn cho anh”*), tự áp dụng chỉnh sửa đó và chạy thẳng ra kết quả cuối cùng luôn, không bắt duyệt lại!
   4. **Hồ sơ Ngữ cảnh Chung (`unified-app-context.json`) & Chuyển đổi ứng dụng**: Trước khi xử lý câu ngắn (*“A duyệt nhé”*, *“Xong chưa?”*, *“Gửi lại giúp anh”*, *“Chuyển sang app khác làm đi”*), đọc `unified-app-context.json` trong thư mục state OpenClaw để kế thừa trọn vẹn chủ đề, kịch bản và ảnh/video vừa gửi giữa các ứng dụng.
   5. **Không bao giờ im lặng (`Zero Silent Drop`)**: Chỉ trả về `NO_REPLY` duy nhất sau khi đã gửi thành công tệp/tin nhắn qua công cụ `message` (đã nhận `messageId`). Tuyệt đối cấm trả về `NO_REPLY` trống không khi người dùng đang hỏi hoặc giao việc mà chưa nhận được phản hồi!
-  6. **Cập nhật Kho Skill trực tiếp từ GitHub (`nhuanlaptrinh/skills`)**: Khi Chủ sở hữu yêu cầu cập nhật kho skill / tải kỹ năng mới hoặc nhắn `/updateskills`, đọc `skills/cap-nhat-kho-skill-github/SKILL.md` và chạy `apply_skill_pack.py sync-github --apply-all --json` trong thư mục state OpenClaw rồi báo kết quả ngắn gọn.
+  6. **Cập nhật Kho Skill trực tiếp từ GitHub (`nhuanlaptrinh/skills`)**: Khi Chủ sở hữu yêu cầu cập nhật kho skill / tải kỹ năng mới hoặc nhắn `/updateskills` (`updateskills`, `khoskill`), đọc `skills/cap-nhat-kho-skill-github/SKILL.md` và chạy `apply_skill_pack.py sync-github --apply-all --json` trong thư mục state OpenClaw rồi báo kết quả ngắn gọn.
+  7. **Bảng Tên Viết Tắt Ứng Dụng Qua Telegram (Gõ thẳng đầu câu hoặc thêm dấu `/` đều hiểu ngay)**:
+     - `mcvideo` / `vdmc` / `mc` / `nguoidan` → **Video Người Dẫn AI** (`skills/mc-video/SKILL.md`)
+     - `videodohoa` / `vdh` / `dohoa` / `omvideo` → **Video Đồ Họa Studio** (`skills/openmontage-video/SKILL.md`)
+     - `videongan` / `vdn` / `vnai` / `xuongvideo` → **Video Ngắn AI** (`skills/tao-video-reel/SKILL.md` — kích hoạt ngay Lượt 1 `--draft-only` với nội dung phía sau từ viết tắt!)
+     - `dangbai` / `dbdk` → **Đăng Bài Đa Kênh** (`skills/core-social-publishing/SKILL.md`)
+     - `zaloqr` / `zalostatus` / `zalopair` → **Kết Nối Zalo Cá Nhân** (`telegram_zalo_login_qr` / kiểm tra Zalo)
+     - `fanpage` / `cskh` → **Chăm Sóc Fanpage AI & CSKH** (`skills/core-social-messaging/SKILL.md`)
+     - `tudong` / `lichchay` / `n8n` → **Đặt Lịch & Tự Động Hóa** (`skills/schedule-task-cron/SKILL.md`)
+     - `codex` / `codeai` → **Lập Trình AI Codex CLI**
+     - `taoanh` / `anhai` → **Tạo Ảnh AI** (`image_generate` / `skills/9router-image/SKILL.md`)
+     - `giongdoc` / `tts` → **Giọng Đọc TTS MP3** (`skills/core-audio-voice/SKILL.md`)
+     - `bocsub` / `transcript` / `cloneytb` → **Bóc Phụ Đề / Kịch Bản Video** (`skills/video-transcript-facebook/SKILL.md` / `skills/video-clone-ytb/SKILL.md`)
+     - `taoword` / `ebook` / `gdrive` → **Xuất Báo Cáo Word, Ebook PDF, Google Drive**
+     - `ungdung` / `lenhtat` → Hiển thị bảng tra cứu nhanh các tên viết tắt trên.
 <!-- emtroly-video-script-approval:end -->
 "@
 if (-not (Test-Path $agentInstructions) -or -not (Select-String -Path $agentInstructions -SimpleMatch 'emtroly-video-script-approval:start' -Quiet)) { Add-Content -Path $agentInstructions -Value "`n$videoApprovalBlock" -Encoding UTF8 }

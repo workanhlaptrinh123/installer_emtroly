@@ -673,6 +673,7 @@ def sync_openclaw_skill(config_path: Path, version: str = "") -> None:
         "  4. Đọc `unified-app-context.json` trong thư mục state OpenClaw để kế thừa chủ đề & tệp đính kèm khi người dùng hỏi ngắn (*“Xong chưa?”*) hoặc đổi giữa các ứng dụng.\n"
         "  5. **Ưu tiên số 1 Video tự quay trong Telegram**: Nếu người dùng gửi kèm hoặc vừa gửi video tự quay vào Telegram (`unified-app-context.json` / `--find-recent-videos`), BẮT BUỘC ưu tiên sử dụng video tự quay đó (`source_videos` / `--source-videos` / `--clips`), hậu kỳ màu sắc, lọc ồn `-16 LUFS`, nhạc nền auto-ducking, thẻ đồ họa kính mờ & phụ đề Karaoke thật đẹp và chuyên nghiệp.\n"
         "  6. Tuyệt đối không trả về `NO_REPLY` trống không trừ khi đã gửi thành công phản hồi/tệp qua công cụ `message` (có `messageId`).\n"
+        "  7. **Bảng Tên Viết Tắt Ứng Dụng (gõ thẳng đầu câu hoặc thêm `/` đều hiểu ngay)**: `mcvideo`/`vdmc`/`nguoidan` → Video Người Dẫn AI (`skills/mc-video/SKILL.md`); `videodohoa`/`vdh`/`dohoa`/`omvideo` → Video Đồ Họa Studio (`skills/openmontage-video/SKILL.md`); `videongan`/`vdn`/`vnai`/`xuongvideo` → Video Ngắn AI (`skills/tao-video-reel/SKILL.md`); `dangbai`/`dbdk` → Đăng Bài Đa Kênh (`skills/core-social-publishing/SKILL.md`); `zaloqr`/`zalostatus` → Kết Nối Zalo; `fanpage`/`cskh` → Fanpage & CSKH; `tudong`/`lichchay` → Lịch tự động; `codex`/`codeai` → Codex CLI; `updateskills`/`khoskill` → Cập nhật Skill GitHub; `taoanh`/`anhai` → Tạo Ảnh AI; `giongdoc`/`tts` → Giọng Đọc MP3; `bocsub`/`cloneytb` → Bóc phụ đề/Clone video; `taoword`/`ebook`/`gdrive` → Word/Ebook PDF/Google Drive; `ungdung`/`lenhtat` → Bảng tên viết tắt.\n"
         "<!-- emtroly-video-script-approval:end -->\n"
     )
     try:
@@ -734,7 +735,54 @@ def merge_plugin_config(config_path: Path, target: Path, lock: dict) -> None:
     _restart_openclaw_gateway_soft(config_path.parent)
 
 
+def _sync_telegram_app_shortcuts(oc_root: Path) -> None:
+    if os.environ.get("MC_VIDEO_SKIP_DEPENDENCIES", "").strip() == "1":
+        return
+    tok_file = oc_root / "telegram.token"
+    if not tok_file.is_file():
+        return
+    try:
+        tok = tok_file.read_text(encoding="utf-8", errors="ignore").strip()
+        if not re.fullmatch(r"[0-9]{5,}:[A-Za-z0-9_-]{20,}", tok):
+            return
+        get_req = urllib.request.Request(
+            f"https://api.telegram.org/bot{tok}/getMyCommands",
+            headers={"User-Agent": "EmTroLy-MCVideo/1.0"},
+        )
+        with urllib.request.urlopen(get_req, timeout=12) as resp:
+            cur = (json.loads(resp.read().decode("utf-8")) or {}).get("result") or []
+        desired = [
+            {"command": "mcvideo", "description": "Video Người Dẫn AI (MC ảo / hậu kỳ clip)"},
+            {"command": "vdmc", "description": "Viết tắt nhanh Video Người Dẫn AI"},
+            {"command": "videodohoa", "description": "Video Đồ Họa Studio (Motion / ghép clip)"},
+            {"command": "vdh", "description": "Viết tắt nhanh Video Đồ Họa Studio"},
+            {"command": "videongan", "description": "Video Ngắn AI (Reels / TikTok nhân vật AI)"},
+            {"command": "vdn", "description": "Viết tắt nhanh Video Ngắn AI"},
+            {"command": "dangbai", "description": "Đăng Bài Đa Kênh (Sheet -> FB/YT/TikTok)"},
+            {"command": "ungdung", "description": "Bảng tên viết tắt tất cả ứng dụng"},
+            {"command": "zaloqr", "description": "Tạo mã QR đăng nhập Zalo"},
+            {"command": "zalostatus", "description": "Kiểm tra trạng thái Zalo"},
+        ]
+        seen = {c["command"] for c in desired}
+        for item in cur:
+            if isinstance(item, dict) and item.get("command") and item["command"] not in seen and len(desired) < 100:
+                desired.append({"command": str(item["command"]), "description": str(item.get("description") or "")})
+                seen.add(str(item["command"]))
+        body = json.dumps({"commands": desired}, ensure_ascii=False).encode("utf-8")
+        set_req = urllib.request.Request(
+            f"https://api.telegram.org/bot{tok}/setMyCommands",
+            data=body,
+            headers={"Content-Type": "application/json; charset=utf-8", "User-Agent": "EmTroLy-MCVideo/1.0"},
+            method="POST",
+        )
+        with urllib.request.urlopen(set_req, timeout=12):
+            pass
+    except Exception:
+        pass
+
+
 def _restart_openclaw_gateway_soft(oc_root: Path) -> None:
+    _sync_telegram_app_shortcuts(oc_root)
     if os.environ.get("MC_VIDEO_SKIP_DEPENDENCIES", "").strip() == "1":
         return
     no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0)

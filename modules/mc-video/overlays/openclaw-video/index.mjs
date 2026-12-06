@@ -32,10 +32,10 @@ const KEEP_ORIGINAL = /\b(?:giu (?:nguyen )?(?:giong|tieng)(?: noi)? goc|giu (?:
 const FORCE_AI_PRESENTER = /\b(?:thay\s+bang\s+(?:mc|nguoi\s+dan)\s+(?:ao|ai)|dung\s+(?:mc|nguoi\s+dan)\s+(?:ao|ai)\s+thay|tao\s+(?:mot\s+)?(?:nguoi\s+dan|mc)\s+(?:ao|ai)\s+moi|khong\s+giu\s+(?:nguoi\s+that|giong\s+goc))\b/;
 
 const help =
-  "🎙️ Video Người Dẫn AI (Ưu tiên #1 Video tự quay Studio Pro · AI Ngữ Cảnh · 1080×1920 Full HD · Giọng Quang Huy)\n" +
-  "• Ưu tiên #1 Video tự quay: Anh gửi 1 hoặc nhiều video tự quay vào Telegram rồi nhắn /mcvideo (hoặc “Dùng Video Người Dẫn AI dựng clip này”) → em tự lọc ồn Studio -16 LUFS, cắt khoảng lặng, chèn thẻ đồ họa kính mờ, nhạc nền Auto-Ducking & phụ đề Karaoke chuyên nghiệp!\n" +
-  "• Tạo MC khẩu hình AI: /mcvideo 20s chia sẻ 3 mẹo làm việc hiệu quả với AI\n" +
-  "• Duyệt linh hoạt bằng ngôn ngữ tự nhiên: “A duyệt nhé”, “Rút gọn câu 2 rồi làm luôn”, “Xong chưa em?”, hoặc “Chuyển sang Video Đồ Họa”.";
+  "🎙️ Video Người Dẫn AI — Viết tắt: mcvideo · vdmc · nguoidan (gõ thẳng hoặc thêm / đều được)\n" +
+  "• Hậu kỳ Video tự quay (Ưu tiên #1): Gửi video tự quay vào Telegram rồi nhắn: mcvideo (hoặc vdmc) → tự lọc ồn Studio -16 LUFS, cắt khoảng lặng, chèn thẻ kính mờ & phụ đề Karaoke!\n" +
+  "• Tạo MC khẩu hình AI: mcvideo 20s chia sẻ 3 mẹo làm việc hiệu quả với AI\n" +
+  "• Duyệt tự nhiên: “A duyệt nhé”, “Rút gọn câu 2 rồi làm luôn”, “Xong chưa em?”, hoặc gõ vdh / videongan để đổi ứng dụng.";
 
 function owner(ctx, config, accountId) {
   if ((ctx.channelId ?? ctx.channel) !== "telegram" || (ctx.accountId && ctx.accountId !== accountId)) return;
@@ -775,6 +775,24 @@ export default {
         const staged = attached.get(k) ?? {};
         const unified = await readUnifiedSession(state, accountId, sender);
         let cleaned = stripReplyAndMediaTags(rawInput);
+        const normClean = plain(cleaned);
+        if (/^(?:xoa|bo)\s+(?:tep|anh|hinh|video|clip)\b/.test(normClean)) {
+          attached.delete(k);
+          await updateUnifiedSession(state, accountId, sender, { images: [], clips: [], recentMessages: [] });
+          return { text: "🗑️ Đã bỏ ảnh và video tự quay đính kèm." };
+        }
+        const localAwaiting = await getLocalMcApproval(sender);
+        if (localAwaiting && /^(?:duyet|ok|oke|okay|oki|dong y|chot)[!.?\s]*$/.test(normClean)) {
+          return await launchGeneration(
+            sender,
+            {
+              briefText: localAwaiting.brief || unified.topic || "Hậu kỳ chuyên nghiệp video tự quay",
+              scriptText: localAwaiting.script ?? "",
+              storyboardId: localAwaiting.storyboardId ?? null,
+            },
+            guard
+          );
+        }
         if (!cleaned) {
           const combinedRecent = unified.recentMessages.map((m) => m.text).join(". ").trim();
           cleaned = combinedRecent || unified.topic || "";
@@ -797,7 +815,7 @@ export default {
       }
     }
 
-    for (const cmdName of ["mcvideo", "taovideo"]) {
+    for (const cmdName of ["mcvideo", "vdmc", "nguoidan", "taovideo"]) {
       api.registerCommand({
         name: cmdName,
         description: "Ưu tiên hậu kỳ video tự quay Studio Pro hoặc tạo người dẫn AI khẩu hình (1080×1920)",
@@ -859,6 +877,23 @@ export default {
           userMessage: event.content,
           unifiedSession: unified,
         });
+
+        if (decision.from_shortcut) {
+          if (decision.target_app === "mc-video") {
+            const reply = await handleSlashCommand(sender, decision.merged_topic ?? "", guard);
+            return { handled: true, text: reply.text };
+          }
+          if (unified.activeApp === "mc-video") {
+            await clearMcApproval(sender);
+            await updateUnifiedSession(state, accountId, sender, {
+              activeApp: decision.target_app === "video-factory-ai" ? "video-factory-ai" : null,
+              stage: "idle",
+              ...(decision.merged_topic ? { topic: decision.merged_topic } : {}),
+              handoff: null,
+            });
+          }
+          return;
+        }
 
         if (decision.intent === "switch_app") {
           const carryTopic = decision.merged_topic || unified.topic || stripReplyAndMediaTags(event.content);

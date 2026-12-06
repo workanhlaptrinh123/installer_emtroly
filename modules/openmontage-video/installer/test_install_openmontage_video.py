@@ -71,6 +71,11 @@ class OpenMontageVideoModuleTests(unittest.TestCase):
         self.assertEqual(dur, 15)
         self.assertEqual(aspect, "9:16")
         self.assertIn("tiết kiệm điện", clean)
+        clean_vdh, dur_vdh, aspect_vdh = om_studio.parse_brief_options("vdh 18s dọc về 3 mẹo làm việc nhanh")
+        self.assertEqual(dur_vdh, 18)
+        self.assertEqual(aspect_vdh, "9:16")
+        self.assertNotIn("vdh", clean_vdh.lower())
+        self.assertIn("làm việc nhanh", clean_vdh)
         props, sections = om_studio.build_minimal_plan(clean, dur, aspect)
         self.assertEqual(len(sections), 4)
         self.assertEqual(len(props["steps"]), 3)
@@ -1014,6 +1019,60 @@ const r11 = await onBeforeDispatch(
 );
 assert.equal(r11?.handled, true, "Scenario 11 must intercept generic video creation when user clip is staged");
 assert.match(r11.text, /Đã gắn 1 video đính kèm/);
+
+// SCENARIO 12: Plain-text shortcuts without '/' (vdh, lenhtat, videongan, mcvideo, dangbai)
+const r12Guide = await onBeforeDispatch(
+  {{
+    messageId: "113",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "lenhtat",
+  }},
+  baseCtx("113")
+);
+assert.equal(r12Guide?.handled, true);
+assert.match(r12Guide.text, /mcvideo[\\s\\S]*videodohoa[\\s\\S]*videongan/);
+
+const r12Vdh = await onBeforeDispatch(
+  {{
+    messageId: "114",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "vdh 18s dọc về 3 mẹo tự động hóa báo cáo",
+  }},
+  baseCtx("114")
+);
+assert.equal(r12Vdh?.handled, true, "Plain 'vdh ...' without slash must route directly to Video Đồ Họa Studio");
+
+const r12Vdn = await onBeforeDispatch(
+  {{
+    messageId: "115",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "vdn 20s lợi ích của AI",
+  }},
+  baseCtx("115")
+);
+assert.equal(r12Vdn, undefined, "'vdn ...' must yield cleanly to Video Ngắn AI skill");
+
+const r12Mc = await onBeforeDispatch(
+  {{
+    messageId: "116",
+    sessionKey: "agent:main:main",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "mcvideo 20s chia sẻ mẹo AI",
+  }},
+  baseCtx("116")
+);
+assert.equal(r12Mc, undefined, "'mcvideo ...' must yield cleanly from OpenMontage to MC Video plugin");
 
 console.log("ALL_E2E_PLUGIN_SCENARIOS_PASSED");
 """;

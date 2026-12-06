@@ -13,7 +13,55 @@ const DEFAULT_BASE_URL = "https://codex.anhlaptrinh.vn/v1";
 const FAST_MODELS = ["gpt-6.2-astra", "cx/gpt-5.4", "gpt-5.4", "gpt-4o-mini", "gpt-4o"];
 
 const VIDEO_DOMAIN_HINT_RE =
-  /\b(?:video|clip|thuoc phim|reel|reels|tiktok|shorts|kich ban|ban nhap|ban dung|render|ket xuat|xuat mp4|mp4|do hoa|motion|studio|open\s*montage|mc|nguoi dan|avatar|khau hinh|long tieng|ghep video|cat khoang lang|b-roll|broll)\b/;
+  /\b(?:video|clip|thuoc phim|reel|reels|tiktok|shorts|kich ban|ban nhap|ban dung|render|ket xuat|xuat mp4|mp4|do hoa|dohoa|videodohoa|vdh|omvideo|motion|studio|open\s*montage|mc|mcvideo|vdmc|videomc|nguoi dan|nguoidan|videonguoidan|videongan|vdn|vnai|xuongvideo|videoreel|avatar|khau hinh|long tieng|ghep video|cat khoang lang|b-roll|broll)\b/;
+
+const EXPLICIT_VIDEO_SHORTCUT_RULES = [
+  {
+    targetApp: "mc-video",
+    re: /^\/?(?:mcvideo|mc-video|vdmc|videomc|nguoidan|videonguoidan|mc)(?:$|[\s:,\-]+([\s\S]*))$/i,
+  },
+  {
+    targetApp: "openmontage-video",
+    re: /^\/?(?:videodohoa|video-do-hoa|vdh|dohoa|omvideo|om-video|openmontage)(?:$|[\s:,\-]+([\s\S]*))$/i,
+  },
+  {
+    targetApp: "video-factory-ai",
+    re: /^\/?(?:videongan|video-ngan|vdn|vnai|xuongvideo|xuong-video|videoreel|tao-video-reel|taovideoreel)(?:$|[\s:,\-]+([\s\S]*))$/i,
+  },
+];
+
+const EXPLICIT_OTHER_SHORTCUT_RE =
+  /^\/?(?:dangbai|dbdk|zaloqr|zalostatus|zalopair|addowner|fanpage|cskh|tudong|lichchay|n8n|codex|codeai|updateskills|khoskill|taoanh|anhai|giongdoc|tts|taoword|ebook|bocsub|transcript|cloneytb|gdrive)(?:$|[\s:,\-]+)/i;
+
+export function parseExplicitAppShortcut(rawText) {
+  const clean = stripReplyAndMediaTags(rawText);
+  if (!clean) return null;
+  const norm = plainVi(clean);
+  if (!norm) return null;
+
+  for (const rule of EXPLICIT_VIDEO_SHORTCUT_RULES) {
+    if (!rule.re.test(norm)) continue;
+    const rawMatch = /^\/?([^\s:,\-]+)(?:[\s:,\-]+([\s\S]*))?$/.exec(clean);
+    return {
+      kind: "video_app",
+      targetApp: rule.targetApp,
+      shortcut: (rawMatch?.[1] || norm.split(/[\s:,\-]+/)[0] || "").replace(/^\/+/, "").toLowerCase(),
+      remainder: (rawMatch?.[2] || "").trim(),
+    };
+  }
+
+  if (EXPLICIT_OTHER_SHORTCUT_RE.test(norm)) {
+    const rawMatch = /^\/?([^\s:,\-]+)(?:[\s:,\-]+([\s\S]*))?$/.exec(clean);
+    return {
+      kind: "other_app",
+      targetApp: "other",
+      shortcut: (rawMatch?.[1] || norm.split(/[\s:,\-]+/)[0] || "").replace(/^\/+/, "").toLowerCase(),
+      remainder: (rawMatch?.[2] || "").trim(),
+    };
+  }
+
+  return null;
+}
 
 const SHORT_FOLLOWUP_HINT_RE =
   /\b(?:duyet|ok|oke|okay|oki|dong y|chot|trien|quat|lam|dung|xuat|sua|doi|thay|them|bo|rut gon|ngan|dai|xong chua|den dau|tien do|lau vay|sap xong|gui lai|xin lai|huy|thoi|khoan|doi anh|cho anh|anh nay|hinh nay|clip nay)\b/;
@@ -404,7 +452,13 @@ export async function resolveAiEndpoint(stateRoot, appEnvDir = "") {
 
 export function shouldConsultAiRouter(rawText, unifiedSession) {
   const clean = stripReplyAndMediaTags(rawText);
-  if (!clean || clean.startsWith("/")) return false;
+  if (!clean) return false;
+  const shortcut = parseExplicitAppShortcut(clean);
+  if (shortcut) {
+    if (shortcut.kind === "video_app") return true;
+    return Boolean(unifiedSession?.activeApp);
+  }
+  if (clean.startsWith("/")) return false;
   const norm = plainVi(clean);
 
   if (unifiedSession?.handoff?.targetApp) return true;
@@ -427,20 +481,24 @@ export function shouldConsultAiRouter(rawText, unifiedSession) {
 
 function inferTargetAppFromText(norm, fallbackApp = null) {
   if (
-    /\b(?:open\s*montage(?:inc)?|(?:video|clip|thuoc phim)\s+do\s+hoa|do\s+hoa\s+(?:studio|chuyen\s+dong|video|remotion)|motion\s+graphics?|studio\s+pro|ghep\s+(?:nhieu\s+)?(?:video|clip)|cat\s+khoang\s+lang)\b/.test(
+    /\b(?:open\s*montage(?:inc)?|videodohoa|vdh|dohoa|omvideo|(?:video|clip|thuoc phim)\s+do\s+hoa|do\s+hoa\s+(?:studio|chuyen\s+dong|video|remotion)|motion\s+graphics?|studio\s+pro|ghep\s+(?:nhieu\s+)?(?:video|clip)|cat\s+khoang\s+lang)\b/.test(
       norm
     )
   ) {
     return "openmontage-video";
   }
   if (
-    /\b(?:video\s+nguoi\s+dan|nguoi\s+dan\s+ai|mc[\s-]*video|video\s+mc|\bmc\b|nguoi\s+dan|nguoi\s+ao|avatar|khau\s+hinh|video\s+tho|clip\s+tho|giu\s+(?:nguyen\s+)?giong\s+goc)\b/.test(
+    /\b(?:video\s+nguoi\s+dan|nguoi\s+dan\s+ai|mc[\s-]*video|vdmc|videomc|nguoidan|videonguoidan|video\s+mc|\bmc\b|nguoi\s+dan|nguoi\s+ao|avatar|khau\s+hinh|video\s+tho|clip\s+tho|giu\s+(?:nguyen\s+)?giong\s+goc)\b/.test(
       norm
     )
   ) {
     return "mc-video";
   }
-  if (/\b(?:video\s+ngan(?:\s+ai)?|xuong\s+video|video[\s-]*factory|tao-video-reel|nhan\s+vat\s+ai)\b/.test(norm)) {
+  if (
+    /\b(?:video\s+ngan(?:\s+ai)?|videongan|vdn|vnai|xuongvideo|videoreel|xuong\s+video|video[\s-]*factory|tao-video-reel|taovideoreel|nhan\s+vat\s+ai)\b/.test(
+      norm
+    )
+  ) {
     return "video-factory-ai";
   }
   return fallbackApp;
@@ -540,6 +598,28 @@ export async function classifyContextualIntent({
   const clean = stripReplyAndMediaTags(userMessage);
   const norm = plainVi(clean);
 
+  // Instant 0ms deterministic routing when user starts message with an explicit app shortcut
+  const shortcut = parseExplicitAppShortcut(clean);
+  if (shortcut) {
+    if (shortcut.kind === "video_app") {
+      return {
+        intent: "create_new",
+        target_app: shortcut.targetApp,
+        merged_topic: shortcut.remainder,
+        from_shortcut: true,
+        shortcut: shortcut.shortcut,
+        source: "shortcut",
+      };
+    }
+    return {
+      intent: "general_chat",
+      target_app: "other",
+      from_shortcut: true,
+      shortcut: shortcut.shortcut,
+      source: "shortcut",
+    };
+  }
+
   // Check active cross-plugin handoff first (0ms)
   if (unifiedSession?.handoff?.targetApp && Date.now() - Number(unifiedSession.handoff.ts || 0) < HANDOFF_TTL_MS) {
     return {
@@ -589,10 +669,10 @@ export async function classifyContextualIntent({
     const systemPrompt =
       "Bạn là Bộ Điều Phối Ngữ Cảnh AI (AI Context Router) của hệ thống Em Trợ Lý trên Telegram.\n" +
       "Nhiệm vụ: Đọc ngữ cảnh phiên hiện tại và câu người dùng vừa nhắn (hiểu tự nhiên tiếng Việt, từ viết tắt như 'a'='anh', 'e'='em', 'ko'='không', 'dc'='được', khẩu ngữ như 'ổn áp', 'triển thôi', 'quất luôn', câu gộp nhiều ý), sau đó trả về DUY NHẤT 1 JSON hợp lệ.\n\n" +
-      "3 ứng dụng Video trong hệ thống:\n" +
-      '- "openmontage-video": Video Đồ Họa Studio (Motion graphics đa cảnh Remotion, infographic, B-Roll điện ảnh, lồng giọng đọc thuyết minh trên nền video quay sẵn người dùng gửi, hoặc ghép nối/cắt khoảng lặng video quay sẵn — MẶC ĐỊNH ƯU TIÊN SỐ 1 khi phiên đang có video clip đính kèm `số video clip vừa đính kèm > 0` mà người dùng không nêu rõ MC/nhân vật AI).\n' +
-      '- "mc-video": Video Người Dẫn AI (MC ảo / avatar khẩu hình thuyết trình kèm thẻ minh họa, hoặc dựng clip thô giữ giọng gốc).\n' +
-      '- "video-factory-ai": Video Ngắn AI (Video Reels/TikTok kể chuyện tạo bằng ảnh nhân vật AI xuyên suốt các cảnh — chỉ mặc định khi KHÔNG có video clip đính kèm và khách nói "tạo video ngắn/reel" chung chung không nêu đồ họa hay MC).\n\n' +
+      "3 ứng dụng Video trong hệ thống (kèm các tên viết tắt chính thức):\n" +
+      '- "openmontage-video": Video Đồ Họa Studio — viết tắt: `videodohoa`, `vdh`, `dohoa`, `omvideo`, `openmontage` (Motion graphics đa cảnh Remotion, infographic, B-Roll điện ảnh, lồng giọng đọc thuyết minh trên nền video quay sẵn người dùng gửi, hoặc ghép nối/cắt khoảng lặng video quay sẵn — MẶC ĐỊNH ƯU TIÊN SỐ 1 khi phiên đang có video clip đính kèm `số video clip vừa đính kèm > 0` mà người dùng không nêu rõ MC/nhân vật AI).\n' +
+      '- "mc-video": Video Người Dẫn AI — viết tắt: `mcvideo`, `vdmc`, `mc`, `nguoidan` (MC ảo / avatar khẩu hình thuyết trình kèm thẻ minh họa, hoặc dựng clip thô giữ giọng gốc).\n' +
+      '- "video-factory-ai": Video Ngắn AI — viết tắt: `videongan`, `vdn`, `vnai`, `xuongvideo` (Video Reels/TikTok kể chuyện tạo bằng ảnh nhân vật AI xuyên suốt các cảnh — chỉ mặc định khi KHÔNG có video clip đính kèm và khách nói "tạo video ngắn/reel" chung chung không nêu đồ họa hay MC).\n\n' +
       "Các `intent` hợp lệ:\n" +
       '- "approve": Người dùng đồng ý/duyệt bản nháp đang chờ để bắt đầu dựng video (VD: "A duyệt nhé", "ok triển đi e", "ổn đó xuất luôn", "chốt nha", "làm đi em").\n' +
       '- "edit_draft": Người dùng góp ý sửa nội dung kịch bản đang chờ duyệt và muốn xem lại bản nháp mới trước khi dựng (điền rõ yêu cầu sửa vào `edit_instructions`).\n' +

@@ -153,12 +153,12 @@ _APP_DEFAULT_NAMES = {
 }
 
 _APP_USAGE_GUIDES = {
-    "social-auto-publisher": "👉 Anh/chị có thể điền khóa kết nối (.env) trong Kho ứng dụng và nhắn yêu cầu lên lịch đăng bài Fanpage, YouTube, TikTok ngay tại đây.",
-    "mc-video": "👉 Anh/chị có thể gửi video tự quay hoặc nhắn chủ đề để dựng video MC AI, phụ đề Karaoke & thẻ kính mờ ngay tại đây.",
-    "openmontage-video": "👉 Anh/chị có thể nhắn chủ đề dựng video đồ họa chuyển động đa cảnh ngay tại đây hoặc sử dụng trực tiếp trên giao diện Studio.",
-    "video-factory-ai": '👉 Anh/chị có thể gửi video tự quay hoặc nhắn "Tạo video dọc 9:16 về chủ đề ..." ngay tại đây để bắt đầu sản xuất video.',
-    "zalo-personal": "👉 Anh/chị có thể gõ /zaloqr ngay tại đây (hoặc quét mã QR trên màn hình Em Trợ Lý) để đăng nhập Zalo cá nhân.",
-    "codex-cli": "👉 Công cụ lập trình & tự sửa lỗi Codex CLI đã sẵn sàng trên máy.",
+    "social-auto-publisher": "👉 Lệnh tắt: dangbai (hoặc /dangbai, dbdk) — Anh/chị điền khóa kết nối (.env) trong Kho ứng dụng rồi nhắn dangbai để lên lịch đăng Fanpage, YouTube, TikTok.",
+    "mc-video": '👉 Lệnh tắt: mcvideo (hoặc /mcvideo, vdmc) — Anh/chị gửi video tự quay hoặc nhắn "mcvideo 20s [chủ đề]" để dựng MC AI & hậu kỳ Karaoke ngay tại đây.',
+    "openmontage-video": '👉 Lệnh tắt: videodohoa (hoặc /videodohoa, vdh) — Anh/chị nhắn "vdh 24s [chủ đề]" để dựng video đồ họa đa cảnh hoặc ghép clip ngay tại đây.',
+    "video-factory-ai": '👉 Lệnh tắt: videongan (hoặc /videongan, vdn) — Anh/chị nhắn "vdn 20s [chủ đề]" ngay tại đây để sản xuất video ngắn Reels/TikTok.',
+    "zalo-personal": "👉 Lệnh tắt: /zaloqr (hoặc zaloqr, zalostatus) — Anh/chị gõ ngay tại đây để quét mã QR đăng nhập Zalo cá nhân.",
+    "codex-cli": "👉 Lệnh tắt: codex — Công cụ lập trình & tự sửa lỗi Codex CLI đã sẵn sàng trên máy.",
     "antigravity-suite": "👉 Môi trường lập trình AI Antigravity IDE tích hợp Codex đã sẵn sàng trên máy.",
     "combo-dev-3": "👉 Trọn gói Codex CLI, Antigravity IDE & Codex Extension đã sẵn sàng trên máy.",
 }

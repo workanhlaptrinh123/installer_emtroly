@@ -4,7 +4,12 @@
   "description": "Tạo video đồ họa chuyển động đa cảnh Studio Pro & biên tập ghép nối video quay sẵn Full HD (mặc định giọng Piper Quang Huy) ngay trong Telegram.",
   "commandAliases": [
     {"name": "openmontage", "kind": "runtime-slash"},
-    {"name": "videodohoa", "kind": "runtime-slash"}
+    {"name": "videodohoa", "kind": "runtime-slash"},
+    {"name": "vdh", "kind": "runtime-slash"},
+    {"name": "dohoa", "kind": "runtime-slash"},
+    {"name": "omvideo", "kind": "runtime-slash"},
+    {"name": "ungdung", "kind": "runtime-slash"},
+    {"name": "lenhtat", "kind": "runtime-slash"}
   ],
   "activation": {"onStartup": true},
   "configSchema": {

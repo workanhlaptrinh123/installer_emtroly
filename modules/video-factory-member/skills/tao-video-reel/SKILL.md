@@ -5,9 +5,9 @@ description: "Tạo video dọc 9:16 (1080x1920), ngang 16:9 hoặc vuông 1:1 c
 
 # Video Ngắn AI — Tạo Video Reel Chuẩn Editor Pro (Em Trợ Lý)
 
-Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, video TikTok/Reels/Shorts, hoặc yêu cầu đích danh **Video Ngắn AI** (tên cũ: *Xưởng Video AI*).
-- Nếu người dùng yêu cầu đích danh **Video Người Dẫn AI** (*MC Video* / người dẫn ảo khẩu hình nói chuyện): dùng skill `mc-video`.
-- Nếu người dùng yêu cầu đích danh **Video Đồ Họa Studio** (*OpenMontage* / video đồ họa chuyển động 4 cảnh): dùng skill `openmontage-video`.
+Dùng skill này khi người dùng yêu cầu tạo video ngắn, video reel, video TikTok/Reels/Shorts, yêu cầu đích danh **Video Ngắn AI** (tên cũ: *Xưởng Video AI*), hoặc gõ từ viết tắt **`videongan`**, **`vdn`**, **`vnai`**, **`xuongvideo`** (có hoặc không có dấu `/` ở đầu câu — bỏ qua tiền tố viết tắt khi lấy chủ đề).
+- Nếu người dùng yêu cầu đích danh **Video Người Dẫn AI** (*MC Video*) hoặc gõ **`mcvideo`** / **`vdmc`** / **`nguoidan`**: dùng skill `mc-video`.
+- Nếu người dùng yêu cầu đích danh **Video Đồ Họa Studio** (*OpenMontage*) hoặc gõ **`videodohoa`** / **`vdh`** / **`dohoa`**: dùng skill `openmontage-video`.
 
 ## Quy trình chuẩn Editor Pro
 
