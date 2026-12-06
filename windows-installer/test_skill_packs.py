@@ -39,18 +39,22 @@ class CustomerSkillPacksTests(unittest.TestCase):
             (oc_root / "openclaw.json").write_text("{}", encoding="utf-8")
 
             st0 = subprocess.run(
-                ["python", str(APPLIER), "status", "--pack", "skill-pack-office-data", "--openclaw-root", str(oc_root), "--home", str(fake_home), "--json"],
+                ["python", "-X", "utf8", str(APPLIER), "status", "--pack", "skill-pack-office-data", "--openclaw-root", str(oc_root), "--home", str(fake_home), "--json"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=True,
             )
             doc0 = json.loads(st0.stdout)
             self.assertFalse(doc0["packs"][0]["installed"])
 
             res = subprocess.run(
-                ["python", str(APPLIER), "apply", "--pack", "skill-pack-office-data", "--openclaw-root", str(oc_root), "--home", str(fake_home), "--json"],
+                ["python", "-X", "utf8", str(APPLIER), "apply", "--pack", "skill-pack-office-data", "--openclaw-root", str(oc_root), "--home", str(fake_home), "--json"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=True,
             )
             applied = json.loads(res.stdout)
@@ -62,9 +66,11 @@ class CustomerSkillPacksTests(unittest.TestCase):
                 self.assertTrue((fake_home / ".agents/skills" / sk / "SKILL.md").is_file())
 
             st1 = subprocess.run(
-                ["python", str(APPLIER), "status", "--pack", "skill-pack-office-data", "--openclaw-root", str(oc_root), "--home", str(fake_home), "--json"],
+                ["python", "-X", "utf8", str(APPLIER), "status", "--pack", "skill-pack-office-data", "--openclaw-root", str(oc_root), "--home", str(fake_home), "--json"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=True,
             )
             doc1 = json.loads(st1.stdout)
@@ -95,6 +101,8 @@ class CustomerSkillPacksTests(unittest.TestCase):
             proc = subprocess.run(
                 [
                     "python",
+                    "-X",
+                    "utf8",
                     str(APPLIER),
                     "sync-github",
                     "--zip-file",
@@ -108,6 +116,8 @@ class CustomerSkillPacksTests(unittest.TestCase):
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=True,
             )
             out = json.loads(proc.stdout)
@@ -138,6 +148,8 @@ class CustomerSkillPacksTests(unittest.TestCase):
             proc = subprocess.run(
                 [
                     "python",
+                    "-X",
+                    "utf8",
                     str(APPLIER),
                     "prune-bundle",
                     "--bundle-skills-dir",
@@ -149,6 +161,8 @@ class CustomerSkillPacksTests(unittest.TestCase):
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=True,
             )
             self.assertIn("pruned_internal_skills=2", proc.stdout)

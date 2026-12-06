@@ -450,10 +450,12 @@ class SmoothZeroErrorRegressionTests(unittest.TestCase):
                 "OPENCLAW_CONFIG_PATH": str(oc_root / "openclaw.json"),
             }
             res = subprocess.run(
-                [sys.executable, str(installer_py), "--no-restart"],
+                [sys.executable, "-X", "utf8", str(installer_py), "--no-restart"],
                 env=env,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=30,
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
