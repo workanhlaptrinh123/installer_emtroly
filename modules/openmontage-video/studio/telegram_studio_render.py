@@ -274,7 +274,12 @@ def _normalize_vi_tone_variants(text: str) -> str:
 def parse_brief_options(raw_prompt: str) -> tuple[str, int, str]:
     """Parse topic, requested duration (6..180s, default 20s), and aspect ratio ('16:9'|'9:16'|'1:1')."""
     text = _normalize_vi_tone_variants((raw_prompt or "").strip())
-    text = re.sub(r"^/(?:openmontage|videodohoa)\b\s*", "", text, flags=re.IGNORECASE).strip()
+    text = re.sub(
+        r"^/?(?:openmontage|videodohoa|video-do-hoa|vdh|dohoa|omvideo|om-video)\b[\s:,\-]*",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    ).strip()
 
     duration = 20
     m_dur = re.search(r"\b(\d{1,3})\s*(?:giây|giay|sec|seconds|s)\b", text, flags=re.IGNORECASE)

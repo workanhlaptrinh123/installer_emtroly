@@ -5,10 +5,10 @@ description: Tạo video dọc 1080×1920 Full HD ưu tiên số 1 hậu kỳ ch
 
 # Video Người Dẫn AI — Ưu Tiên Hậu Kỳ Video Tự Quay Studio Pro & MC Khẩu Hình (OpenClaw & Telegram)
 
-Dùng skill này khi người dùng yêu cầu tạo video có **người dẫn AI / MC ảo / avatar nói chuyện khẩu hình**, yêu cầu hậu kỳ **video tự quay / clip thô**, hoặc yêu cầu đích danh ứng dụng **Video Người Dẫn AI** (tên cũ: *MC Video*).
+Dùng skill này khi người dùng yêu cầu tạo video có **người dẫn AI / MC ảo / avatar nói chuyện khẩu hình**, yêu cầu hậu kỳ **video tự quay / clip thô**, yêu cầu đích danh ứng dụng **Video Người Dẫn AI** (tên cũ: *MC Video*), hoặc gõ từ viết tắt **`mcvideo`**, **`vdmc`**, **`mc`**, **`nguoidan`** (có hoặc không có dấu `/`).
 
-- Nếu người dùng muốn tạo video reel đa cảnh ảnh AI B-roll hoặc dựng reel đa cảnh từ video tự quay: dùng skill `tao-video-reel` (**Video Ngắn AI**).
-- Nếu người dùng muốn tạo video đồ họa chuyển động 4 cảnh chuẩn Studio: dùng skill `openmontage-video` (**Video Đồ Họa Studio**).
+- Nếu người dùng muốn tạo video reel đa cảnh ảnh AI B-roll hoặc gõ **`videongan`** / **`vdn`** / **`vnai`**: dùng skill `tao-video-reel` (**Video Ngắn AI**).
+- Nếu người dùng muốn tạo video đồ họa chuyển động chuẩn Studio hoặc gõ **`videodohoa`** / **`vdh`** / **`dohoa`**: dùng skill `openmontage-video` (**Video Đồ Họa Studio**).
 
 ## 1. Quy tắc ƯU TIÊN SỐ 1 — Video tự quay gửi qua Telegram
 

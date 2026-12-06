@@ -5,10 +5,10 @@ description: Điều phối hệ thống Video Đồ Họa Studio Pro (Remotion 
 
 # Video Đồ Họa Studio Pro (OpenMontage & Telegram)
 
-Skill này kết nối Em Trợ Lý với ứng dụng **Video Đồ Họa Studio** (`openmontage-video`) trong Kho ứng dụng để sản xuất video Motion Graphics, Explainer, Promo & Hậu kỳ Video Quay Sẵn Full HD (`1920×1080` ngang `16:9`, `1080×1920` dọc `9:16`, hoặc `1080×1080` vuông `1:1`).
+Skill này kết nối Em Trợ Lý với ứng dụng **Video Đồ Họa Studio** (`openmontage-video`) trong Kho ứng dụng để sản xuất video Motion Graphics, Explainer, Promo & Hậu kỳ Video Quay Sẵn Full HD (`1920×1080` ngang `16:9`, `1080×1920` dọc `9:16`, hoặc `1080×1080` vuông `1:1`). Kích hoạt ngay khi người dùng gõ **`videodohoa`**, **`vdh`**, **`dohoa`**, **`omvideo`**, **`openmontage`** (có hoặc không có dấu `/`).
 
-- Nếu người dùng yêu cầu **Video Ngắn AI** (*Xưởng Video AI* — video kể chuyện nhân vật AI xuyên suốt): dùng skill `tao-video-reel`.
-- Nếu người dùng yêu cầu **Video Người Dẫn AI** (*MC Video* — người dẫn AI khẩu hình nói chuyện): dùng skill `mc-video`.
+- Nếu người dùng yêu cầu **Video Ngắn AI** (*Xưởng Video AI*) hoặc gõ **`videongan`** / **`vdn`** / **`vnai`**: dùng skill `tao-video-reel`.
+- Nếu người dùng yêu cầu **Video Người Dẫn AI** (*MC Video*) hoặc gõ **`mcvideo`** / **`vdmc`** / **`nguoidan`**: dùng skill `mc-video`.
 
 ## 1. Hai chế độ sản xuất chuyên nghiệp
 
@@ -24,8 +24,9 @@ Skill này kết nối Em Trợ Lý với ứng dụng **Video Đồ Họa Studi
 
 ## 2. Cách gọi nhanh qua Telegram Plugin hoặc Dòng Lệnh
 
-- Tạo mới: `/videodohoa Tạo video 24s dọc về 5 cách tự động hóa báo cáo Excel với AI`
-- Ghép video quay sẵn: `/videodohoa Ghép video "D:\Videos\quay1.mp4" "D:\Videos\quay2.mp4" dọc`
+- Tên viết tắt hỗ trợ (gõ thẳng đầu câu hoặc thêm `/`): **`videodohoa`**, **`vdh`**, **`dohoa`**, **`omvideo`**, **`openmontage`**
+- Tạo mới: `vdh 24s dọc về 5 cách tự động hóa báo cáo Excel với AI` (hoặc `/videodohoa ...`)
+- Ghép video quay sẵn: `vdh Ghép video "D:\Videos\quay1.mp4" "D:\Videos\quay2.mp4" dọc`
 
 ## 3. Quy trình chuẩn của Agent (Duyệt Kịch Bản / Bản Dựng Đúng 1 Lần Trước Khi Xuất MP4)
 

@@ -29,11 +29,35 @@ const PENDING_RE = /^([0-9a-f]{64})\.(om-[a-z0-9_-]{4,36})\.pending$/i;
 const tgId = (v) => /^(?:telegram:)?(?:user:|direct:)?([1-9]\d*)$/.exec(String(v ?? "").trim())?.[1];
 
 const HELP_TEXT =
-  "🎬 Video Đồ Họa Studio Pro (AI Hiểu Ngữ Cảnh Tự Nhiên · Giọng Piper Quang Huy mặc định · Hậu Kỳ Video Quay Sẵn)\n" +
-  "• Tạo mới từ ý tưởng: /videodohoa Tạo video 24s dọc về 5 cách tự động hóa công việc với AI\n" +
-  "• Gửi kèm ảnh hoặc nhiều clip quay sẵn rồi nhắn yêu cầu tự nhiên — AI tự gom ngữ cảnh & lên kịch bản duyệt 1 lần\n" +
-  "• Có thể nhắn tự nhiên: “A duyệt nhé”, “Rút gọn câu 2 rồi xuất luôn”, “Xong chưa em?”, hoặc “Chuyển kịch bản sang MC Video”\n" +
+  "🎬 Video Đồ Họa Studio Pro — Viết tắt: videodohoa · vdh · dohoa · omvideo (gõ thẳng hoặc thêm / đều được)\n" +
+  "• Tạo mới từ ý tưởng: vdh 24s dọc về 5 cách tự động hóa công việc với AI\n" +
+  "• Hậu kỳ / Ghép clip quay sẵn: Gửi ảnh hoặc clip vào đây rồi nhắn vdh [yêu cầu] — AI tự gom ngữ cảnh & lên kịch bản duyệt 1 lần\n" +
+  "• Duyệt tự nhiên: “A duyệt nhé”, “Rút gọn câu 2 rồi xuất luôn”, hoặc gõ mcvideo / videongan để đổi ứng dụng\n" +
   "• Giao diện bàn dựng trên máy: bấm nút “Mở” trong Kho ứng dụng (http://127.0.0.1:4750).";
+
+const APP_SHORTCUTS_GUIDE =
+  "⚡ BẢNG TÊN VIẾT TẮT CÁC ỨNG DỤNG EM TRỢ LÝ\n" +
+  "(Anh gõ thẳng từ viết tắt đầu câu hoặc thêm dấu / đều hiểu ngay)\n\n" +
+  "🎬 1. NHÓM 3 ỨNG DỤNG TẠO VIDEO:\n" +
+  "• mcvideo (hoặc vdmc, mc, nguoidan) → Video Người Dẫn AI (MC ảo nhép môi Ditto / hậu kỳ clip người thật giữ giọng gốc)\n" +
+  "  VD: mcvideo 20s 3 mẹo làm việc với AI\n" +
+  "• videodohoa (hoặc vdh, dohoa, omvideo) → Video Đồ Họa Studio (Motion Graphics đa cảnh, B-Roll HD, ghép & cắt khoảng lặng nhiều clip)\n" +
+  "  VD: vdh 24s dọc 5 cách tự động hóa Excel\n" +
+  "• videongan (hoặc vdn, vnai, xuongvideo) → Video Ngắn AI (Reels/TikTok/Shorts đa cảnh nhân vật AI đồng nhất & tự đăng kênh)\n" +
+  "  VD: vdn 20s lợi ích của AI cho dân văn phòng\n\n" +
+  "🚀 2. NHÓM ỨNG DỤNG TỰ ĐỘNG HÓA & KẾT NỐI:\n" +
+  "• dangbai (hoặc dbdk) → Đăng Bài Đa Kênh (Google Sheet → Fanpage, YouTube, TikTok)\n" +
+  "• zaloqr / zalostatus / zalopair → Kết Nối Zalo Cá Nhân (lấy QR, xem trạng thái, duyệt pairing)\n" +
+  "• fanpage (hoặc cskh) → Chăm Sóc Fanpage AI & Hộp thư CSKH\n" +
+  "• tudong (hoặc lichchay, n8n) → Đặt lịch chạy tự động & Watchdog\n" +
+  "• codex (hoặc codeai) → Giao việc lập trình / kiểm tra code với Codex CLI\n" +
+  "• updateskills (hoặc khoskill) → Cập nhật Kho Skill mới nhất từ GitHub\n\n" +
+  "🛠️ 3. TIỆN ÍCH NHANH HẰNG NGÀY:\n" +
+  "• taoanh (hoặc anhai) → Tạo ảnh AI chuẩn nét\n" +
+  "• giongdoc (hoặc tts) → Đọc văn bản / chuyển file chữ sang MP3\n" +
+  "• bocsub (hoặc cloneytb) → Bóc phụ đề / lấy kịch bản video FB, YouTube\n" +
+  "• taoword / ebook / gdrive → Xuất báo cáo Word, Ebook PDF, đồng bộ Google Drive\n" +
+  "• ungdung (hoặc lenhtat) → Xem lại bảng tên viết tắt này bất cứ lúc nào.";
 
 function resolveOwner(ctx, config, accountId) {
   if ((ctx.channelId ?? ctx.channel) !== "telegram" || (ctx.accountId && ctx.accountId !== accountId)) return;
@@ -556,12 +580,12 @@ export default {
       return { text: "Em đang gửi lại MP4 Video Đồ Họa Studio vào đây cho anh nhé!" };
     }
 
-    async function handleSlashCommand(sender, rawArgs) {
+    async function handleSlashCommand(sender, rawArgs, { extraClips = [], extraImages = [] } = {}) {
       try {
         await mkdir(deliveryDir, { recursive: true });
         const unified = await readUnifiedSession(stateRoot, accountId, sender);
-        const clips = unified.clips.map((x) => x.path);
-        const images = unified.images.map((x) => x.path);
+        const clips = [...new Set([...extraClips, ...unified.clips.map((x) => x.path)].filter(Boolean))];
+        const images = [...new Set([...extraImages, ...unified.images.map((x) => x.path)].filter(Boolean))];
         let prompt = stripReplyAndMediaTags(rawArgs);
 
         if (!prompt) {
@@ -599,7 +623,7 @@ export default {
       }
     }
 
-    for (const cmdName of ["openmontage", "videodohoa"]) {
+    for (const cmdName of ["openmontage", "videodohoa", "vdh", "dohoa", "omvideo"]) {
       api.registerCommand({
         name: cmdName,
         description: "Tạo video đồ họa Studio Pro đa cảnh hoặc biên tập ghép nối video quay sẵn Full HD",
@@ -614,6 +638,25 @@ export default {
             return { text: `Lệnh /${cmdName} chỉ dùng trong chat riêng của chủ bot Telegram.` };
           }
           return handleSlashCommand(sender, ctx.args ?? "");
+        },
+      });
+    }
+
+    for (const helpCmd of ["ungdung", "lenhtat"]) {
+      api.registerCommand({
+        name: helpCmd,
+        description: "Xem danh sách ứng dụng và bảng tên viết tắt ra lệnh nhanh qua Telegram",
+        channels: ["telegram"],
+        requireAuth: true,
+        requiredScopes: ["operator.admin"],
+        exposeSenderIsOwner: true,
+        acceptsArgs: true,
+        async handler(ctx) {
+          const sender = resolveOwner(ctx, ctx.config, accountId);
+          if (!sender || ctx.isAuthorizedSender !== true || ctx.senderIsOwner === false) {
+            return { text: `Lệnh /${helpCmd} chỉ dùng trong chat riêng của chủ bot Telegram.` };
+          }
+          return { text: APP_SHORTCUTS_GUIDE };
         },
       });
     }
@@ -643,6 +686,10 @@ export default {
           typeof event.body === "string" && event.body.trim() && !event.content.trim() ? event.body : event.content
         );
         const normUserText = plainVi(cleanUserText);
+
+        if (/^\/?(?:ungdung|lenhtat|dsungdung|danh\s+sach\s+(?:ung\s+dung|lenh\s+tat|viet\s+tat))[!.?\s]*$/i.test(normUserText)) {
+          return { handled: true, text: APP_SHORTCUTS_GUIDE };
+        }
 
         // Guard 1: Intercept ANY Telegram media download timeout (with or without caption)
         // Clear stale clips so a follow-up text message NEVER silently renders an old video by mistake!
@@ -774,6 +821,26 @@ export default {
           userMessage: event.content,
           unifiedSession: unified,
         });
+
+        if (decision.from_shortcut) {
+          if (decision.target_app === "openmontage-video") {
+            const reply = await handleSlashCommand(sender, decision.merged_topic ?? "", {
+              extraClips: allClips,
+              extraImages: allImages,
+            });
+            return { handled: true, text: reply.text };
+          }
+          if (unified.activeApp === "openmontage-video") {
+            await clearOmApproval(sender);
+            await updateUnifiedSession(stateRoot, accountId, sender, {
+              activeApp: decision.target_app === "video-factory-ai" ? "video-factory-ai" : null,
+              stage: "idle",
+              ...(decision.merged_topic ? { topic: decision.merged_topic } : {}),
+              handoff: null,
+            });
+          }
+          return;
+        }
 
         // If THIS message attached a video clip and AI router classified caption as general_chat:
         // - Allow explicit non-editing requests (transcription/STT, summary, translation, Q&A) or active MC-Video sessions to pass through!
