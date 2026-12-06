@@ -1,6 +1,14 @@
 ﻿[CmdletBinding()]
 param(
-  [switch]$Update
+  [switch]$Update,
+  [switch]$OpenOnly,
+  [switch]$ConfigureOnly,
+  [switch]$NoOpen,
+  [string]$TelegramConfig = '',
+  [string]$TelegramMode = '',
+  [string]$BotToken = '',
+  [string]$OwnerIds = '',
+  [string]$GroupIds = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -49,8 +57,16 @@ function Resolve-EmTroLyPythonForMcVideo {
 }
 
 $pyInfo = Resolve-EmTroLyPythonForMcVideo
-$pythonArgs = @($pyInfo.Prefix) + @('-X', 'utf8', (Join-Path $PSScriptRoot 'install_mc_video.py'), '--open')
+$pythonArgs = @($pyInfo.Prefix) + @('-X', 'utf8', (Join-Path $PSScriptRoot 'install_mc_video.py'))
+if ($NoOpen -or $ConfigureOnly) { $pythonArgs += '--no-open' } else { $pythonArgs += '--open' }
 if ($Update) { $pythonArgs += '--update' }
+if ($OpenOnly) { $pythonArgs += '--open-only' }
+if ($ConfigureOnly) { $pythonArgs += '--configure-only' }
+if (-not [string]::IsNullOrWhiteSpace($TelegramConfig)) { $pythonArgs += @('--telegram-config', $TelegramConfig) }
+if (-not [string]::IsNullOrWhiteSpace($TelegramMode)) { $pythonArgs += @('--telegram-mode', $TelegramMode) }
+if (-not [string]::IsNullOrWhiteSpace($BotToken)) { $pythonArgs += @('--bot-token', $BotToken) }
+if (-not [string]::IsNullOrWhiteSpace($OwnerIds)) { $pythonArgs += @('--owner-ids', $OwnerIds) }
+if (-not [string]::IsNullOrWhiteSpace($GroupIds)) { $pythonArgs += @('--group-ids', $GroupIds) }
 $prevEap = $ErrorActionPreference
 try {
   $ErrorActionPreference = 'Continue'

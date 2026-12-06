@@ -1,11 +1,14 @@
 {
   "id": "phongbanai-video",
   "name": "Video Người Dẫn AI",
-  "description": "Tạo và hậu kỳ Video Người Dẫn AI (mcvideo / vdmc) trong Telegram riêng của chủ bot.",
+  "description": "Tạo và hậu kỳ Video Người Dẫn AI (mcvideo / vdmc / mc) qua Bot riêng, Chủ sở hữu hoặc Nhóm Telegram được cấp quyền.",
   "commandAliases": [
     {"name": "mcvideo", "kind": "runtime-slash"},
     {"name": "vdmc", "kind": "runtime-slash"},
+    {"name": "videomc", "kind": "runtime-slash"},
+    {"name": "mc", "kind": "runtime-slash"},
     {"name": "nguoidan", "kind": "runtime-slash"},
+    {"name": "videonguoidan", "kind": "runtime-slash"},
     {"name": "taovideo", "kind": "runtime-slash"}
   ],
   "activation": {"onStartup": true},
@@ -15,7 +18,10 @@
     "properties": {
       "accountId": {"type": "string", "minLength": 1},
       "rawEditorDir": {"type": "string", "minLength": 1},
-      "editorPort": {"type": "integer", "minimum": 1024, "maximum": 65535}
+      "editorPort": {"type": "integer", "minimum": 1024, "maximum": 65535},
+      "ownerIds": {"type": "array", "items": {"type": "string"}},
+      "groupIds": {"type": "array", "items": {"type": "string"}},
+      "customAccess": {"type": "boolean"}
     }
   }
 }

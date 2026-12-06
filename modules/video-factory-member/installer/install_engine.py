@@ -1020,8 +1020,21 @@ def run_install(
             has_oc = bool(opts.env.found and opts.env.config_path and Path(opts.env.config_path).is_file())
             if has_oc:
                 existing_sep_tok = (Path(opts.env.state_dir) / "telegram-video.token").is_file()
-                if opts.install_video_core and opts.mode == "separate_bot" and not opts.bot_token.strip() and not opts.update_only and not existing_sep_tok:
-                    raise RuntimeError("Chế độ Bot riêng yêu cầu nhập Telegram Bot Token.")
+                if opts.install_video_core and opts.mode == "separate_bot" and not opts.bot_token.strip() and not existing_sep_tok:
+                    has_emtroly_bot = (Path(opts.env.state_dir) / "telegram.token").is_file()
+                    if not has_emtroly_bot:
+                        try:
+                            raw_oc = json.loads(Path(opts.env.config_path).read_text(encoding="utf-8-sig"))
+                            has_emtroly_bot = bool((raw_oc.get("channels") or {}).get("telegram"))
+                        except Exception:
+                            has_emtroly_bot = False
+                    if has_emtroly_bot:
+                        opts.mode = "existing_bot"
+                        on_log("  Chưa nhập Telegram Bot Token riêng — tự động mặc định dùng Bot Telegram của Em Trợ Lý.")
+                    else:
+                        raise RuntimeError(
+                            "Bạn chọn dùng Bot Telegram riêng nhưng chưa nhập Telegram Bot Token (và chưa có Bot mặc định của Em Trợ Lý)."
+                        )
             else:
                 if opts.bot_token.strip():
                     norm_owners = [str(x).strip() for x in (opts.owner_ids or []) if str(x).strip()]
@@ -1459,7 +1472,16 @@ def run_install(
                     api_key=opts.api_key,
                 )
                 on_log(f"  Đã sao lưu openclaw.json -> {bak.name}")
-                agents_to_grant = ["video-creator"] if opts.mode == "separate_bot" else ["main"]
+                agents_to_grant = ["main"]
+                try:
+                    merged_cfg = json.loads((sd / "openclaw.json").read_text(encoding="utf-8-sig"))
+                    agent_entries = ((merged_cfg.get("agents") or {}).get("entries") or {})
+                    for extra_ag in ("video-creator", "telegram-group-full"):
+                        if extra_ag in agent_entries:
+                            agents_to_grant.append(extra_ag)
+                except Exception:
+                    if opts.mode == "separate_bot":
+                        agents_to_grant.append("video-creator")
                 ok, msg = grant_exec_approvals(opts.env.openclaw_cmd, sd, agents_to_grant)
                 on_log(f"  Exec approvals: {msg}")
                 if not ok:

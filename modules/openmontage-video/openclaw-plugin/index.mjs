@@ -9,6 +9,7 @@ import {
   classifyContextualIntent,
   getInstantTurnMedia,
   hasMediaDownloadFailure,
+  isBotRenderedMediaPath,
   markMediaEntriesConsumed,
   noteInstantTurnMedia,
   parseMediaDownloadFailure,
@@ -30,6 +31,7 @@ const DELIVERY_TTL = 2 * 60 * 60 * 1000;
 const APPROVAL_TTL = 2 * 60 * 60 * 1000;
 const PENDING_RE = /^([0-9a-f]{64})\.(om-[a-z0-9_-]{4,36})\.pending$/i;
 const tgId = (v) => /^(?:telegram:)?(?:user:|direct:)?([1-9]\d*)$/.exec(String(v ?? "").trim())?.[1];
+const tgGroupId = (v) => /^(?:telegram:)?(?:group:|channel:)?(-[1-9]\d*)(?:$|:)/i.exec(String(v ?? "").trim())?.[1];
 
 const HELP_TEXT =
   "🎬 Video Đồ Họa Studio Pro — Viết tắt: videodohoa · vdh · dohoa · omvideo (gõ thẳng hoặc thêm / đều được)\n" +
@@ -62,14 +64,77 @@ const APP_SHORTCUTS_GUIDE =
   "• taoword / ebook / gdrive → Xuất báo cáo Word, Ebook PDF, đồng bộ Google Drive\n" +
   "• ungdung (hoặc lenhtat) → Xem lại bảng tên viết tắt này bất cứ lúc nào.";
 
-function resolveOwner(ctx, config, accountId) {
-  if ((ctx.channelId ?? ctx.channel) !== "telegram" || (ctx.accountId && ctx.accountId !== accountId)) return;
-  const sender = tgId(ctx.senderId ?? ctx.from);
-  if (!sender || !(config?.commands?.ownerAllowFrom ?? []).some((e) => tgId(e) === sender)) return;
-  const routes = [ctx.from, ctx.to, ctx.conversationId].filter(Boolean).map(String);
-  if (routes.some((r) => /^(?:-)|:group:|:channel:|:-[0-9]/i.test(r)) || /:telegram:(?:group|channel):/.test(ctx.sessionKey ?? "")) return;
-  const direct = /:telegram:direct:([1-9]\d*)(?:$|:)/.exec(ctx.sessionKey ?? "")?.[1];
-  if (routes.some((r) => tgId(r) === sender) || direct === sender) return sender;
+function configuredOwnerIds(config, accountId, entryCfg) {
+  const explicit = Array.isArray(entryCfg?.ownerIds) ? entryCfg.ownerIds.map(tgId).filter(Boolean) : [];
+  if (explicit.length > 0) return [...new Set(explicit)];
+  const tg = config?.channels?.telegram;
+  const acc = tg?.accounts?.[accountId];
+  const allow = acc?.allowFrom ?? tg?.allowFrom ?? [];
+  const allowIds = allow.map(tgId).filter(Boolean);
+  if (allowIds.length > 0) return [...new Set(allowIds)];
+  const isAllowlist = (acc?.dmPolicy ?? tg?.dmPolicy) === "allowlist";
+  return [
+    ...new Set(
+      (config?.commands?.ownerAllowFrom ?? [])
+        .map(tgId)
+        .filter((id) => id && (!isAllowlist || !allow.length || allow.some((v) => v === "*" || tgId(v) === id)))
+    ),
+  ];
+}
+
+function configuredGroupIds(config, accountId, entryCfg) {
+  if (Array.isArray(entryCfg?.groupIds) && (entryCfg.groupIds.length > 0 || entryCfg?.customAccess === true)) {
+    return [...new Set(entryCfg.groupIds.map(tgGroupId).filter(Boolean))];
+  }
+  const tg = config?.channels?.telegram;
+  const acc = tg?.accounts?.[accountId];
+  const groupsObj = acc?.groups ?? tg?.groups ?? {};
+  return [...new Set(Object.keys(groupsObj).map(tgGroupId).filter(Boolean))];
+}
+
+function resolveAuthorizedTarget(ctx, event, config, accountId, entryCfg) {
+  const ch = ctx?.channelId ?? ctx?.channel ?? event?.channel;
+  const acc = ctx?.accountId ?? event?.accountId;
+  if (ch !== "telegram" || (acc && acc !== accountId)) return;
+  const sessionKey = String(ctx?.sessionKey ?? event?.sessionKey ?? "");
+  const routeCandidates = [
+    ctx?.conversationId,
+    event?.conversationId,
+    event?.metadata?.groupId,
+    ctx?.to,
+    event?.metadata?.to,
+    ctx?.from,
+    event?.from,
+  ]
+    .filter(Boolean)
+    .map(String);
+
+  let groupChatId = /:telegram:(?:group|channel):(-[1-9]\d*)(?:$|:)/i.exec(sessionKey)?.[1] || "";
+  if (!groupChatId) {
+    for (const r of routeCandidates) {
+      const m = tgGroupId(r);
+      if (m) {
+        groupChatId = m;
+        break;
+      }
+    }
+  }
+  if (groupChatId || event?.isGroup === true) {
+    if (!groupChatId) return;
+    const allowedGroups = configuredGroupIds(config, accountId, entryCfg);
+    if (allowedGroups.includes(groupChatId)) {
+      return groupChatId;
+    }
+    return;
+  }
+
+  const sender = tgId(ctx?.senderId ?? event?.senderId ?? ctx?.from ?? event?.from);
+  if (!sender) return;
+  const allowedOwners = configuredOwnerIds(config, accountId, entryCfg);
+  if (!allowedOwners.includes(sender)) return;
+  if (/:telegram:(?:group|channel):/i.test(sessionKey)) return;
+  const direct = /:telegram:direct:([1-9]\d*)(?:$|:)/i.exec(sessionKey)?.[1];
+  if (routeCandidates.some((r) => tgId(r) === sender) || direct === sender || !routeCandidates.length) return sender;
 }
 
 export default {
@@ -87,23 +152,29 @@ export default {
     const pendingPath = (sender, jobId) => path.join(deliveryDir, `${senderKey(sender)}.${jobId}.pending`);
     const awaitingPath = (sender) => path.join(deliveryDir, `${senderKey(sender)}.awaiting.json`);
 
+    function activeEntryConfig(cfg) {
+      return cfg?.plugins?.entries?.["openmontage-video"]?.config ?? api.pluginConfig ?? {};
+    }
+
+    function activeAccountId(cfg) {
+      return activeEntryConfig(cfg)?.accountId ?? accountId;
+    }
+
     function activeConfig() {
       const cfg = api.runtime.config.current();
       const tg = cfg?.channels?.telegram;
       const entry = cfg?.plugins?.entries?.["openmontage-video"];
-      const acc = tg?.accounts?.[accountId];
+      const effAcc = activeAccountId(cfg);
+      const acc = tg?.accounts?.[effAcc];
       if (!tg || (tg.accounts && !acc) || cfg?.plugins?.enabled === false || entry?.enabled === false || tg.enabled === false || acc?.enabled === false) return;
       return cfg;
     }
 
-    function authorizedOwners(cfg) {
-      const tg = cfg?.channels?.telegram;
-      const acc = tg?.accounts?.[accountId];
-      const allow = acc?.allowFrom ?? tg?.allowFrom ?? [];
-      const isAllowlist = (acc?.dmPolicy ?? tg?.dmPolicy) === "allowlist";
-      return (cfg?.commands?.ownerAllowFrom ?? [])
-        .map(tgId)
-        .filter((id) => id && (!isAllowlist || allow.some((v) => v === "*" || tgId(v) === id)));
+    function authorizedTargets(cfg) {
+      if (!cfg) return [];
+      const effAcc = activeAccountId(cfg);
+      const entryCfg = activeEntryConfig(cfg);
+      return [...new Set([...configuredOwnerIds(cfg, effAcc, entryCfg), ...configuredGroupIds(cfg, effAcc, entryCfg)])];
     }
 
     async function readJsonSafe(file) {
@@ -198,7 +269,7 @@ export default {
       const guard = () => {
         signal.throwIfAborted();
         const cfg = activeConfig();
-        if (!authorizedOwners(cfg).includes(sender)) throw new Error("Telegram OpenMontage delivery unauthorized");
+        if (!authorizedTargets(cfg).includes(sender)) throw new Error("Telegram OpenMontage delivery unauthorized");
         return cfg;
       };
       guard();
@@ -239,6 +310,24 @@ export default {
         return false;
       }
 
+      const markDeliveredSession = () =>
+        updateUnifiedSession(stateRoot, accountId, sender, (cur, now) => {
+          const keepOtherApp = Boolean(cur.activeApp && cur.activeApp !== "openmontage-video");
+          return {
+            ...(keepOtherApp
+              ? {}
+              : {
+                  activeApp: "openmontage-video",
+                  stage: st.state === "done" ? "done" : "idle",
+                  jobId,
+                }),
+            clips: markMediaEntriesConsumed(cur.clips),
+            images: markMediaEntriesConsumed(cur.images),
+            lastMediaConsumedAt: now,
+            holdForMoreMedia: false,
+          };
+        }).catch(() => {});
+
       try {
         if (st.state === "done" && buf) {
           guard();
@@ -256,28 +345,22 @@ export default {
         const send = asset ? adapter?.sendMedia : adapter?.sendText;
         if (!send) throw new Error("Telegram outbound adapter unavailable");
         const cfg = guard();
+        const effOutAccount = activeAccountId(cfg);
         const confirmed = await send({
           cfg,
           to: `telegram:${sender}`,
-          accountId,
+          accountId: effOutAccount,
           text,
           signal,
           assertDirectAdapterHandoff: guard,
           ...(asset ? { mediaUrl: asset.path, mediaLocalRoots: [path.dirname(asset.path)] } : {}),
         });
         if (!confirmed?.messageId) throw new Error("Telegram OpenMontage delivery not confirmed");
-        await updateUnifiedSession(stateRoot, accountId, sender, (cur, now) => ({
-          activeApp: "openmontage-video",
-          stage: st.state === "done" ? "done" : "idle",
-          jobId,
-          clips: markMediaEntriesConsumed(cur.clips),
-          images: markMediaEntriesConsumed(cur.images),
-          lastMediaConsumedAt: now,
-          holdForMoreMedia: false,
-        })).catch(() => {});
+        await markDeliveredSession();
         return true;
       } catch (adapterErr) {
-        guard();
+        const cfg = guard();
+        const effOutAccount = activeAccountId(cfg);
         const outDir = path.join(stateRoot, "media", "outbound");
         await mkdir(outDir, { recursive: true });
         let stagedMedia = "";
@@ -285,7 +368,7 @@ export default {
           stagedMedia = path.join(outDir, `${jobId}.mp4`);
           await writeFile(stagedMedia, buf);
         }
-        const cliArgs = ["message", "send", "--channel", "telegram", "--account", accountId, "--target", String(sender), "--message", text, "--json"];
+        const cliArgs = ["message", "send", "--channel", "telegram", "--account", effOutAccount, "--target", `telegram:${sender}`, "--message", text, "--json"];
         if (stagedMedia) cliArgs.push("--media", stagedMedia);
 
         const winLauncher = path.join(stateRoot, "openclaw-instance.ps1");
@@ -315,15 +398,7 @@ export default {
         if (!(parsed?.messageId || parsed?.payload?.messageId)) {
           throw adapterErr;
         }
-        await updateUnifiedSession(stateRoot, accountId, sender, (cur, now) => ({
-          activeApp: "openmontage-video",
-          stage: st.state === "done" ? "done" : "idle",
-          jobId,
-          clips: markMediaEntriesConsumed(cur.clips),
-          images: markMediaEntriesConsumed(cur.images),
-          lastMediaConsumedAt: now,
-          holdForMoreMedia: false,
-        })).catch(() => {});
+        await markDeliveredSession();
         return true;
       }
     }
@@ -339,7 +414,7 @@ export default {
           everyMs: 5000,
           async run() {
             const entries = await readdir(deliveryDir, { withFileTypes: true }).catch(() => []);
-            const ownersMap = new Map(authorizedOwners(activeConfig()).map((id) => [senderKey(id), id]));
+            const ownersMap = new Map(authorizedTargets(activeConfig()).map((id) => [senderKey(id), id]));
             for (const entry of entries) {
               if (scheduler.signal.aborted) return;
               const m = entry.isFile() && PENDING_RE.exec(entry.name);
@@ -390,7 +465,7 @@ export default {
         if (!p) continue;
         const ct = String(m?.contentType ?? "").toLowerCase();
         if (m?.kind === "video" || ct.startsWith("video/") || /\.(?:mp4|mov|mkv|webm|m4v|avi)$/i.test(p)) {
-          videos.push(p);
+          if (!isBotRenderedMediaPath(p)) videos.push(p);
         } else if (m?.kind === "image" || ct.startsWith("image/") || /\.(?:jpe?g|png|webp|bmp)$/i.test(p)) {
           images.push(p);
         }
@@ -424,7 +499,7 @@ export default {
         const st = await stat(full).catch(() => null);
         if (!st || !st.size || now - st.mtimeMs > RECENT_WINDOW_MS || st.mtimeMs <= minFreshMtime) continue;
         if (wantsVideo && /\.(?:mp4|mov|mkv|webm|m4v|avi)$/i.test(ent.name)) {
-          foundVideos.push({ path: full, mtimeMs: st.mtimeMs });
+          if (!isBotRenderedMediaPath(full)) foundVideos.push({ path: full, mtimeMs: st.mtimeMs });
         } else if (wantsImage && /\.(?:jpe?g|png|webp|bmp)$/i.test(ent.name)) {
           foundImages.push({ path: full, mtimeMs: st.mtimeMs });
         }
@@ -448,11 +523,9 @@ export default {
 
     api.on("message_received", (event, ctx) => {
       const cfg = activeConfig();
-      const sender = resolveOwner(
-        { ...ctx, senderId: event.senderId ?? ctx.senderId, from: event.from, sessionKey: event.sessionKey ?? ctx.sessionKey },
-        cfg,
-        accountId
-      );
+      if (!cfg) return;
+      const effAcc = activeAccountId(cfg);
+      const sender = resolveAuthorizedTarget(ctx, event, cfg, effAcc, activeEntryConfig(cfg));
       if (!sender) return;
       const { videos, images } = extractInboundMediaPaths(event);
       if (event.mediaStagingPending && !videos.length && !images.length) return;
@@ -497,7 +570,17 @@ export default {
       if (busyMsg) return { text: busyMsg };
       const { pyBin, runnerScript } = await ensureRunnerPaths();
       const draftJobId = existingJobId || `om-${randomUUID().replace(/-/g, "").slice(0, 12)}`;
-      const args = ["-X", "utf8", runnerScript, "--om-root", omDir, "--job-id", draftJobId, "--prompt", promptText, "--plan-only"];
+      const effAcc = activeAccountId(activeConfig());
+      const args = [
+        "-X", "utf8", runnerScript,
+        "--om-root", omDir,
+        "--job-id", draftJobId,
+        "--prompt", promptText,
+        `--telegram-target=${sender}`,
+        "--telegram-account", effAcc,
+        "--openclaw-root", stateRoot,
+        "--plan-only",
+      ];
       if (clipsToUse.length) args.push("--clips", ...clipsToUse);
       if (imagesToUse.length) args.push("--images", ...imagesToUse);
       const { stdout } = await execFileAsync(
@@ -553,14 +636,15 @@ export default {
         handoff: null,
       }));
 
+      const effAcc = activeAccountId(activeConfig());
       const spawnArgs = [
         "-X", "utf8", runnerScript,
         "--om-root", omDir,
         "--job-id", jobId,
         "--prompt", approvedPrompt,
         "--status-file", stFile,
-        "--telegram-target", String(sender),
-        "--telegram-account", accountId,
+        `--telegram-target=${sender}`,
+        "--telegram-account", effAcc,
         "--openclaw-root", stateRoot,
         "--approved",
       ];
@@ -603,7 +687,11 @@ export default {
         return { text: `⏳ Video Đồ Họa Studio đang xử lý bước: ${stageMap[st.stage] || st.stage || "kết xuất"} — hoàn tất em gửi MP4 ngay cho anh nhé!` };
       }
       if (st.state === "failed") return { text: `❌ Bản dựng gặp lỗi: ${st.error ?? ""}` };
-      await updateUnifiedSession(stateRoot, accountId, sender, { activeApp: "openmontage-video", stage: "done", jobId: lastJob }).catch(() => {});
+      await updateUnifiedSession(stateRoot, accountId, sender, (cur) =>
+        cur.activeApp && cur.activeApp !== "openmontage-video"
+          ? {}
+          : { activeApp: "openmontage-video", stage: "done", jobId: lastJob }
+      ).catch(() => {});
       return { text: "✅ Video Đồ Họa Studio đã hoàn tất rồi anh! Anh nhắn “Gửi lại video” nếu muốn em gửi lại file MP4 nhé." };
     }
 
@@ -631,8 +719,14 @@ export default {
       try {
         await mkdir(deliveryDir, { recursive: true });
         const unified = await readUnifiedSession(stateRoot, accountId, sender);
-        const clips = [...new Set([...extraClips, ...unified.clips.map((x) => x.path)].filter(Boolean))];
-        const images = [...new Set([...extraImages, ...unified.images.map((x) => x.path)].filter(Boolean))];
+        const clips = [
+          ...new Set(
+            [...extraClips, ...unified.clips.filter((x) => !x.consumed).map((x) => x.path)].filter(
+              (p) => p && !isBotRenderedMediaPath(p)
+            )
+          ),
+        ];
+        const images = [...new Set([...extraImages, ...unified.images.filter((x) => !x.consumed).map((x) => x.path)].filter(Boolean))];
         let prompt = stripReplyAndMediaTags(rawArgs);
 
         if (!prompt) {
@@ -675,14 +769,14 @@ export default {
         name: cmdName,
         description: "Tạo video đồ họa Studio Pro đa cảnh hoặc biên tập ghép nối video quay sẵn Full HD",
         channels: ["telegram"],
-        requireAuth: true,
-        requiredScopes: ["operator.admin"],
-        exposeSenderIsOwner: true,
+        requireAuth: false,
         acceptsArgs: true,
         async handler(ctx) {
-          const sender = resolveOwner(ctx, ctx.config, accountId);
-          if (!sender || ctx.isAuthorizedSender !== true || ctx.senderIsOwner === false) {
-            return { text: `Lệnh /${cmdName} chỉ dùng trong chat riêng của chủ bot Telegram.` };
+          const cfg = ctx.config ?? activeConfig();
+          const effAcc = activeAccountId(cfg);
+          const sender = resolveAuthorizedTarget(ctx, null, cfg, effAcc, activeEntryConfig(cfg));
+          if (!sender || !authorizedTargets(cfg).includes(sender)) {
+            return { text: `Lệnh /${cmdName} chỉ dùng trong chat riêng của chủ sở hữu hoặc nhóm Telegram được cấp quyền.` };
           }
           return handleSlashCommand(sender, ctx.args ?? "");
         },
@@ -694,14 +788,14 @@ export default {
         name: helpCmd,
         description: "Xem danh sách ứng dụng và bảng tên viết tắt ra lệnh nhanh qua Telegram",
         channels: ["telegram"],
-        requireAuth: true,
-        requiredScopes: ["operator.admin"],
-        exposeSenderIsOwner: true,
+        requireAuth: false,
         acceptsArgs: true,
         async handler(ctx) {
-          const sender = resolveOwner(ctx, ctx.config, accountId);
-          if (!sender || ctx.isAuthorizedSender !== true || ctx.senderIsOwner === false) {
-            return { text: `Lệnh /${helpCmd} chỉ dùng trong chat riêng của chủ bot Telegram.` };
+          const cfg = ctx.config ?? activeConfig();
+          const effAcc = activeAccountId(cfg);
+          const sender = resolveAuthorizedTarget(ctx, null, cfg, effAcc, activeEntryConfig(cfg));
+          if (!sender || !authorizedTargets(cfg).includes(sender)) {
+            return { text: `Lệnh /${helpCmd} chỉ dùng trong chat riêng của chủ sở hữu hoặc nhóm Telegram được cấp quyền.` };
           }
           return { text: APP_SHORTCUTS_GUIDE };
         },
@@ -728,10 +822,13 @@ export default {
     }
 
     api.on("before_dispatch", async (event, ctx) => {
-      if (ctx.channelId !== "telegram" || ctx.accountId !== accountId || event.isGroup !== false || typeof event.content !== "string") return;
+      if (ctx.channelId !== "telegram" || typeof event.content !== "string") return;
       const cfg = activeConfig();
-      const sender = resolveOwner(ctx, cfg, accountId);
-      if (!sender || !authorizedOwners(cfg).includes(sender)) return;
+      if (!cfg) return;
+      const effAcc = activeAccountId(cfg);
+      if (ctx.accountId && ctx.accountId !== effAcc) return;
+      const sender = resolveAuthorizedTarget(ctx, event, cfg, effAcc, activeEntryConfig(cfg));
+      if (!sender || !authorizedTargets(cfg).includes(sender)) return;
 
       try {
         let unified = await readUnifiedSession(stateRoot, accountId, sender);
@@ -840,8 +937,11 @@ export default {
 
         // Preserve ALL clips in the current batch in exact chronological upload order (`1 -> 2 -> 3...`).
         // Stale clips from finished/older jobs are already pruned by `recordInboundTurn` via `consumed` tracking!
-        const sessionClips = unified.clips.map((x) => resolveMediaPath(stateRoot, x.path)).filter(Boolean);
-        const chronologicalClips = [...new Set([...sessionClips, ...turnMedia.clips].filter(Boolean))];
+        const sessionClips = unified.clips
+          .filter((x) => !x.consumed)
+          .map((x) => resolveMediaPath(stateRoot, x.path))
+          .filter((p) => p && !isBotRenderedMediaPath(p));
+        const chronologicalClips = [...new Set([...sessionClips, ...turnMedia.clips].filter((p) => p && !isBotRenderedMediaPath(p)))];
         const wantsOnlyLatestClip =
           chronologicalClips.length > 1 &&
           /\bchi\s+(?:lay|dung|chon|giu)\s+(?:1\s+|mot\s+)?(?:video|clip)\s+(?:cuoi(?:\s+cung)?|moi\s+nhat)\b/.test(
@@ -849,7 +949,11 @@ export default {
           );
         const allClips = wantsOnlyLatestClip ? [chronologicalClips[chronologicalClips.length - 1]] : chronologicalClips;
         const allImages = [
-          ...new Set([...unified.images.map((x) => resolveMediaPath(stateRoot, x.path)), ...turnMedia.images].filter(Boolean)),
+          ...new Set(
+            [...unified.images.filter((x) => !x.consumed).map((x) => resolveMediaPath(stateRoot, x.path)), ...turnMedia.images].filter(
+              Boolean
+            )
+          ),
         ];
 
         // Guard 2: Intercept captionless single OR multi-video uploads cleanly without hijacking other active apps
@@ -1070,7 +1174,10 @@ export default {
 
         // 1. Handle cross-app switching cleanly
         if (decision.intent === "switch_app") {
-          const carryTopic = decision.merged_topic || unified.topic || cleanUserText;
+          const carryTopic =
+            decision.merged_topic ||
+            (unified.stage === "awaiting_approval" ? unified.topic : "") ||
+            cleanUserText;
           if (decision.target_app === "openmontage-video") {
             await rm(path.join(mcDeliveryDir, `${senderKey(sender)}.awaiting.json`), { force: true }).catch(() => {});
             const reply = await buildDraftResponse(
@@ -1225,11 +1332,14 @@ export default {
             return { handled: true, text: reply.text };
           }
           case "create_new": {
-            const combinedRecent = unified.recentMessages
-              .slice(0, -1)
-              .map((m) => m.text)
-              .filter((t) => !t.endsWith("?"))
-              .join(". ");
+            const combinedRecent =
+              unified.activeApp === "openmontage-video" || unified.stage === "awaiting_media"
+                ? unified.recentMessages
+                    .slice(0, -1)
+                    .map((m) => m.text)
+                    .filter((t) => !t.endsWith("?"))
+                    .join(". ")
+                : "";
             const fullTopic =
               decision.merged_topic ||
               (cleanUserText.length >= 12 ? cleanUserText : combinedRecent ? `${combinedRecent}. ${cleanUserText}` : cleanUserText);

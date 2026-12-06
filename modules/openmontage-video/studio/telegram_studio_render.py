@@ -1532,30 +1532,41 @@ def run_studio_job(
     return summary
 
 
-def _write_om_approval_marker(job_id: str, topic: str) -> None:
-    for base in (Path.home() / "openclaw", Path.home() / ".openclaw"):
+def _write_om_approval_marker(
+    job_id: str,
+    topic: str,
+    account_id: str = "",
+    sender: str = "",
+    oc_root: Path | None = None,
+) -> None:
+    bases = [oc_root] if oc_root else [Path.home() / "openclaw", Path.home() / ".openclaw"]
+    payload: dict[str, Any] = {
+        "app": "openmontage-video",
+        "jobId": job_id,
+        "topic": topic,
+        "updatedAt": int(time.time() * 1000),
+    }
+    if account_id:
+        payload["accountId"] = account_id
+    if sender:
+        payload["sender"] = str(sender)
+    for base in bases:
         try:
-            if base.is_dir():
+            if base and base.is_dir():
                 (base / "pending-video-approval.json").write_text(
-                    json.dumps(
-                        {
-                            "app": "openmontage-video",
-                            "jobId": job_id,
-                            "topic": topic,
-                            "updatedAt": int(time.time() * 1000),
-                        },
-                        ensure_ascii=False,
-                        indent=2,
-                    ),
+                    json.dumps(payload, ensure_ascii=False, indent=2),
                     encoding="utf-8",
                 )
         except OSError:
             pass
 
 
-def _clear_om_approval_marker() -> None:
-    for base in (Path.home() / "openclaw", Path.home() / ".openclaw"):
+def _clear_om_approval_marker(oc_root: Path | None = None) -> None:
+    bases = [oc_root] if oc_root else [Path.home() / "openclaw", Path.home() / ".openclaw"]
+    for base in bases:
         try:
+            if not base:
+                continue
             marker = base / "pending-video-approval.json"
             if marker.is_file():
                 cur = json.loads(marker.read_text(encoding="utf-8-sig"))
@@ -1711,11 +1722,12 @@ def deliver_mp4_to_openclaw_telegram(
         f"{summary.get('duration_seconds', 20)}s · {voice_lbl}) của anh đã xong!"
     )
 
+    target_ref = str(target_sender) if str(target_sender).startswith("telegram:") else f"telegram:{target_sender}"
     cli_args = [
         "message", "send",
         "--channel", "telegram",
         "--account", account_id or "emtroly",
-        "--target", str(target_sender),
+        "--target", target_ref,
         "--media", str(staged_mp4),
         "--message", caption,
         "--json",
@@ -1814,7 +1826,13 @@ def main() -> int:
                     clip_names=[c.name for c in all_clips],
                 )
 
-            _write_om_approval_marker(args.job_id, clean_topic)
+            _write_om_approval_marker(
+                args.job_id,
+                clean_topic,
+                account_id=args.telegram_account,
+                sender=args.telegram_target,
+                oc_root=oc_root_hint,
+            )
             if args.plan_only:
                 print(
                     json.dumps(
@@ -1855,7 +1873,7 @@ def main() -> int:
             )
             return 2
 
-        _clear_om_approval_marker()
+        _clear_om_approval_marker(oc_root=oc_root_hint)
         has_direct_tg = bool(args.telegram_target and not args.review_only)
         res = run_studio_job(
             om_root=om_root_resolved,
@@ -1914,11 +1932,12 @@ def main() -> int:
                     err_msg = f"❌ Không dựng được video Studio Pro: {short_err}"
                 else:
                     err_msg = f"❌ Không dựng được video Studio Pro: {short_err}"
+                err_target_ref = str(args.telegram_target) if str(args.telegram_target).startswith("telegram:") else f"telegram:{args.telegram_target}"
                 err_cli_args = [
                     "message", "send",
                     "--channel", "telegram",
                     "--account", args.telegram_account or "emtroly",
-                    "--target", str(args.telegram_target),
+                    "--target", err_target_ref,
                     "--message", err_msg,
                     "--json",
                 ]

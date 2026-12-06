@@ -992,12 +992,13 @@ class InstallerApp(tk.Tk):
         vf_dir = self._video_factory_dir()
         venv_rel = Path("Scripts/python.exe") if sys.platform == "win32" else Path("bin/python")
         update_only = (vf_dir / "make_reel.py").is_file() and (vf_dir / ".venv" / venv_rel).is_file()
-        if self.env.found and self.mod_video_var.get() and mode == "separate_bot" and not self.token_var.get().strip() and not update_only:
-            messagebox.showwarning("Thiếu Bot Token", "Vui lòng nhập Telegram Bot Token (hoặc chọn 'Gắn vào Bot hiện có').")
-            self._show_page("video")
-            return
-        if not self.env.found and self.token_var.get().strip() and not self.owner_var.get().strip():
-            messagebox.showwarning("Thiếu Owner ID", "Vui lòng nhập Telegram ID chủ máy để kích hoạt Bot Video.")
+        if self.env.found and self.mod_video_var.get() and mode == "separate_bot" and not self.token_var.get().strip():
+            sep_tok = Path(self.env.state_dir) / "telegram-video.token" if self.env.state_dir else None
+            if not (sep_tok and sep_tok.is_file()):
+                mode = "existing_bot"
+                self.mode_var.set("existing_bot")
+        if not self.env.found and self.token_var.get().strip() and not (self.owner_var.get().strip() or self.group_var.get().strip()):
+            messagebox.showwarning("Thiếu ID", "Vui lòng nhập Telegram Owner ID hoặc Group ID để kích hoạt Bot Video.")
             self._show_page("video")
             return
         if self.mod_video_var.get() and not (self.api_var.get().strip() or self.env.existing_api_key.strip()):

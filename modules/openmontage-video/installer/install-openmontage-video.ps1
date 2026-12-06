@@ -1,7 +1,14 @@
 ﻿[CmdletBinding()]
 param(
   [switch]$Update,
-  [switch]$OpenOnly
+  [switch]$OpenOnly,
+  [switch]$ConfigureOnly,
+  [switch]$NoOpen,
+  [string]$TelegramConfig = '',
+  [string]$TelegramMode = '',
+  [string]$BotToken = '',
+  [string]$OwnerIds = '',
+  [string]$GroupIds = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -40,9 +47,16 @@ function Resolve-EmTroLyPythonForOpenMontage {
 
 $pyInfo = Resolve-EmTroLyPythonForOpenMontage
 $scriptFile = Join-Path $PSScriptRoot 'install_openmontage_video.py'
-$pyArgs = @($pyInfo.Prefix) + @('-X', 'utf8', $scriptFile, '--open')
+$pyArgs = @($pyInfo.Prefix) + @('-X', 'utf8', $scriptFile)
+if ($NoOpen -or $ConfigureOnly) { $pyArgs += '--no-open' } else { $pyArgs += '--open' }
 if ($Update) { $pyArgs += '--update' }
 if ($OpenOnly) { $pyArgs += '--open-only' }
+if ($ConfigureOnly) { $pyArgs += '--configure-only' }
+if (-not [string]::IsNullOrWhiteSpace($TelegramConfig)) { $pyArgs += @('--telegram-config', $TelegramConfig) }
+if (-not [string]::IsNullOrWhiteSpace($TelegramMode)) { $pyArgs += @('--telegram-mode', $TelegramMode) }
+if (-not [string]::IsNullOrWhiteSpace($BotToken)) { $pyArgs += @('--bot-token', $BotToken) }
+if (-not [string]::IsNullOrWhiteSpace($OwnerIds)) { $pyArgs += @('--owner-ids', $OwnerIds) }
+if (-not [string]::IsNullOrWhiteSpace($GroupIds)) { $pyArgs += @('--group-ids', $GroupIds) }
 
 $prevEap = $ErrorActionPreference
 try {
