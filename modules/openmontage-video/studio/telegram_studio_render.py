@@ -302,21 +302,37 @@ def parse_brief_options(raw_prompt: str) -> tuple[str, int, str]:
         flags=re.IGNORECASE,
     )
     cleaned = re.sub(
-        r"^(?:hãy\s+|em\s+)?(?:tạo|tao|làm|lam|dựng|dung|edit|biên\s+tập|bien\s+tap|chỉnh\s+sửa|chinh\s+sua|thiết kế|thiet ke|xuất|xuat)\s+(?:cho\s+(?:anh|tôi|mình)\s+)?(?:một\s+|1\s+)?(?:video(?:\s+đồ\s+họa(?:\s+studio)?)?(?:\s+ngắn)?\s*)?",
+        r"^(?:hãy\s+|em\s+)?(?:tạo|tao|làm|lam|dựng|dung|edit|biên\s+tập|bien\s+tap|chỉnh\s+sửa|chinh\s+sua|ghép(?:\s+nối)?|ghep(?:\s+noi)?|thiết kế|thiet ke|xuất|xuat)\s+(?:cho\s+(?:anh|tôi|mình)\s+)?(?:một\s+|1\s+)?(?:video(?:\s+đồ\s+họa(?:\s+studio)?)?(?:\s+ngắn)?\s*)?",
         "",
         cleaned,
         flags=re.IGNORECASE,
     )
+    cleaned = re.sub(
+        r"^(?:\d+\s+|các\s+|cac\s+|nhiều\s+|nhieu\s+|mấy\s+|may\s+)?(?:video\s+clip|clip\s+video|video|clip)"
+        r"(?:\s+(?:này|nay|trên|tren|đính\s+kèm|dinh\s+kem|vừa\s+gửi|vua\s+gui|quay\s+sẵn|quay\s+san|của\s+anh|cua\s+anh))?"
+        r"(?:\s+(?:lại\s+)?(?:thành|thanh)\s+(?:một\s+|1\s+)?(?:video|clip|thước\s+phim)[^,.;:\n]*?)?"
+        r"(?:\s+(?:chuyên\s+nghiệp|chuyen\s+nghiep|edit|đẹp|dep|,|\.)+)*\s*",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\b(?:khoảng|khoang|tầm|tam)\s+\d{1,3}\s*(?:giây|giay|sec|seconds|s)\b", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\b\d{1,3}\s*(?:giây|giay|sec|seconds|s)\b", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\b(?:khung\s+|tỷ lệ\s+|ty le\s+)?(?:9\s*:\s*16|16\s*:\s*9|1\s*:\s*1|dọc|doc|ngang|vuông|vuong)\b", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(
-        r"(?:[.,;\-]?\s*)\b(?:dùng|dung|lấy|lay|kèm|kem|bằng|bang|từ|tu|với|voi)\s+(?:ảnh|anh|hình|hinh|video|clip)\s+(?:này|nay|trên|tren|đính\s+kèm|dinh\s+kem|vừa\s+gửi|vua\s+gui|của\s+anh|cua\s+anh|của\s+tôi)(?:\s+(?:e|em)?\s*(?:nhé|nha|nja|nhe))?\b",
+        r"(?:[.,;\-]?\s*)\b(?:dùng|dung|lấy|lay|kèm|kem|bằng|bang|từ|tu|với|voi)\s+(?:\d+\s+|các\s+|cac\s+|nhiều\s+|nhieu\s+)?(?:ảnh|anh|hình|hinh|video(?:\s+clip)?|clip)\s+(?:này|nay|trên|tren|đính\s+kèm|dinh\s+kem|vừa\s+gửi|vua\s+gui|của\s+anh|cua\s+anh|của\s+tôi)(?:\s+(?:e|em)?\s*(?:nhé|nha|nja|nhe))?\b",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"^(?:này\s+|nay\s+)?(?:thành\s+(?:1\s+|một\s+)?video\s*)?(?:chuyên\s+nghiệp|chuyen\s+nghiep|edit|khoảng|khoang|tầm|tam|[\s,.\-:;])+",
         "",
         cleaned,
         flags=re.IGNORECASE,
     )
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.-:;")
-    cleaned = re.sub(r"^(?:nói\s+về|noi\s+ve|kể\s+về|ke\s+ve|về\s+chủ\s+đề|chu\s+de|chủ\s+đề|nội\s+dung|noi\s+dung|về|ve)\s*[:\-]?\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"^(?:nội\s+dung\s+|noi\s+dung\s+)?(?:nói\s+về|noi\s+ve|kể\s+về|ke\s+ve|về\s+chủ\s+đề|chu\s+de|chủ\s+đề|nội\s+dung|noi\s+dung|về|ve)\s*[:\-]?\s*", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s+(?:cho\s+(?:anh|a)|giúp\s+(?:anh|a))?(?:\s*(?:e|em))?\s*(?:nhé|nha|nja|nhe|đi\s+em)[.!]?$", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.-:;")
     if not cleaned:
@@ -1561,6 +1577,11 @@ KIND_LABELS_VI: dict[str, str] = {
 }
 
 
+def _clean_display_media_name(raw_name: str | Path) -> str:
+    base = Path(str(raw_name)).name
+    return re.sub(r"---[0-9a-f-]{20,}(?=\.[^.]+$)", "", base, flags=re.IGNORECASE)
+
+
 def format_studio_plan_for_approval(
     topic: str,
     duration: int,
@@ -1568,6 +1589,7 @@ def format_studio_plan_for_approval(
     plan_data: dict[str, Any],
     image_count: int = 0,
     clip_count: int = 0,
+    clip_names: list[str] | None = None,
 ) -> str:
     res = "1080×1920" if aspect == "9:16" else ("1080×1080" if aspect == "1:1" else "1920×1080")
     preset_id = str(plan_data.get("stylePreset") or "tech_explainer")
@@ -1580,7 +1602,11 @@ def format_studio_plan_for_approval(
         f"• Định dạng: {aspect} ({res}) · Thời lượng mục tiêu: ~{duration}s",
     ]
     if clip_count > 0:
-        out.append(f"• Video của anh: Đã gắn {clip_count} video đính kèm (cắt cảnh B-Roll chuyển động thực tế làm nền xuyên suốt các phân cảnh đồ họa)")
+        cleaned_names = [_clean_display_media_name(n) for n in (clip_names or []) if str(n).strip()]
+        names_badge = f": {', '.join(cleaned_names[:6])}" + (f" (+{len(cleaned_names) - 6} file)" if len(cleaned_names) > 6 else "") if cleaned_names else ""
+        out.append(
+            f"• Video của anh: Đã gắn {clip_count} video đính kèm{names_badge} (lồng ghép cảnh B-Roll chuyển động thực tế xuyên suốt các phân cảnh đồ họa)"
+        )
     if image_count > 0:
         out.append(f"• Hình ảnh của anh: Đã gắn {image_count} ảnh đính kèm (ưu tiên hiển thị nổi bật trong khung trình chiếu)")
     out.append("")
@@ -1670,9 +1696,12 @@ def deliver_mp4_to_openclaw_telegram(
     if mp4_src != staged_mp4.resolve():
         shutil.copy2(mp4_src, staged_mp4)
 
+    used_clips_n = int(summary.get("used_user_clips") or 0)
     if summary.get("mode") == "footage_montage":
         mode_lbl = "Hậu kỳ Video Quay Sẵn"
-    elif int(summary.get("used_user_clips") or 0) > 0:
+    elif used_clips_n > 1:
+        mode_lbl = f"{summary.get('scene_count', 5)} cảnh Studio Pro · Đã lồng ghép {used_clips_n} video của anh"
+    elif used_clips_n == 1:
         mode_lbl = f"{summary.get('scene_count', 5)} cảnh Studio Pro · Đã lồng ghép video của anh"
     else:
         mode_lbl = f"{summary.get('scene_count', 5)} cảnh Studio Pro"
@@ -1782,6 +1811,7 @@ def main() -> int:
                     plan_payload,
                     image_count=len(all_images),
                     clip_count=len(all_clips),
+                    clip_names=[c.name for c in all_clips],
                 )
 
             _write_om_approval_marker(args.job_id, clean_topic)

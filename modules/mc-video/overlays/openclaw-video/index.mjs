@@ -9,7 +9,9 @@ import { MAX_BRIEF, MAX_SCRIPT, plain, splitGenerationRequest } from "./generati
 import {
   classifyContextualIntent,
   getInstantTurnMedia,
+  markMediaEntriesConsumed,
   noteInstantTurnMedia,
+  parseMediaDownloadFailure,
   readUnifiedSession,
   recordInboundTurn,
   resolveMediaPath,
@@ -236,14 +238,18 @@ export default {
       await mkdir(deliveryDir, { recursive: true });
       const now = Date.now();
       await writeFile(awaitingFile(sender), JSON.stringify({ ...info, createdAt: now }, null, 2), { mode: 0o600 });
-      await updateUnifiedSession(state, accountId, sender, {
+      await updateUnifiedSession(state, accountId, sender, (cur) => ({
         activeApp: "mc-video",
         stage: "awaiting_approval",
         storyboardId: info.storyboardId || "",
         topic: info.brief || "",
         draftSummary: String(draftSummary || info.brief || "").slice(0, 1400),
+        clips: markMediaEntriesConsumed(cur.clips),
+        images: markMediaEntriesConsumed(cur.images),
+        lastMediaConsumedAt: now,
+        holdForMoreMedia: false,
         handoff: null,
-      });
+      }));
     }
 
     async function clearMcApproval(sender) {
@@ -307,15 +313,25 @@ export default {
 
     function collectPrioritizedClips(staged, unified, briefNorm) {
       if (FORCE_AI_PRESENTER.test(briefNorm)) return [];
+      const unifiedAll = (unified?.clips ?? []).map((c) => resolveMediaPath(state, c.path)).filter(Boolean);
+      const unifiedUnconsumed = (unified?.clips ?? [])
+        .filter((c) => !c.consumed)
+        .map((c) => resolveMediaPath(state, c.path))
+        .filter(Boolean);
+      if (unifiedUnconsumed.length > 0) {
+        return [...new Set(unifiedUnconsumed)].slice(0, 12);
+      }
+      if (unifiedAll.length > 0) {
+        return [...new Set(unifiedAll)].slice(0, 12);
+      }
       const now = Date.now();
       const rawPaths = [
         ...(Array.isArray(staged.videos) ? staged.videos.filter((x) => x.expires > now).map((x) => x.path) : []),
         ...(staged.video?.expires > now ? [staged.video.path] : []),
-        ...((unified?.clips ?? []).map((c) => c.path)),
       ]
         .map((p) => resolveMediaPath(state, p))
         .filter(Boolean);
-      return [...new Set(rawPaths)].slice(0, 6);
+      return [...new Set(rawPaths)].slice(0, 12);
     }
 
     async function resolveUnixOpenClawCommand() {
@@ -596,8 +612,9 @@ export default {
       const unified = await readUnifiedSession(state, accountId, sender);
       const rawBrief = String(briefText ?? "").trim().slice(0, MAX_BRIEF);
       const clipPaths = collectPrioritizedClips(staged, unified, plain(rawBrief));
-      let sourceProject = existingApproval?.sourceProject ?? null;
-      let extraProjects = Array.isArray(existingApproval?.extraProjects) ? existingApproval.extraProjects : [];
+      const hasFreshClips = (unified?.clips ?? []).some((c) => !c.consumed);
+      let sourceProject = hasFreshClips ? null : (existingApproval?.sourceProject ?? null);
+      let extraProjects = hasFreshClips ? [] : (Array.isArray(existingApproval?.extraProjects) ? existingApproval.extraProjects : []);
 
       if (!rawBrief && !clipPaths.length && !sourceProject) {
         return { text: help };
@@ -681,8 +698,9 @@ export default {
       const unified = await readUnifiedSession(state, accountId, sender);
       const useTagged = (kind) => (staged[kind]?.expires > Date.now() ? staged[kind].path : undefined);
 
-      let sourceProject = localAwaiting?.sourceProject ?? null;
-      let extraProjects = Array.isArray(localAwaiting?.extraProjects) ? localAwaiting.extraProjects : [];
+      const hasFreshClips = (unified?.clips ?? []).some((c) => !c.consumed);
+      let sourceProject = hasFreshClips ? null : (localAwaiting?.sourceProject ?? null);
+      let extraProjects = hasFreshClips ? [] : (Array.isArray(localAwaiting?.extraProjects) ? localAwaiting.extraProjects : []);
       if (!sourceProject && !FORCE_AI_PRESENTER.test(plain(finalBrief))) {
         const clipPaths = collectPrioritizedClips(staged, unified, plain(finalBrief));
         if (clipPaths.length > 0) {
@@ -709,14 +727,18 @@ export default {
       const result = await submit("/api/generations", payload);
       if (!ID.test(result.generationId)) throw new Error("Không nhận được mã bản dựng.");
       await remember(location, result.generationId);
-      await updateUnifiedSession(state, accountId, sender, {
+      await updateUnifiedSession(state, accountId, sender, (cur, now) => ({
         activeApp: "mc-video",
         stage: "rendering",
         jobId: result.generationId,
         topic: payload.brief,
+        clips: markMediaEntriesConsumed(cur.clips),
+        images: markMediaEntriesConsumed(cur.images),
+        lastMediaConsumedAt: now,
+        holdForMoreMedia: false,
         recentMessages: [],
         handoff: null,
-      });
+      }));
       guard();
       await queueDelivery(sender, result.generationId);
 
@@ -851,6 +873,10 @@ export default {
       const k = key(sender);
       try {
         const unified = await readUnifiedSession(state, accountId, sender);
+        if (parseMediaDownloadFailure(event.content) || parseMediaDownloadFailure(event.body)) {
+          attached.delete(k);
+          return;
+        }
         const turnMedia = getInstantTurnMedia(accountId, sender, event.messageId ?? ctx?.messageId);
         const cleanMcText = stripReplyAndMediaTags(event.content);
         if (
@@ -942,9 +968,10 @@ export default {
               return { handled: true, text: "🗑️ Đã bỏ ảnh và video tự quay đính kèm." };
             }
             case "hold_for_media": {
+              await updateUnifiedSession(state, accountId, sender, { holdForMoreMedia: true });
               return {
                 handled: true,
-                text: decision.reply_text || "Dạ vâng anh, anh cứ gửi thêm ảnh hoặc video tự quay vào đây nhé, em vẫn giữ sẵn kịch bản chờ anh ạ!",
+                text: decision.reply_text || "Dạ vâng anh, anh cứ gửi thêm ảnh hoặc nhiều video tự quay vào đây nhé, em vẫn giữ sẵn kịch bản chờ anh ạ!",
               };
             }
             case "cancel": {
