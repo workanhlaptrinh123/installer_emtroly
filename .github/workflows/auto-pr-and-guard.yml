@@ -119,9 +119,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out branch
+        id: checkout
+        continue-on-error: true
         uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Create Pull Request into main
         env:
@@ -129,6 +131,15 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           ACTOR: ${{ github.actor }}
         run: |
+          if [ "${{ steps.checkout.outcome }}" != "success" ] || ! git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+            echo "Branch $BRANCH was already merged and deleted on origin; skipping PR creation."
+            exit 0
+          fi
+          git fetch origin main --quiet || true
+          if git merge-base --is-ancestor HEAD origin/main 2>/dev/null; then
+            echo "Branch $BRANCH has already been merged into origin/main; skipping PR creation."
+            exit 0
+          fi
           EXISTING=$(gh pr list --head "$BRANCH" --base main --state open --json number,url --jq '.[0].number // ""')
           if [ -z "$EXISTING" ]; then
             TITLE=$(git log -1 --pretty=%s)
