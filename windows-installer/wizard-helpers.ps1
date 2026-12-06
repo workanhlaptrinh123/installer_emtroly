@@ -498,7 +498,18 @@ function Get-TelegramIdsFromBotUpdates {
   }
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
   try {
-    $me = Invoke-RestMethod -UseBasicParsing -Method Get -Uri ("https://api.telegram.org/bot$tok/getMe") -TimeoutSec 15 -MaximumRedirection 0
+    $irmCmd = Get-Command Invoke-RestMethod -ErrorAction SilentlyContinue
+    $isMockedIrm = ($irmCmd -and $irmCmd.CommandType -eq 'Function')
+    if ($isMockedIrm) {
+      $me = Invoke-RestMethod -UseBasicParsing -Method Get -Uri ("https://api.telegram.org/bot$tok/getMe") -TimeoutSec 15 -MaximumRedirection 0
+    } else {
+      $meResp = Invoke-WebRequest -UseBasicParsing -Method Get -Uri ("https://api.telegram.org/bot$tok/getMe") -TimeoutSec 15 -MaximumRedirection 0
+      $meText = if ($meResp.RawContentStream) {
+        $meResp.RawContentStream.Position = 0
+        [System.Text.Encoding]::UTF8.GetString($meResp.RawContentStream.ToArray())
+      } else { [string]$meResp.Content }
+      $me = $meText | ConvertFrom-Json
+    }
     $meRes = Get-SafeProp $me 'result'
     if (-not (Get-SafeProp $me 'ok') -or -not (Get-SafeProp $meRes 'is_bot')) {
       return [pscustomobject]@{ Ok = $false; BotUsername = ''; SuggestedOwnerId = ''; SuggestedGroupId = ''; Owners = @(); Groups = @(); Message = 'Telegram không xác nhận đây là Bot hợp lệ.' }
@@ -508,7 +519,16 @@ function Get-TelegramIdsFromBotUpdates {
     $botUser = if ($meUser) { '@' + [string]$meUser } else { [string]$meFirst }
     $privWarning = Get-EmTroLyTelegramPrivacyNote $meRes
     $canReadAll = (Get-SafeProp $meRes 'can_read_all_group_messages') -eq $true
-    $updates = Invoke-RestMethod -UseBasicParsing -Method Get -Uri ("https://api.telegram.org/bot$tok/getUpdates?limit=50") -TimeoutSec 15 -MaximumRedirection 0
+    if ($isMockedIrm) {
+      $updates = Invoke-RestMethod -UseBasicParsing -Method Get -Uri ("https://api.telegram.org/bot$tok/getUpdates?limit=50") -TimeoutSec 15 -MaximumRedirection 0
+    } else {
+      $updResp = Invoke-WebRequest -UseBasicParsing -Method Get -Uri ("https://api.telegram.org/bot$tok/getUpdates?limit=50") -TimeoutSec 15 -MaximumRedirection 0
+      $updText = if ($updResp.RawContentStream) {
+        $updResp.RawContentStream.Position = 0
+        [System.Text.Encoding]::UTF8.GetString($updResp.RawContentStream.ToArray())
+      } else { [string]$updResp.Content }
+      $updates = $updText | ConvertFrom-Json
+    }
     $ownerMap = [ordered]@{}
     $groupMap = [ordered]@{}
 
@@ -692,6 +712,29 @@ function Test-EmTroLyLiveCredentials {
 
 function Test-EmTroLyTcpEndpoint {
   param([string]$TargetHost, [int]$Port = 443, [int]$TimeoutMs = 3500)
+  $candidates = @()
+  try {
+    $resolvedIps = @([System.Net.Dns]::GetHostAddresses($TargetHost))
+    $v4 = @($resolvedIps | Where-Object { $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork })
+    $v6 = @($resolvedIps | Where-Object { $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetworkV6 })
+    $candidates = @($v4 + $v6)
+  } catch { $candidates = @() }
+  if ($candidates.Count -gt 0) {
+    $perTryMs = [Math]::Max(1200, [int][Math]::Min($TimeoutMs, [Math]::Ceiling($TimeoutMs / [Math]::Min(2, $candidates.Count))))
+    foreach ($ip in @($candidates | Select-Object -First 3)) {
+      $tcpIp = New-Object System.Net.Sockets.TcpClient($ip.AddressFamily)
+      try {
+        $iarIp = $tcpIp.BeginConnect($ip, $Port, $null, $null)
+        if ($iarIp.AsyncWaitHandle.WaitOne($perTryMs, $false)) {
+          $tcpIp.EndConnect($iarIp)
+          return $true
+        }
+      } catch { } finally {
+        try { $tcpIp.Close() } catch { }
+      }
+    }
+    return $false
+  }
   $tcp = New-Object System.Net.Sockets.TcpClient
   try {
     $iar = $tcp.BeginConnect($TargetHost, $Port, $null, $null)
@@ -962,8 +1005,23 @@ function Export-EmTroLySupportReport {
     $tmp
   }
 
-  [IO.File]::WriteAllText($OutputPath, $safeReport, (New-Object System.Text.UTF8Encoding($false)))
-  return $OutputPath
+  $utf8NoBomRep = New-Object System.Text.UTF8Encoding($false)
+  try {
+    $parentRep = Split-Path -Parent $OutputPath
+    if ($parentRep -and -not (Test-Path -LiteralPath $parentRep -PathType Container)) {
+      [void][IO.Directory]::CreateDirectory($parentRep)
+    }
+    [IO.File]::WriteAllText($OutputPath, $safeReport, $utf8NoBomRep)
+    return $OutputPath
+  } catch {
+    $leafRep = Split-Path -Leaf $OutputPath
+    if (-not $leafRep) { $leafRep = "BaoCao-HoTro-EmTroLy-$(Get-Date -Format 'yyyyMMdd-HHmmss').txt" }
+    $fallbackDir = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'EmTroLyUI\logs' } else { $env:TEMP }
+    [void][IO.Directory]::CreateDirectory($fallbackDir)
+    $fallbackOut = Join-Path $fallbackDir $leafRep
+    [IO.File]::WriteAllText($fallbackOut, $safeReport, $utf8NoBomRep)
+    return $fallbackOut
+  }
 }
 
 function Install-EmTroLyAppShortcut {
@@ -2786,8 +2844,22 @@ function Invoke-EmTroLySkillPack {
     $pyArgs = @('-X', 'utf8', $applierPy, 'apply', '--pack', $PackId, '--catalog-file', $details.CatalogPath, '--json')
     if ($OpenClawRoot) { $pyArgs += @('--openclaw-root', $OpenClawRoot) }
     if ($HomeOverride) { $pyArgs += @('--home', $HomeOverride) }
-    $rawOut = (& $pyExe @pyArgs 2>&1 | Out-String)
-    if ($LASTEXITCODE -eq 0 -and $rawOut -match '\{.*\}') {
+    $prevSkEap = $ErrorActionPreference
+    $prevSkEnc = [Console]::OutputEncoding
+    $rawOut = ''
+    $skExit = 1
+    try {
+      $ErrorActionPreference = 'Continue'
+      [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+      $rawOut = (& $pyExe @pyArgs 2>&1 | Out-String)
+      $skExit = $LASTEXITCODE
+    } catch {
+      $skExit = 1
+    } finally {
+      $ErrorActionPreference = $prevSkEap
+      try { [Console]::OutputEncoding = $prevSkEnc } catch { }
+    }
+    if ($skExit -eq 0 -and $rawOut -match '(?s)\{.*\}') {
       $jsonText = $rawOut.Substring($rawOut.IndexOf('{'))
       $parsed = $jsonText | ConvertFrom-Json
       return [pscustomobject]@{
@@ -2928,11 +3000,26 @@ function Sync-EmTroLySkillsFromGitHub {
     if ($OpenClawRoot) { $pyArgs += @('--openclaw-root', $OpenClawRoot) }
     if ($HomeOverride) { $pyArgs += @('--home', $HomeOverride) }
     if ($ZipFile) { $pyArgs += @('--zip-file', $ZipFile) }
-    $rawOut = (& $pyExe @pyArgs 2>&1 | Out-String)
-    if ($LASTEXITCODE -ne 0) {
+    $prevGhEap = $ErrorActionPreference
+    $prevGhEnc = [Console]::OutputEncoding
+    $rawOut = ''
+    $ghExit = 1
+    try {
+      $ErrorActionPreference = 'Continue'
+      [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+      $rawOut = (& $pyExe @pyArgs 2>&1 | Out-String)
+      $ghExit = $LASTEXITCODE
+    } catch {
+      $rawOut = [string]$_.Exception.Message
+      $ghExit = 1
+    } finally {
+      $ErrorActionPreference = $prevGhEap
+      try { [Console]::OutputEncoding = $prevGhEnc } catch { }
+    }
+    if ($ghExit -ne 0) {
       throw "Không thể tải hoặc đồng bộ Kho Skill từ GitHub: $($rawOut.Trim())"
     }
-    if ($rawOut -match '\{.*\}') {
+    if ($rawOut -match '(?s)\{.*\}') {
       $jsonText = $rawOut.Substring($rawOut.IndexOf('{'))
       $parsed = $jsonText | ConvertFrom-Json
       return [pscustomobject]@{

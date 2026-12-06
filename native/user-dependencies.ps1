@@ -96,7 +96,7 @@ function Test-PythonCandidate {
   param([Parameter(Mandatory=$true)][string]$Executable)
   if ($Executable -like '*\WindowsApps\*') { return $false }
   try {
-    & $Executable -c 'import json,sqlite3,sys; sys.exit(0 if sys.version_info >= (3,11) else 1)' 2>$null
+    & $Executable -c 'import json,sqlite3,struct,sys; sys.exit(0 if sys.version_info >= (3,11) and struct.calcsize("P") == 8 else 1)' 2>$null
     return $LASTEXITCODE -eq 0
   } catch {
     return $false
@@ -506,37 +506,57 @@ function Initialize-UserDependencies {
   if (-not (Test-SupportedNodeToolchain)) { throw 'Node.js/npm dependency verification failed.' }
 
   if ($needPythonDownload) {
+    $py313Ready = $false
+    $py313DownloadOk = $false
     try {
       if (-not $parallelDownloads['python']) {
         Invoke-FastDependencyDownload -Uri 'https://www.python.org/ftp/python/3.13.16/python-3.13.16-amd64.exe' -OutFile $pythonInstaller -TimeoutSec 600 -DisplayName 'Python 3.13'
       }
-    } catch { throw 'Python download failed.' }
-    Write-DependencyInstallStatus 'Đang xác thực chữ ký số và cài đặt Python 3.13...'
-    $pinnedPy313Hash = 'fb4f9f5d438b2396da0086dc70b935c530cb578e37adc6d354f7ad2037fee83b'
-    $signature = Get-AuthenticodeSignature -FilePath $pythonInstaller
-    $sigSubject = if ($signature -and $signature.SignerCertificate) { [string]$signature.SignerCertificate.Subject } else { '' }
-    $sigValid = ($signature.Status -eq 'Valid' -and $sigSubject -like '*Python Software Foundation*')
-    if (-not $sigValid -and -not $isMockedWeb -and $sigSubject -like '*Python Software Foundation*') {
-      $sigValid = ((Get-FileHash $pythonInstaller -Algorithm SHA256).Hash.ToLowerInvariant() -eq $pinnedPy313Hash)
+      $py313DownloadOk = (Test-Path -LiteralPath $pythonInstaller -PathType Leaf)
+    } catch {
+      if ($isMockedWeb) { throw 'Python download failed.' }
+      $py313DownloadOk = $false
     }
-    if (-not $sigValid) { throw 'Python installer signature verification failed.' }
-    $pythonDirectory = Join-Path $dependencies 'python313'
-    $spMeta = Get-Command Start-Process -ErrorAction SilentlyContinue
-    if ($spMeta -and $spMeta.CommandType -eq 'Function') {
-      $process = Start-Process -FilePath $pythonInstaller -ArgumentList @('/quiet','InstallAllUsers=0','PrependPath=0','Include_test=0',"TargetDir=`"$pythonDirectory`"") -WindowStyle Hidden -Wait -PassThru
-    } else {
-      $pyArgStr = '/quiet InstallAllUsers=0 PrependPath=0 Include_test=0 TargetDir="' + $pythonDirectory + '"'
-      $process = Start-Process -FilePath $pythonInstaller -ArgumentList $pyArgStr -WindowStyle Hidden -Wait -PassThru
+    if ($py313DownloadOk) {
+      Write-DependencyInstallStatus 'Đang xác thực chữ ký số và cài đặt Python 3.13...'
+      $pinnedPy313Hash = 'fb4f9f5d438b2396da0086dc70b935c530cb578e37adc6d354f7ad2037fee83b'
+      $signature = Get-AuthenticodeSignature -FilePath $pythonInstaller
+      $sigSubject = if ($signature -and $signature.SignerCertificate) { [string]$signature.SignerCertificate.Subject } else { '' }
+      $sigValid = ($signature.Status -eq 'Valid' -and $sigSubject -like '*Python Software Foundation*')
+      if (-not $sigValid -and -not $isMockedWeb -and $sigSubject -like '*Python Software Foundation*') {
+        $sigValid = ((Get-FileHash $pythonInstaller -Algorithm SHA256).Hash.ToLowerInvariant() -eq $pinnedPy313Hash)
+      }
+      if (-not $sigValid) {
+        Remove-Item -LiteralPath $pythonInstaller -Force -ErrorAction SilentlyContinue
+        throw 'Python installer signature verification failed.'
+      }
+      $pythonDirectory = Join-Path $dependencies 'python313'
+      $spMeta = Get-Command Start-Process -ErrorAction SilentlyContinue
+      if ($spMeta -and $spMeta.CommandType -eq 'Function') {
+        $process = Start-Process -FilePath $pythonInstaller -ArgumentList @('/quiet','InstallAllUsers=0','PrependPath=0','Include_test=0',"TargetDir=`"$pythonDirectory`"") -WindowStyle Hidden -Wait -PassThru
+      } else {
+        $pyArgStr = '/quiet InstallAllUsers=0 PrependPath=0 Include_test=0 TargetDir="' + $pythonDirectory + '"'
+        $process = Start-Process -FilePath $pythonInstaller -ArgumentList $pyArgStr -WindowStyle Hidden -Wait -PassThru
+      }
+      Remove-Item -LiteralPath $pythonInstaller -Force -ErrorAction SilentlyContinue
+      $pythonExecutable = Join-Path $pythonDirectory 'python.exe'
+      if ($process.ExitCode -in @(0,3010) -and (Test-Path -LiteralPath $pythonExecutable) -and (Test-PythonCandidate -Executable $pythonExecutable)) {
+        $py313Ready = $true
+      } elseif ($isMockedWeb) {
+        throw 'Python user installation failed.'
+      }
     }
-    Remove-Item -LiteralPath $pythonInstaller -Force -ErrorAction SilentlyContinue
-    $pythonExecutable = Join-Path $pythonDirectory 'python.exe'
-    if (($process.ExitCode -notin @(0,3010) -or -not (Test-Path -LiteralPath $pythonExecutable) -or -not (Test-PythonCandidate -Executable $pythonExecutable)) -and -not $isMockedWeb) {
-      Write-DependencyInstallStatus 'Đang giải nén gói Python 3.12 độc lập dự phòng (không phụ thuộc MSI)...'
+    if (-not $py313Ready -and -not $isMockedWeb) {
+      Write-DependencyInstallStatus 'Đang giải nén gói Python 3.12 độc lập dự phòng (không phụ thuộc MSI/python.org)...'
       $nupkgZip = Join-Path $dependencies 'python-3.12.9-standalone.zip'
       $nupkgExtract = Join-Path $dependencies 'python312-pkg'
       $portablePyDir = Join-Path $dependencies 'python312'
       $pinnedNugetHash = 'b7240e3117d94dc2446c4b1250e31306adc817934706937d0992c78f937487ba'
-      Invoke-FastDependencyDownload -Uri 'https://www.nuget.org/api/v2/package/python/3.12.9' -OutFile $nupkgZip -TimeoutSec 600 -DisplayName 'Python 3.12 Portable'
+      try {
+        Invoke-FastDependencyDownload -Uri 'https://www.nuget.org/api/v2/package/python/3.12.9' -OutFile $nupkgZip -TimeoutSec 600 -DisplayName 'Python 3.12 Portable'
+      } catch {
+        throw 'Python download failed.'
+      }
       if ((Get-FileHash $nupkgZip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pinnedNugetHash) {
         Remove-Item -LiteralPath $nupkgZip -Force -ErrorAction SilentlyContinue
         throw 'Python user installation failed.'
@@ -554,12 +574,20 @@ function Initialize-UserDependencies {
       Move-Item -LiteralPath $toolsFolder -Destination $portablePyDir -Force
       Remove-Item -LiteralPath $nupkgExtract -Recurse -Force -ErrorAction SilentlyContinue
       $pythonExecutable = Join-Path $portablePyDir 'python.exe'
-    } elseif ($process.ExitCode -notin @(0,3010)) {
-      throw 'Python user installation failed.'
     }
   }
   if (-not (Test-Path -LiteralPath $pythonExecutable) -or -not (Test-PythonCandidate -Executable $pythonExecutable)) { throw 'Python dependency verification failed.' }
-  $env:Path = (Split-Path -Parent $pythonExecutable) + ';' + $env:Path
+  $pyParentDir = Split-Path -Parent $pythonExecutable
+  if ($pyParentDir -and (-not $isMockedWeb) -and ($pyParentDir -like '*\MemberInstaller\dependencies\*')) {
+    $py3ShimInDep = Join-Path $pyParentDir 'python3.cmd'
+    if (-not (Test-Path -LiteralPath $py3ShimInDep -PathType Leaf)) {
+      try {
+        $escapedPyExe = $pythonExecutable.Replace('%', '%%')
+        [IO.File]::WriteAllText($py3ShimInDep, "@echo off`r`n`"$escapedPyExe`" %*`r`nexit /b %errorlevel%`r`n", (New-Object System.Text.UTF8Encoding($false)))
+      } catch { }
+    }
+  }
+  $env:Path = $pyParentDir + ';' + $env:Path
 
   if ($needFfmpeg) {
     if ($needFfmpegDownload) {

@@ -2,8 +2,32 @@
 """Install one member's Zalo context rotation; default is read-only dry-run."""
 
 import argparse
+import contextlib
 from datetime import datetime, timezone
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    import msvcrt, os as _os_lock
+
+    class _WinFcntl:
+        LOCK_SH, LOCK_EX, LOCK_NB, LOCK_UN = 1, 2, 4, 8
+
+        @staticmethod
+        def flock(fd, operation):
+            fileno = fd if isinstance(fd, int) else fd.fileno()
+            _os_lock.lseek(fileno, 0, _os_lock.SEEK_SET)
+            if operation & 8:
+                try:
+                    msvcrt.locking(fileno, msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+                return
+            try:
+                msvcrt.locking(fileno, msvcrt.LK_NBLCK if (operation & 4) else msvcrt.LK_LOCK, 1)
+            except OSError as exc:
+                raise BlockingIOError(str(exc)) from exc
+
+    fcntl = _WinFcntl()
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -242,8 +266,8 @@ def apply_plan(args, path, key, registry, cron, previous_cron, previous_registry
         atomic_write(backup / "registry-was-absent", b"\n")
     atomic_write(backup / "openclaw.json", (args.member_data_dir / ".openclaw/openclaw.json").read_bytes())
     source = args.member_data_dir / ".openclaw/state/openclaw.sqlite"
-    with sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True) as database:
-        with sqlite3.connect(backup / "openclaw.sqlite") as destination:
+    with contextlib.closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) as database:
+        with contextlib.closing(sqlite3.connect(backup / "openclaw.sqlite")) as destination:
             database.backup(destination)
     (backup / "openclaw.sqlite").chmod(0o600)
     agents_text = plan_agents(args)

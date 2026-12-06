@@ -5,6 +5,7 @@ import os
 import pathlib
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -66,11 +67,12 @@ class EnsureOwnerTests(unittest.TestCase):
         env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         process_environment = os.environ.copy()
+        process_environment["OPENCLAW_BIN"] = str(root / "missing-openclaw")
         if env:
             process_environment.update(env)
         return subprocess.run(
             [
-                "python3",
+                sys.executable,
                 str(SCRIPT),
                 "--openclaw-root",
                 str(root),
@@ -90,7 +92,7 @@ class EnsureOwnerTests(unittest.TestCase):
 
     def test_native_apply_does_not_materialize_legacy_file(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = pathlib.Path(temporary) / ".openclaw"
+            root = pathlib.Path(temporary).resolve() / ".openclaw"
             root.mkdir()
             (root / "openclaw.json").write_text(
                 json.dumps(config_fixture()), encoding="utf-8"
@@ -110,7 +112,7 @@ class EnsureOwnerTests(unittest.TestCase):
             result = self.run_helper(root, "--apply", "--backup-dir", str(root / "backups"))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse((root / "exec-approvals.json").exists())
-            self.assertIn("state/openclaw.sqlite#exec_approvals_config", result.stdout)
+            self.assertIn(str(pathlib.Path("state") / "openclaw.sqlite") + "#exec_approvals_config", result.stdout)
             config = json.loads((root / "openclaw.json").read_text(encoding="utf-8"))
             self.assertNotIn("ownerDisplay", config["commands"])
             self.assertNotIn("ownerDisplaySecret", config["commands"])
@@ -120,7 +122,7 @@ class EnsureOwnerTests(unittest.TestCase):
 
     def test_native_socket_token_is_preserved(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = pathlib.Path(temporary) / ".openclaw"
+            root = pathlib.Path(temporary).resolve() / ".openclaw"
             root.mkdir()
             (root / "openclaw.json").write_text(
                 json.dumps(config_fixture()), encoding="utf-8"
@@ -145,7 +147,7 @@ class EnsureOwnerTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             output = root / "export.json"
             exported = subprocess.run(
-                ["python3", str(ADAPTER), "export", "--root", str(root), "--output", str(output)],
+                [sys.executable, str(ADAPTER), "export", "--root", str(root), "--output", str(output)],
                 check=True,
                 capture_output=True,
                 text=True,
@@ -156,7 +158,7 @@ class EnsureOwnerTests(unittest.TestCase):
 
     def test_native_apply_falls_back_when_openclaw_binary_is_missing(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = pathlib.Path(temporary) / ".openclaw"
+            root = pathlib.Path(temporary).resolve() / ".openclaw"
             root.mkdir()
             (root / "openclaw.json").write_text(
                 json.dumps(config_fixture()), encoding="utf-8"
@@ -189,7 +191,7 @@ class EnsureOwnerTests(unittest.TestCase):
 
     def test_legacy_apply_keeps_json_backend(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = pathlib.Path(temporary) / ".openclaw"
+            root = pathlib.Path(temporary).resolve() / ".openclaw"
             root.mkdir()
             (root / "openclaw.json").write_text(
                 json.dumps(config_fixture()), encoding="utf-8"

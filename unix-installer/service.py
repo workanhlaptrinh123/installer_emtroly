@@ -1,6 +1,10 @@
 """Install and verify the private gateway without replacing existing services."""
 
+import getpass
 import json
+import os
+from pathlib import Path
+import platform
 import shutil
 import subprocess
 import time
@@ -8,10 +12,49 @@ import time
 from runtime import _run
 
 
+def _populate_linux_user_bus_env(target_env: dict | None = None) -> dict:
+    env = target_env if target_env is not None else os.environ
+    if hasattr(os, "geteuid"):
+        uid = os.geteuid()
+        run_dir = Path(f"/run/user/{uid}")
+        if not env.get("XDG_RUNTIME_DIR") and run_dir.is_dir():
+            env["XDG_RUNTIME_DIR"] = str(run_dir)
+        bus = run_dir / "bus"
+        if not env.get("DBUS_SESSION_BUS_ADDRESS") and bus.exists():
+            env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
+    return env
+
+
+def ensure_linux_linger() -> bool:
+    if platform.system() != "Linux":
+        return True
+    try:
+        user = os.environ.get("USER") or getpass.getuser()
+        if not user:
+            return False
+        linger_marker = Path("/var/lib/systemd/linger") / user
+        if linger_marker.exists():
+            return True
+        loginctl = shutil.which("loginctl")
+        if loginctl:
+            subprocess.run(
+                [loginctl, "enable-linger", user],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=8,
+                check=False,
+            )
+        return linger_marker.exists()
+    except Exception:
+        return False
+
+
 def check_linux_user_service():
     systemctl = shutil.which("systemctl")
     if not systemctl:
         raise RuntimeError("linux-user-service-unavailable")
+    _populate_linux_user_bus_env(os.environ)
     try:
         result = subprocess.run([systemctl, "--user", "show-environment"], stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
@@ -30,6 +73,9 @@ def _json(node, entry, env, arguments):
 
 
 def install_and_verify(node, entry, env, port, wait_seconds=90, enable_zalo=True, force_reinstall=False):
+    if platform.system() == "Linux" and isinstance(env, dict):
+        _populate_linux_user_bus_env(env)
+        ensure_linux_linger()
     install_cmd = [node, entry, "gateway", "install"]
     if force_reinstall:
         install_cmd.append("--force")

@@ -26,7 +26,8 @@ export async function transcribeVoice(message, run = execute) {
   const url = voiceUrl(message);
   if (!url) return null;
   const script = path.join(homedir(), '.openclaw/workspace/skills/cai-dat-audio-local-openclaw/scripts/transcribe_zalo_voice.py');
-  const { stdout } = await run('python3', [script, url], { timeout: 190000, maxBuffer: 12000 });
+  const pyCmd = process.platform === 'win32' ? 'python' : 'python3';
+  const { stdout } = await run(pyCmd, [script, url], { timeout: 190000, maxBuffer: 12000 });
   const text = stdout.trim().slice(0, 6000);
   if (!text) throw new Error('empty_transcript');
   return '[Nội dung người dùng nói trong tin nhắn thoại]\n' + text;

@@ -220,7 +220,7 @@ def atomic_write(path, data, mode, uid, gid):
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(temp_name, mode)
-        if os.geteuid() == 0:
+        if hasattr(os, "geteuid") and os.geteuid() == 0 and hasattr(os, "chown"):
             os.chown(temp_name, uid, gid)
         os.replace(temp_name, path)
     finally:
@@ -236,7 +236,7 @@ def file_metadata(path, fallback_stat):
 
 
 def default_backup_dir():
-    if os.geteuid() == 0:
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
         return Path("/root/_Backups/openclaw-telegram-approval-bridge")
     return Path.home() / ".openclaw-backups" / "telegram-approval-bridge"
 
@@ -341,7 +341,7 @@ def main():
 
     host_root = ensure_absolute_directory(args.openclaw_root, "openclaw root")
     runtime_root = (args.runtime_openclaw_root or str(host_root)).rstrip("/")
-    if not runtime_root.startswith("/"):
+    if not runtime_root.startswith("/") and not Path(runtime_root).is_absolute():
         raise ValueError("runtime OpenClaw root must be absolute")
     config_path = host_root / "openclaw.json"
     config = load_json(config_path)
@@ -369,7 +369,7 @@ def main():
         changes.append("workspace.AGENTS.md")
     if not helper_path.exists() or helper_path.read_bytes() != helper_source:
         changes.append("workspace.approval-helper")
-    elif stat.S_IMODE(helper_path.stat().st_mode) != 0o700:
+    elif os.name != "nt" and stat.S_IMODE(helper_path.stat().st_mode) != 0o700:
         changes.append("workspace.approval-helper-mode")
 
     mode = "apply" if args.apply else "check" if args.check else "dry-run"
@@ -410,7 +410,7 @@ def main():
     atomic_write(helper_path, helper_source, 0o700, helper_uid, helper_gid)
     if agents_path.read_bytes() != desired_agents or helper_path.read_bytes() != helper_source:
         raise RuntimeError("post-write verification failed")
-    if stat.S_IMODE(helper_path.stat().st_mode) != 0o700:
+    if os.name != "nt" and stat.S_IMODE(helper_path.stat().st_mode) != 0o700:
         raise RuntimeError("helper mode verification failed")
     print("status=applied")
     print(f"manifest={manifest_path}")

@@ -1,4 +1,6 @@
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,14 +36,14 @@ REQUESTED["zalo-qr-basic"] = ZALO_CATALOG_SKILLS
 
 class ReleaseSkillCatalogTests(unittest.TestCase):
     def test_requested_skills_and_dependencies_are_mapped(self):
-        mapping = json.loads((RELEASE / "native/module-skills.json").read_text())
+        mapping = json.loads((RELEASE / "native/module-skills.json").read_text(encoding="utf-8"))
         for module, required in REQUESTED.items():
             self.assertTrue(required.issubset(mapping[module]))
             for skill in mapping[module]:
                 self.assertTrue((SKILLS / skill / "SKILL.md").is_file(), skill)
 
     def test_pinned_github_sources_and_docker_workspace_policy(self):
-        catalog = json.loads((SKILLS / "core-openclaw-zalo/github-skills.json").read_text())
+        catalog = json.loads((SKILLS / "core-openclaw-zalo/github-skills.json").read_text(encoding="utf-8"))
         self.assertEqual({skill["id"] for skill in catalog}, ZALO_CATALOG_SKILLS)
         for skill in catalog:
             self.assertRegex(skill["commit"], r"^[a-f0-9]{40}$")
@@ -80,9 +82,16 @@ class ReleaseSkillCatalogTests(unittest.TestCase):
             temporary = Path(directory)
             catalog = temporary / "catalog"
             catalog.mkdir()
-            (catalog / "modules").symlink_to(RELEASE / "modules", target_is_directory=True)
-            (catalog / "profiles").symlink_to(RELEASE / "profiles", target_is_directory=True)
-            (catalog / "module-skills.json").symlink_to(RELEASE / "native/module-skills.json")
+            try:
+                (catalog / "modules").symlink_to(RELEASE / "modules", target_is_directory=True)
+                (catalog / "profiles").symlink_to(RELEASE / "profiles", target_is_directory=True)
+                (catalog / "module-skills.json").symlink_to(RELEASE / "native/module-skills.json")
+            except OSError as err:
+                if getattr(err, "winerror", None) != 1314:
+                    raise
+                shutil.copytree(RELEASE / "modules", catalog / "modules")
+                shutil.copytree(RELEASE / "profiles", catalog / "profiles")
+                shutil.copy2(RELEASE / "native/module-skills.json", catalog / "module-skills.json")
             for profile, requested in (
                 ("basic-assistant-full", ("telegram-basic", "zalo-personal")),
                 ("installer-basic", ("zalo-qr-basic",)),
@@ -97,7 +106,7 @@ class ReleaseSkillCatalogTests(unittest.TestCase):
                 self.assertIn("skills/zalo-reliable-task-delivery/SKILL.md",
                               (root / "workspace/AGENTS.md").read_text(encoding="utf-8"))
                 for module in requested:
-                    installed = json.loads((root / "module-state" / f"{module}.json").read_text())
+                    installed = json.loads((root / "module-state" / f"{module}.json").read_text(encoding="utf-8"))
                     self.assertTrue(REQUESTED[module].issubset(installed["skills"]))
                     for skill in REQUESTED[module]:
                         self.assertTrue((root / "workspace/skills" / skill / "SKILL.md").is_file())

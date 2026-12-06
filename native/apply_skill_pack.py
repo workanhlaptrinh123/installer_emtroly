@@ -29,6 +29,12 @@ import urllib.error
 import urllib.request
 import zipfile
 
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, OSError):
+        pass
+
 
 DEFAULT_GITHUB_REPO = "nhuanlaptrinh/skills"
 DEFAULT_GITHUB_BRANCH = "main"
@@ -414,7 +420,10 @@ def pull_github_skills_into_cache(
     env_test_zip = os.environ.get("EMTROLY_TEST_SKILLS_ZIP", "").strip()
     effective_zip_file = local_zip_file.strip() or env_test_zip
 
-    with tempfile.TemporaryDirectory(prefix="emtroly-gh-skills-", ignore_cleanup_errors=True) as tmp_str:
+    td_kwargs = {"prefix": "emtroly-gh-skills-"}
+    if sys.version_info >= (3, 12):
+        td_kwargs["ignore_cleanup_errors"] = True
+    with tempfile.TemporaryDirectory(**td_kwargs) as tmp_str:
         tmp_dir = Path(tmp_str)
         archive_path = tmp_dir / "skills.zip"
         if effective_zip_file:

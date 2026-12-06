@@ -79,7 +79,7 @@ class OpenClawNpmInstallTests(unittest.TestCase):
         npm_cmd = tc_dir / "npm.cmd"
         npm_cmd.write_text(
             f'@echo off\r\n"{sys.executable}" "{worker_py}" %*\r\nexit /b %ERRORLEVEL%\r\n',
-            encoding="ascii",
+            encoding="utf-8",
         )
         return tc_dir, node_exe, npm_cmd
 
@@ -1305,6 +1305,74 @@ sys.exit(99)
         finally:
             httpd.shutdown()
             httpd.server_close()
+
+    def test_prebuilt_runtime_extracts_cleanly_under_vietnamese_unicode_user_profile(self):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            archive_bytes = b""
+            sha256 = ""
+
+            def log_message(self, format, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/runtime.tar.gz.sha256":
+                    body = f"{type(self).sha256}  runtime.tar.gz\n".encode()
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if self.path == "/runtime.tar.gz":
+                    body = type(self).archive_bytes
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            archive, expected_sha = self._create_prebuilt_runtime_archive(Path(tmp))
+            Handler.archive_bytes = archive.read_bytes()
+            Handler.sha256 = expected_sha
+            server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                base = Path(tmp) / "Người Dùng Nguyễn Văn Ánh — Đức"
+                local_app = base / "LocalAppData"
+                oc_root = base / "openclaw"
+                runtime_dir = oc_root / "runtime" / "2026.12.1"
+                logs_dir = oc_root / "logs"
+                dep_root = local_app / "MemberInstaller" / "dependencies"
+                self._create_mock_toolchain(
+                    dep_root,
+                    "node-v24.21.0-win-x64",
+                    True,
+                    self._mock_npm_script(Path(tmp) / "npm_count.txt", Path(tmp) / "attempts.jsonl", "always_fail_tls"),
+                    Path(tmp) / "npm_count.txt",
+                )
+                env = {
+                    "LOCALAPPDATA": str(local_app),
+                    "EMTROLY_PREBUILT_RUNTIME_URL": f"http://127.0.0.1:{server.server_address[1]}/runtime.tar.gz",
+                    "EMTROLY_PREBUILT_RUNTIME_SHA256_URL": f"http://127.0.0.1:{server.server_address[1]}/runtime.tar.gz.sha256",
+                    "EMTROLY_PREBUILT_RUNTIME_ALLOW_LOOPBACK": "1",
+                    "EMTROLY_SKIP_PROCESS_SWEEP": "1",
+                }
+                proc = self._run_ps(self._prebuilt_ps(runtime_dir, oc_root, logs_dir), env_overrides=env)
+                self.assertEqual(proc.returncode, 0, msg=proc.stdout + "\n" + proc.stderr)
+                out = json.loads(proc.stdout)
+                self.assertTrue(out["Success"], out)
+                self.assertTrue(out["Prebuilt"], "Prebuilt runtime must extract under Vietnamese Unicode user profile path")
+                self.assertFalse(out["UsedNpm"])
+                self.assertTrue(out["OpenClawMjs"])
+                self.assertTrue((runtime_dir / "node_modules" / ".bin" / "openclaw.cmd").is_file())
+            finally:
+                server.shutdown()
+                server.server_close()
 
 
 if __name__ == "__main__":

@@ -27,7 +27,7 @@ def configure_shell_path(root, home, shell):
         return {"updated": False, "reason": "unsafe-shell-config"}
     existed = target.exists()
     original = target.read_bytes() if existed else b""
-    text = original.decode("utf-8")
+    text = original.decode("utf-8", errors="surrogateescape")
     path_command = ('case ":$PATH:" in *":$HOME/.local/bin:"*) ;; '
                     '*) export PATH="$PATH:$HOME/.local/bin" ;; esac')
     if PATH_START in text or PATH_END in text:

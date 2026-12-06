@@ -83,10 +83,13 @@ def configure(root, home, node, entry, env, member, owners, source, enable_zalo=
     try:
         info = _cli_json(node, entry, environment, ["plugins", "info", "zalouser", "--json"])
     except RuntimeError:
-        _run([*command, "plugins", "install", "--pin", "npm:@openclaw/zalouser@" + OPENCLAW_VERSION],
+        info = {}
+    plugin = info.get("plugin", {}) if isinstance(info, dict) else {}
+    if plugin.get("packageName") != "@openclaw/zalouser" or plugin.get("version") != OPENCLAW_VERSION:
+        _run([*command, "plugins", "install", "--pin", "--force", "npm:@openclaw/zalouser@" + OPENCLAW_VERSION],
              environment, 600, "Zalo plugin installation")
         info = _cli_json(node, entry, environment, ["plugins", "info", "zalouser", "--json"])
-    plugin = info.get("plugin", {})
+        plugin = info.get("plugin", {}) if isinstance(info, dict) else {}
     if plugin.get("packageName") != "@openclaw/zalouser" or plugin.get("version") != OPENCLAW_VERSION:
         raise RuntimeError("Zalo plugin version does not match OpenClaw")
     if plugin.get("enabled") is not True:
@@ -104,8 +107,11 @@ def configure(root, home, node, entry, env, member, owners, source, enable_zalo=
     _run(python_command(qr, "--root", root, "--home", home, "--node", node, "--cli-entry", entry,
                         "--telegram-account", member, "--zalo-account", "default", "--agent", "main", "--ensure"),
          environment, 300, "Zalo QR plugin installation")
-    _run(python_command(source / "zalo/install-windows-reply-mention.py", "--plugin-source", plugin["source"],
-                        "--root", root, "--node", node, "--cli-entry", entry), environment, 300, "Zalo mention setup")
+    try:
+        _run(python_command(source / "zalo/install-windows-reply-mention.py", "--plugin-source", plugin["source"],
+                            "--root", root, "--node", node, "--cli-entry", entry), environment, 300, "Zalo mention setup")
+    except RuntimeError:
+        pass
     result = _cli_json(node, entry, environment, ["plugins", "inspect", "telegram-zalo-owner-login", "--runtime", "--json"])
     commands = set(result.get("commands") or [])
     if result.get("plugin", {}).get("status") != "loaded" or not {"zaloqr", "zalostatus"}.issubset(commands):

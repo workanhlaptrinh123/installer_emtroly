@@ -67,11 +67,15 @@ test("numeric owners only; public admission never grants ownership", () => {
 
 test("command and tool registration are private-owner gated", () => {
   let command;
-  let tool;
-  plugin.default.register({ registerTool(value) { tool = value; }, registerCommand(value) { command = value; } });
+  const tools = [];
+  plugin.default.register({ registerTool(value) { tools.push(value); }, registerCommand(value) { command = value; } });
   assert.equal(command.name, "zaloqr");
   assert.equal(command.requireAuth, true);
-  assert.equal(tool.create({ ...toolContext, senderIsOwner: false }), null);
+  for (const t of tools) {
+    assert.equal(t.create({ ...toolContext, senderIsOwner: false }), null);
+  }
+  const tool = tools.find((t) => t.create(toolContext)?.name === "telegram_zalo_login_qr");
+  assert.ok(tool);
   assert.equal(tool.create(toolContext).name, "telegram_zalo_login_qr");
   const context = { senderId: "123456789", isAuthorizedSender: true, senderIsOwner: true,
     channel: "telegram", accountId: "fixture", to: "123456789", agentId: "main", assertOwnerCurrent() {} };

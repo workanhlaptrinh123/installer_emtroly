@@ -377,6 +377,46 @@ def _ensure_host_media_prereqs() -> None:
                 stdin=subprocess.DEVNULL,
                 check=False,
             )
+        if not all((sys_root / d).is_file() for d in vc_dlls) and os.environ.get("OPENMONTAGE_SKIP_VC_DOWNLOAD") != "1":
+            ps_exe = sys_root / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+            if ps_exe.is_file():
+                try:
+                    with tempfile.TemporaryDirectory(prefix="om-vcredist-") as vctd:
+                        vc_exe = Path(vctd) / "vc_redist.x64.exe"
+                        req = urllib.request.Request(
+                            "https://aka.ms/vs/17/release/vc_redist.x64.exe",
+                            headers={"User-Agent": "EmTroLy-OpenMontageVideo/1.0"},
+                        )
+                        with urllib.request.urlopen(req, timeout=120) as resp, vc_exe.open("wb") as out:
+                            shutil.copyfileobj(resp, out)
+                        sig_res = subprocess.run(
+                            [
+                                str(ps_exe), "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                                "$s = Get-AuthenticodeSignature -LiteralPath $args[0]; "
+                                "if ($s.SignerCertificate -and $s.SignerCertificate.Subject -match 'Microsoft Corporation') { exit 0 } else { exit 1 }",
+                                str(vc_exe),
+                            ],
+                            capture_output=True,
+                            timeout=30,
+                            stdin=subprocess.DEVNULL,
+                            check=False,
+                        )
+                        if sig_res.returncode == 0:
+                            subprocess.run(
+                                [str(vc_exe), "/install", "/quiet", "/norestart"],
+                                capture_output=True,
+                                timeout=300,
+                                stdin=subprocess.DEVNULL,
+                                check=False,
+                            )
+                except Exception as exc:
+                    print(f"[Lưu ý] Tự tải VC++ Redistributable không hoàn tất ({exc}).", flush=True)
+            if not all((sys_root / d).is_file() for d in vc_dlls):
+                print(
+                    "[Cảnh báo] Máy chưa có đủ Microsoft Visual C++ Redistributable x64 (vcruntime140_1.dll). "
+                    "Hãy cài tại https://aka.ms/vs/17/release/vc_redist.x64.exe để giọng đọc Piper ONNX hoạt động ổn định.",
+                    flush=True,
+                )
         if not shutil.which("ffmpeg") and shutil.which("winget"):
             print("Đang cài đặt FFmpeg chuẩn Studio qua winget...", flush=True)
             subprocess.run(
@@ -419,12 +459,22 @@ def install_dependencies(target: Path) -> None:
 
     composer_dir = target / "remotion-composer"
     remotion_cli = composer_dir / "node_modules" / "@remotion" / "cli"
+    pkg_json = composer_dir / "package.json"
+    pkg_hash_marker = composer_dir / "node_modules" / ".emtroly-pkg.sha256"
+    pkg_hash = hashlib.sha256(pkg_json.read_bytes()).hexdigest() if pkg_json.is_file() else ""
+    prev_pkg_hash = pkg_hash_marker.read_text(encoding="utf-8", errors="ignore").strip() if pkg_hash_marker.is_file() else ""
+    need_npm_install = composer_dir.is_dir() and (not remotion_cli.exists() or (pkg_hash and prev_pkg_hash and pkg_hash != prev_pkg_hash))
     npm_cmd = shutil.which("npm.cmd" if os.name == "nt" else "npm") or shutil.which("npm")
     npx_cmd = shutil.which("npx.cmd" if os.name == "nt" else "npx") or shutil.which("npx")
-    if composer_dir.is_dir() and not remotion_cli.exists():
+    if need_npm_install:
         if not npm_cmd:
             raise RuntimeError("Cần cài Node.js (npm) để kết xuất video Remotion trong OpenMontageInc Video.")
         run([npm_cmd, "install", "--no-audit", "--no-fund"], cwd=composer_dir, timeout=900)
+    if composer_dir.is_dir() and remotion_cli.exists() and pkg_hash:
+        try:
+            pkg_hash_marker.write_text(pkg_hash + "\n", encoding="utf-8")
+        except OSError:
+            pass
     if composer_dir.is_dir() and remotion_cli.exists() and npx_cmd and os.environ.get("OPENMONTAGE_SKIP_BROWSER_ENSURE") != "1":
         try:
             print("Đang chuẩn bị trình duyệt kết xuất Headless cho Remotion Studio...", flush=True)
@@ -710,7 +760,8 @@ def main() -> int:
         return 0
 
     if args.update:
-        latest = fetch_latest_upstream(lock)
+        allow_unpinned = os.environ.get("OPENMONTAGE_ALLOW_UNPINNED_UPSTREAM", "").strip() == "1"
+        latest = fetch_latest_upstream(lock) if allow_unpinned else dict(lock)
         runtime_meta_path = target / "openmontage-video.runtime.json"
         current_ref = ""
         if runtime_meta_path.is_file():
@@ -719,7 +770,10 @@ def main() -> int:
             except (OSError, ValueError):
                 current_ref = ""
         if current_ref and latest.get("source_ref") == current_ref and is_already_installed(target):
-            print(f"OpenMontageInc Video đang ở bản mới nhất ({current_ref[:10]}).", flush=True)
+            sync_emtroly_addons(target)
+            sync_openclaw_skill()
+            register_openclaw_plugin(target)
+            print(f"OpenMontageInc Video đang ở bản đã xác minh mới nhất ({current_ref[:10]}).", flush=True)
             _maybe_notify_telegram_owners(is_update=True)
             if args.open and not args.no_open:
                 open_backlot(target, port=port)
@@ -727,8 +781,21 @@ def main() -> int:
         lock = latest
         print(f"Đang cập nhật OpenMontageInc Video từ {lock['source_repo']} ({lock.get('source_ref', '')[:10]})...", flush=True)
 
-    stage_source_into_target(lock, target, allow_local_override=not args.update)
-    sync_emtroly_addons(target)
+    studio_backup: Path | None = None
+    if args.update and (target / "studio").is_dir():
+        studio_backup = target / ".studio_backup_prev"
+        shutil.rmtree(_win_fs_path(studio_backup), ignore_errors=True)
+        shutil.copytree(_win_fs_path(target / "studio"), _win_fs_path(studio_backup), dirs_exist_ok=True)
+    try:
+        stage_source_into_target(lock, target, allow_local_override=not args.update)
+        sync_emtroly_addons(target)
+    except Exception:
+        if studio_backup and studio_backup.is_dir():
+            shutil.copytree(_win_fs_path(studio_backup), _win_fs_path(target / "studio"), dirs_exist_ok=True)
+        raise
+    finally:
+        if studio_backup and studio_backup.is_dir():
+            shutil.rmtree(_win_fs_path(studio_backup), ignore_errors=True)
     install_dependencies(target)
     sync_openclaw_skill()
     register_openclaw_plugin(target)

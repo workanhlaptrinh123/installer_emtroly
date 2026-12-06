@@ -34,7 +34,7 @@ def _verify(executable):
     env.pop("PYTHONHOME", None)
     env.pop("PYTHONPATH", None)
     try:
-        subprocess.run([str(executable), "-c", "import sqlite3,ssl,sys; assert sys.version_info >= (3,11)"],
+        subprocess.run([str(executable), "-c", "import sqlite3,ssl,sys,venv; assert sys.version_info >= (3,11)"],
                        env=env, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=30)
         return True
     except (OSError, subprocess.SubprocessError):

@@ -47,7 +47,9 @@ def api(token, method, body=None):
     req_retries = 0 if method == "sendMessage" else None
     try:
         opener = urllib.request.build_opener(_NoRedirect())
-        with net_utils.urlopen_with_retry(request, timeout=req_timeout, retries=req_retries, opener=opener) as response:
+        with net_utils.urlopen_with_retry(
+            request, timeout=req_timeout, retries=req_retries, opener=opener, handlers=(_NoRedirect(),)
+        ) as response:
             result = json.loads(response.read(1024 * 1024))
     except Exception:
         raise RuntimeError("Telegram request failed; check the connection and bot token") from None

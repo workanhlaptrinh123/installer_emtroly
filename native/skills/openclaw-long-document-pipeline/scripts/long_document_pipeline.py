@@ -6,7 +6,30 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures as futures
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    import msvcrt, os as _os_lock
+
+    class _WinFcntl:
+        LOCK_SH, LOCK_EX, LOCK_NB, LOCK_UN = 1, 2, 4, 8
+
+        @staticmethod
+        def flock(fd, operation):
+            fileno = fd if isinstance(fd, int) else fd.fileno()
+            _os_lock.lseek(fileno, 0, _os_lock.SEEK_SET)
+            if operation & 8:
+                try:
+                    msvcrt.locking(fileno, msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+                return
+            try:
+                msvcrt.locking(fileno, msvcrt.LK_NBLCK if (operation & 4) else msvcrt.LK_LOCK, 1)
+            except OSError as exc:
+                raise BlockingIOError(str(exc)) from exc
+
+    fcntl = _WinFcntl()
 import hashlib
 import io
 import json

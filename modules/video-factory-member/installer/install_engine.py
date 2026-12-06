@@ -707,12 +707,36 @@ def _ensure_worker_started(vf_dir: Path, state_dir: Path, on_log: Callable[[str]
                 startup_dir = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
                 if startup_dir.is_dir():
                     try:
+                        sys_root = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+                        ps_exe = sys_root / "WindowsPowerShell/v1.0/powershell.exe"
+                        vbs_ok = (sys_root / "vbscript.dll").is_file()
+                        if vbs_ok:
+                            try:
+                                import winreg  # type: ignore[import-not-found]
+                                for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                                    try:
+                                        with winreg.OpenKey(hive, r"Software\Microsoft\Windows Script Host\Settings") as k:
+                                            val, _ = winreg.QueryValueEx(k, "Enabled")
+                                            if int(val) == 0:
+                                                vbs_ok = False
+                                    except OSError:
+                                        pass
+                            except ImportError:
+                                pass
                         vbs_file = startup_dir / "OpenClaw-VideoWorker.vbs"
-                        ps_exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+                        cmd_file = startup_dir / "OpenClaw-VideoWorker.cmd"
                         cmd_line = f'"{ps_exe}" -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{launcher_ps1}"'
-                        vbs_escaped = cmd_line.replace('"', '""')
-                        vbs_body = f'CreateObject("WScript.Shell").Run "{vbs_escaped}", 0, False\r\n'
-                        vbs_file.write_bytes(b"\xff\xfe" + vbs_body.encode("utf-16-le"))
+                        if vbs_ok:
+                            vbs_escaped = cmd_line.replace('"', '""')
+                            vbs_body = f'CreateObject("WScript.Shell").Run "{vbs_escaped}", 0, False\r\n'
+                            vbs_file.write_bytes(b"\xff\xfe" + vbs_body.encode("utf-16-le"))
+                            if cmd_file.is_file():
+                                cmd_file.unlink(missing_ok=True)
+                        else:
+                            if vbs_file.is_file():
+                                vbs_file.unlink(missing_ok=True)
+                            cmd_body = f'@echo off\r\nstart "" /min {cmd_line}\r\n'
+                            cmd_file.write_text(cmd_body, encoding="utf-8")
                     except OSError:
                         pass
             res = _run(
@@ -769,7 +793,16 @@ def _ensure_windows_user_dependencies(on_log: Callable[[str], None]) -> None:
     """Provision portable Node.js, Python 3.12 & FFmpeg on fresh Windows PCs without requiring Em Trợ Lý first."""
     if os.name != "nt" or os.environ.get("VIDEO_FACTORY_SKIP_USER_DEPS") == "1":
         return
-    user_deps = bundle_root().parent / "native" / "user-dependencies.ps1"
+    user_deps = next(
+        (
+            p for p in (
+                bundle_root() / "native" / "user-dependencies.ps1",
+                bundle_root().parent / "native" / "user-dependencies.ps1",
+            )
+            if p.is_file()
+        ),
+        bundle_root().parent / "native" / "user-dependencies.ps1",
+    )
     if not user_deps.is_file():
         return
     on_log("  Đang tự động chuẩn bị bộ công cụ độc lập (Python 3.12, Node.js, FFmpeg)...")
@@ -822,7 +855,16 @@ def _bootstrap_openclaw_for_video(opts: InstallOptions, on_log: Callable[[str], 
         return False
     if os.name != "nt":
         return False
-    native_script = bundle_root().parent / "install-native-windows.ps1"
+    native_script = next(
+        (
+            p for p in (
+                bundle_root() / "install-native-windows.ps1",
+                bundle_root().parent / "install-native-windows.ps1",
+            )
+            if p.is_file()
+        ),
+        bundle_root().parent / "install-native-windows.ps1",
+    )
     if not native_script.is_file():
         return False
     owners = [str(x).strip() for x in (opts.owner_ids or []) if re.fullmatch(r"[1-9][0-9]*", str(x).strip())]
@@ -1116,7 +1158,13 @@ def run_install(
                     shutil.copy2(src_vf / rel, vf_dir / rel)
                 piper_src = src_vf / "piper_voice.py"
                 if not piper_src.is_file():
-                    piper_src = bundle_root().parent / "native/skills/core-audio-voice/scripts/piper_voice.py"
+                    for cand_piper in (
+                        bundle_root() / "native/skills/core-audio-voice/scripts/piper_voice.py",
+                        bundle_root().parent / "native/skills/core-audio-voice/scripts/piper_voice.py",
+                    ):
+                        if cand_piper.is_file():
+                            piper_src = cand_piper
+                            break
                 shutil.copy2(piper_src, vf_dir / "piper_voice.py")
                 social_src = src_vf / "social"
                 if social_src.is_dir():

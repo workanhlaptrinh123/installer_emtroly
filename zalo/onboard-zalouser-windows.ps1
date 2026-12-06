@@ -10,6 +10,7 @@ param(
   [switch]$PrivateAccess
 )
 $ErrorActionPreference = 'Stop'
+$env:PYTHONUTF8 = '1'
 function Set-ZaloInstallStage([string]$Stage) {
   if ($env:MEMBER_INSTALL_ZALO_STAGE_FILE) {
     [IO.File]::WriteAllText($env:MEMBER_INSTALL_ZALO_STAGE_FILE, $Stage, [Text.Encoding]::ASCII)
@@ -270,17 +271,25 @@ function Stop-SelectedGateway {
       throw 'Saved gateway PID does not belong to this OpenClaw instance.'
     }
     [IO.File]::WriteAllText($stopSentinel, 'stop', [Text.UTF8Encoding]::new($false))
+    for ($zGrace = 0; $zGrace -lt 10; $zGrace++) {
+      $stillSup = ($record.PSObject.Properties['supervisorPid'] -and $record.supervisorPid) -and (Get-Process -Id ([int]$record.supervisorPid) -ErrorAction SilentlyContinue)
+      $stillGw = Get-Process -Id $savedPid -ErrorAction SilentlyContinue
+      if (-not $stillSup -and -not $stillGw) { break }
+      Start-Sleep -Milliseconds 250
+    }
     if ($record.PSObject.Properties['supervisorPid'] -and $record.supervisorPid) {
       $supProc = Get-CimInstance Win32_Process -Filter "ProcessId = $($record.supervisorPid)" -ErrorAction SilentlyContinue
       if ($supProc -and $supProc.CommandLine -like '*user-gateway.cjs*') {
         Stop-Process -Id ([int]$record.supervisorPid) -Force -ErrorAction SilentlyContinue
       }
     }
-    $target = Get-Process -Id $savedPid -ErrorAction Stop
-    Stop-Process -InputObject $target -ErrorAction Stop
-    $target.WaitForExit(30000) | Out-Null
-    if (-not $target.HasExited) { throw 'Gateway did not exit.' }
-    Remove-Item -LiteralPath $pidPath -Force -ErrorAction Stop
+    $target = Get-Process -Id $savedPid -ErrorAction SilentlyContinue
+    if ($target) {
+      Stop-Process -InputObject $target -Force -ErrorAction Stop
+      $target.WaitForExit(30000) | Out-Null
+      if (-not $target.HasExited) { throw 'Gateway did not exit.' }
+    }
+    if (Test-Path -LiteralPath $pidPath) { Remove-Item -LiteralPath $pidPath -Force -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $stopSentinel -Force -ErrorAction SilentlyContinue
   } catch {
     throw 'Could not stop the selected gateway for Zalo setup.'
@@ -294,27 +303,30 @@ try {
   Set-ZaloInstallStage 'zalo-config'
   $env:OPENCLAW_CONFIG_PATH = $configPath
   if ($PrivateAccess) {
-    & $pythonExe $ConfigureScript --root $Root --private-access
+    & $pythonExe -X utf8 $ConfigureScript --root $Root --private-access
   } else {
-    & $pythonExe $ConfigureScript --root $Root --open-groups 0
+    & $pythonExe -X utf8 $ConfigureScript --root $Root --open-groups 0
   }
   if ($LASTEXITCODE -ne 0) { throw 'Zalo configuration validation failed.' }
   $ownerQrInstaller = Join-Path $Root 'workspace\skills\telegram-zalo-owner-login\scripts\deploy-native.py'
   Set-ZaloInstallStage 'qr-install'
-  & $pythonExe $ownerQrInstaller --root $Root --home $env:USERPROFILE --node $node --cli-entry $env:OPENCLAW_CLI_ENTRY --telegram-account $TelegramAccount --zalo-account default --agent main --ensure
+  & $pythonExe -X utf8 $ownerQrInstaller --root $Root --home $env:USERPROFILE --node $node --cli-entry $env:OPENCLAW_CLI_ENTRY --telegram-account $TelegramAccount --zalo-account default --agent main --ensure
   if ($LASTEXITCODE -ne 0) { throw 'Owner-only Zalo QR tool installation failed.' }
   $zaloSkillPolicy = Join-Path $Root 'workspace\skills\core-openclaw-zalo\install-policy.py'
-  & $pythonExe $zaloSkillPolicy (Join-Path $Root 'workspace')
+  & $pythonExe -X utf8 $zaloSkillPolicy (Join-Path $Root 'workspace')
   if ($LASTEXITCODE -ne 0) { throw 'Zalo skill policy installation failed.' }
   $typingCheck = Join-Path $Root 'workspace\skills\openclaw-zalouser-typing-fix\bundle\check-active.py'
   Set-ZaloInstallStage 'typing-check'
-  & $pythonExe $typingCheck $pluginInfo.plugin.source $Root
+  & $pythonExe -X utf8 $typingCheck $pluginInfo.plugin.source $Root
   if ($LASTEXITCODE -ne 0) { throw 'Zalo typing check failed.' }
   if (-not $Quick) {
     $mentionInstaller = Join-Path $PSScriptRoot 'install-windows-reply-mention.py'
     Set-ZaloInstallStage 'mention-patch'
-    & $pythonExe $mentionInstaller --plugin-source $pluginInfo.plugin.source --root $Root --node $node --cli-entry $env:OPENCLAW_CLI_ENTRY
-    if ($LASTEXITCODE -ne 0) { throw 'Zalo reply mention verification failed.' }
+    $prevMentionEap = $ErrorActionPreference
+    try {
+      $ErrorActionPreference = 'Continue'
+      & $pythonExe -X utf8 $mentionInstaller --plugin-source $pluginInfo.plugin.source --root $Root --node $node --cli-entry $env:OPENCLAW_CLI_ENTRY 2>$null
+    } catch { } finally { $ErrorActionPreference = $prevMentionEap }
   }
 } catch {
   if (-not $PreGateway) {

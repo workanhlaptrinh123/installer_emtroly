@@ -6,6 +6,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$env:PYTHONUTF8 = '1'
+if ($PayloadRoot -and $PayloadRoot.Length -gt 3) {
+  $PayloadRoot = $PayloadRoot.TrimEnd('\', '/')
+}
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName PresentationCore
 Add-Type -AssemblyName WindowsBase
@@ -7758,6 +7762,73 @@ function Start-AppSelfUpdate {
   }
 }
 
+function Sync-OpenClawUpdateUiIndicators {
+  if ($script:latestUpdateInfo -and $script:latestUpdateInfo.HasUpdate) { return }
+  $ocNow = if (Get-Command Get-EmTroLyOpenClawVersionInfo -ErrorAction SilentlyContinue) {
+    Get-EmTroLyOpenClawVersionInfo -PayloadRoot $PayloadRoot
+  } else { $null }
+  if ($ocNow -and $ocNow.Installed -and $ocNow.NeedsUpgrade) {
+    if ($headerUpdateBtn -and -not $script:appUpdateChecking -and -not $script:appUpdateDownloading) {
+      $headerUpdateBtn.Content = "↑ Cập nhật OpenClaw v$($ocNow.TargetVersion)"
+      $headerUpdateBtn.Style = $window.FindResource('PrimaryBtn')
+    }
+    if ($sidebarUpdateLinkBtn) {
+      $sidebarUpdateLinkBtn.Content = "↑ OpenClaw v$($ocNow.TargetVersion)"
+    }
+    if ($diagCheckUpdateBtn) {
+      $diagCheckUpdateBtn.Content = "↑ Cập nhật OpenClaw lên v$($ocNow.TargetVersion)"
+    }
+    if ($diagUpdateStatusText) {
+      $diagUpdateStatusText.Text = "Ứng dụng Em Trợ Lý đã là bản mới nhất, nhưng OpenClaw trên máy đang chạy v$($ocNow.InstalledVersion) — bấm để tự động nâng cấp lên v$($ocNow.TargetVersion) ngay."
+    }
+    if ($appUpdateBanner -and -not $script:appUpdateDownloading) {
+      $appUpdateBadgeText.Text = "OpenClaw v$($ocNow.TargetVersion)"
+      $appUpdateTitleText.Text = "Đã có OpenClaw mới v$($ocNow.TargetVersion) (máy đang chạy v$($ocNow.InstalledVersion)) — bấm để cập nhật tự động, giữ nguyên 100% cấu hình."
+      $appUpdateNowBtn.Content = "↑ Cập nhật OpenClaw"
+      $appUpdateNowBtn.IsEnabled = (-not $script:installRunning)
+      $appUpdateDismissBtn.IsEnabled = $true
+      $appUpdateProgressBar.Visibility = [System.Windows.Visibility]::Collapsed
+      $appUpdateBanner.Visibility = [System.Windows.Visibility]::Visible
+    }
+  } else {
+    if ($headerUpdateBtn -and -not $script:appUpdateChecking -and -not $script:appUpdateDownloading) {
+      $headerUpdateBtn.Content = '↻ Kiểm tra cập nhật'
+      $headerUpdateBtn.Style = $window.FindResource('SecondaryBtn')
+    }
+    if ($sidebarUpdateLinkBtn) { $sidebarUpdateLinkBtn.Content = 'Cập nhật' }
+    if ($diagCheckUpdateBtn) { $diagCheckUpdateBtn.Content = '↻ Kiểm tra & Cập nhật phiên bản' }
+    if ($appUpdateBanner -and -not $script:appUpdateDownloading -and -not ($script:latestUpdateInfo -and $script:latestUpdateInfo.HasUpdate)) {
+      $appUpdateBanner.Visibility = [System.Windows.Visibility]::Collapsed
+    }
+  }
+}
+
+function Invoke-StartupAutoOpenClawUpgradeIfNeeded {
+  if ($script:autoOpenClawUpgradeChecked) { return }
+  if ($SmokeTest -or -not [string]::IsNullOrEmpty($env:TEST_MODE) -or $env:EMTROLY_DISABLE_AUTO_OPENCLAW_UPGRADE -eq '1') { return }
+  if (-not $script:licenseVerified -or $script:installRunning -or $script:codexRunning) { return }
+  $script:autoOpenClawUpgradeChecked = $true
+
+  $ocCheck = if (Get-Command Get-EmTroLyOpenClawVersionInfo -ErrorAction SilentlyContinue) {
+    Get-EmTroLyOpenClawVersionInfo -PayloadRoot $PayloadRoot
+  } else { $null }
+  $pendingMarker = if (Get-Command Consume-EmTroLyPendingOpenClawAutoUpgrade -ErrorAction SilentlyContinue) {
+    Consume-EmTroLyPendingOpenClawAutoUpgrade
+  } else { $null }
+  if (-not $ocCheck -or -not $ocCheck.Installed -or -not $ocCheck.EmTroLyInstanceInstalled -or -not $ocCheck.NeedsUpgrade) { return }
+
+  $targetVerNow = [string]$ocCheck.TargetVersion
+  $alreadyTried = if (Get-Command Test-EmTroLyOpenClawAutoUpgradeAttempted -ErrorAction SilentlyContinue) {
+    Test-EmTroLyOpenClawAutoUpgradeAttempted -TargetVersion $targetVerNow
+  } else { $false }
+  if (-not $pendingMarker -and -not $script:appUiSyncedOnStartup -and $alreadyTried) { return }
+
+  if (Get-Command Set-EmTroLyOpenClawAutoUpgradeAttempted -ErrorAction SilentlyContinue) {
+    [void](Set-EmTroLyOpenClawAutoUpgradeAttempted -TargetVersion $targetVerNow -Status 'started')
+  }
+  Start-ManageAction 'upgrade-openclaw'
+}
+
 function Start-AppUpdateCheck([switch]$Interactive) {
   if ($script:appUpdateChecking -or $script:appUpdateDownloading) { return }
   $script:appUpdateChecking = $true
@@ -7842,73 +7913,6 @@ function Start-AppUpdateCheck([switch]$Interactive) {
       }
       return
     }
-
-function Sync-OpenClawUpdateUiIndicators {
-  if ($script:latestUpdateInfo -and $script:latestUpdateInfo.HasUpdate) { return }
-  $ocNow = if (Get-Command Get-EmTroLyOpenClawVersionInfo -ErrorAction SilentlyContinue) {
-    Get-EmTroLyOpenClawVersionInfo -PayloadRoot $PayloadRoot
-  } else { $null }
-  if ($ocNow -and $ocNow.Installed -and $ocNow.NeedsUpgrade) {
-    if ($headerUpdateBtn -and -not $script:appUpdateChecking -and -not $script:appUpdateDownloading) {
-      $headerUpdateBtn.Content = "↑ Cập nhật OpenClaw v$($ocNow.TargetVersion)"
-      $headerUpdateBtn.Style = $window.FindResource('PrimaryBtn')
-    }
-    if ($sidebarUpdateLinkBtn) {
-      $sidebarUpdateLinkBtn.Content = "↑ OpenClaw v$($ocNow.TargetVersion)"
-    }
-    if ($diagCheckUpdateBtn) {
-      $diagCheckUpdateBtn.Content = "↑ Cập nhật OpenClaw lên v$($ocNow.TargetVersion)"
-    }
-    if ($diagUpdateStatusText) {
-      $diagUpdateStatusText.Text = "Ứng dụng Em Trợ Lý đã là bản mới nhất, nhưng OpenClaw trên máy đang chạy v$($ocNow.InstalledVersion) — bấm để tự động nâng cấp lên v$($ocNow.TargetVersion) ngay."
-    }
-    if ($appUpdateBanner -and -not $script:appUpdateDownloading) {
-      $appUpdateBadgeText.Text = "OpenClaw v$($ocNow.TargetVersion)"
-      $appUpdateTitleText.Text = "Đã có OpenClaw mới v$($ocNow.TargetVersion) (máy đang chạy v$($ocNow.InstalledVersion)) — bấm để cập nhật tự động, giữ nguyên 100% cấu hình."
-      $appUpdateNowBtn.Content = "↑ Cập nhật OpenClaw"
-      $appUpdateNowBtn.IsEnabled = (-not $script:installRunning)
-      $appUpdateDismissBtn.IsEnabled = $true
-      $appUpdateProgressBar.Visibility = [System.Windows.Visibility]::Collapsed
-      $appUpdateBanner.Visibility = [System.Windows.Visibility]::Visible
-    }
-  } else {
-    if ($headerUpdateBtn -and -not $script:appUpdateChecking -and -not $script:appUpdateDownloading) {
-      $headerUpdateBtn.Content = '↻ Kiểm tra cập nhật'
-      $headerUpdateBtn.Style = $window.FindResource('SecondaryBtn')
-    }
-    if ($sidebarUpdateLinkBtn) { $sidebarUpdateLinkBtn.Content = 'Cập nhật' }
-    if ($diagCheckUpdateBtn) { $diagCheckUpdateBtn.Content = '↻ Kiểm tra & Cập nhật phiên bản' }
-    if ($appUpdateBanner -and -not $script:appUpdateDownloading -and -not ($script:latestUpdateInfo -and $script:latestUpdateInfo.HasUpdate)) {
-      $appUpdateBanner.Visibility = [System.Windows.Visibility]::Collapsed
-    }
-  }
-}
-
-function Invoke-StartupAutoOpenClawUpgradeIfNeeded {
-  if ($script:autoOpenClawUpgradeChecked) { return }
-  if ($SmokeTest -or -not [string]::IsNullOrEmpty($env:TEST_MODE) -or $env:EMTROLY_DISABLE_AUTO_OPENCLAW_UPGRADE -eq '1') { return }
-  if (-not $script:licenseVerified -or $script:installRunning -or $script:codexRunning) { return }
-  $script:autoOpenClawUpgradeChecked = $true
-
-  $ocCheck = if (Get-Command Get-EmTroLyOpenClawVersionInfo -ErrorAction SilentlyContinue) {
-    Get-EmTroLyOpenClawVersionInfo -PayloadRoot $PayloadRoot
-  } else { $null }
-  $pendingMarker = if (Get-Command Consume-EmTroLyPendingOpenClawAutoUpgrade -ErrorAction SilentlyContinue) {
-    Consume-EmTroLyPendingOpenClawAutoUpgrade
-  } else { $null }
-  if (-not $ocCheck -or -not $ocCheck.Installed -or -not $ocCheck.EmTroLyInstanceInstalled -or -not $ocCheck.NeedsUpgrade) { return }
-
-  $targetVerNow = [string]$ocCheck.TargetVersion
-  $alreadyTried = if (Get-Command Test-EmTroLyOpenClawAutoUpgradeAttempted -ErrorAction SilentlyContinue) {
-    Test-EmTroLyOpenClawAutoUpgradeAttempted -TargetVersion $targetVerNow
-  } else { $false }
-  if (-not $pendingMarker -and -not $script:appUiSyncedOnStartup -and $alreadyTried) { return }
-
-  if (Get-Command Set-EmTroLyOpenClawAutoUpgradeAttempted -ErrorAction SilentlyContinue) {
-    [void](Set-EmTroLyOpenClawAutoUpgradeAttempted -TargetVersion $targetVerNow -Status 'started')
-  }
-  Start-ManageAction 'upgrade-openclaw'
-}
 
     $script:latestUpdateInfo = $res
     if ($diagUpdateStatusText) { $diagUpdateStatusText.Text = [string]$res.Message }

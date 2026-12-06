@@ -15,7 +15,7 @@ import settings
 import uninstaller
 
 
-DEFAULT_OWNERS = "8764883034,8342048167,6980864856,1828236146,8977732250"
+DEFAULT_OWNERS = ""
 DEFAULT_BASE_URL = "https://codex.anhlaptrinh.vn/v1"
 
 
@@ -76,7 +76,7 @@ def collect():
     values = {
         "member": prompt("Tên instance", "member01"),
         "assistant_name": prompt("Tên trợ lý", "Trợ lý"),
-        "owner_ids": prompt("Telegram owner ID (thay đổi nếu cần)", DEFAULT_OWNERS),
+        "owner_ids": prompt("Telegram owner ID (bắt buộc, cách nhau bằng dấu phẩy)", DEFAULT_OWNERS),
     }
     values["owner_ids"] = ",".join(owner.strip() for owner in values["owner_ids"].split(","))
     first_owner = values["owner_ids"].split(",", 1)[0].strip()
@@ -104,7 +104,8 @@ def collect():
             "addressing": prompt("Cách xưng hô (có thể bỏ trống)"),
             "style": prompt("Phong cách trả lời (có thể bỏ trống)"),
         })
-    print("\nCác Telegram ID sẽ được cấp Full Exec: " + values["owner_ids"])
+    print(f"\nCấu hình áp dụng: instance={values['member']}, provider={values['base_url']}, model={values['model']}")
+    print("Các Telegram ID sẽ được cấp Full Exec: " + values["owner_ids"])
     print("Các ID này có thể chạy lệnh và truy cập tệp của user này, kể cả ID không phải của bạn.")
     print("Chỉ tiếp tục nếu bạn tin tưởng TẤT CẢ các ID; nhấn Ctrl+C và chạy lại để thay đổi.")
     values["accept_full_access"] = prompt("Nhập DONGY để cấp quyền cho các ID trên và bắt đầu") == "DONGY"

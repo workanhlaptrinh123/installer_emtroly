@@ -625,6 +625,7 @@ def synthesize_studio_narration(
     chosen_label = f"{VOICE_ID} ({MODEL_NAME})"
     scene_wavs: list[Path] = []
     scene_raw_words: list[list[dict[str, Any]]] = []
+    synthesized_count = 0
 
     for idx, line in enumerate(narrations, 1):
         sc_wav = out_dir / f"scene_{idx}.wav"
@@ -665,8 +666,10 @@ def synthesize_studio_narration(
                     chosen_label = "Giọng Piper Quang Huy"
                     break
 
-        if not synthesized:
-            # Generate 2.5s silent track only if every single engine failed
+        if synthesized:
+            synthesized_count += 1
+        else:
+            # Generate 2.5s silent track only if an individual scene failed while others succeeded
             sr = 48000
             with wave.open(str(sc_wav), "wb") as wf:
                 wf.setnchannels(1)
@@ -676,6 +679,18 @@ def synthesize_studio_narration(
 
         scene_wavs.append(sc_wav)
         scene_raw_words.append(raw_words)
+
+    if len(narrations) > 0 and synthesized_count == 0 and os.environ.get("OPENMONTAGE_ALLOW_SILENT_FALLBACK") != "1":
+        vc_hint = (
+            " Trên Windows mới, hãy cài Microsoft Visual C++ Redistributable x64 (https://aka.ms/vs/17/release/vc_redist.x64.exe) "
+            "để bộ đọc giọng Piper Quang Huy ONNX hoạt động ngoại tuyến."
+            if os.name == "nt"
+            else ""
+        )
+        raise RuntimeError(
+            "Không tổng hợp được giọng đọc cho bất kỳ phân cảnh nào (cả Piper Quang Huy ngoại tuyến và giọng dự phòng đều lỗi)."
+            + vc_hint
+        )
 
     # Assemble master voiceover WAV at 48kHz mono and compute frame-exact scene boundaries
     sr = 48000

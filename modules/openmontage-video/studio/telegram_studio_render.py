@@ -30,6 +30,7 @@ import subprocess
 import sys
 import time
 from typing import Any
+import unicodedata
 import urllib.request
 
 STUDIO_SELF_DIR = Path(__file__).resolve().parent
@@ -57,7 +58,7 @@ from brand_kit import (  # noqa: E402
     studio_config_dir,
 )
 from media_harvester import harvest_scene_visuals  # noqa: E402
-from raw_video_editor import analyze_raw_clips, assemble_edited_footage  # noqa: E402
+from raw_video_editor import analyze_raw_clips, assemble_edited_footage, probe_media_info  # noqa: E402
 
 CHAT_MODEL_CANDIDATES = ("gpt-6.2-astra", "cx/gpt-5.4", "gpt-5.4", "gpt-4o", "gpt-4o-mini")
 IMAGE_MODEL = "cx/gpt-image-2"
@@ -109,11 +110,14 @@ def default_om_root() -> Path:
         local = os.environ.get("LOCALAPPDATA", "").strip()
         base = Path(local) if local else (Path.home() / "AppData" / "Local")
         return base / "EmTroLy" / "Apps" / "openmontage-video"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "EmTroLy" / "Apps" / "openmontage-video"
     xdg = os.environ.get("XDG_DATA_HOME", "").strip()
     base = Path(xdg) if xdg else (Path.home() / ".local" / "share")
-    return base / "installer_emtroly" / "apps" / "openmontage-video"
+    primary = base / "installer_emtroly" / "apps" / "openmontage-video"
+    if sys.platform == "darwin" and not primary.exists():
+        legacy_mac = Path.home() / "Library" / "Application Support" / "EmTroLy" / "Apps" / "openmontage-video"
+        if legacy_mac.exists():
+            return legacy_mac
+    return primary
 
 
 def load_studio_env(om_root: Path) -> dict[str, str]:
@@ -254,9 +258,22 @@ def _call_chat_json(ai_cfg: dict[str, str], system_prompt: str, user_prompt: str
     return None
 
 
+def _normalize_vi_tone_variants(text: str) -> str:
+    """Normalize word-final iOS/macOS Vietnamese tone variants (e.g. 'đồ hoạ' -> 'đồ họa', 'ôn hoà' -> 'ôn hòa') without touching closed syllables like 'thoải' or 'hoạt'."""
+    s = unicodedata.normalize("NFC", text or "")
+    word_final_pairs = (
+        ("oà", "òa"), ("oá", "óa"), ("oả", "ỏa"), ("oã", "õa"), ("oạ", "ọa"),
+        ("Oà", "Òa"), ("Oá", "Óa"), ("Oả", "Ỏa"), ("Oã", "Õa"), ("Oạ", "Ọa"),
+        ("oè", "òe"), ("oé", "óe"), ("oẻ", "ỏe"), ("oẽ", "õe"), ("oẹ", "ọe"),
+    )
+    for src, dst in word_final_pairs:
+        s = re.sub(rf"(?<![Qq]){re.escape(src)}\b", dst, s)
+    return s
+
+
 def parse_brief_options(raw_prompt: str) -> tuple[str, int, str]:
     """Parse topic, requested duration (6..180s, default 20s), and aspect ratio ('16:9'|'9:16'|'1:1')."""
-    text = (raw_prompt or "").strip()
+    text = _normalize_vi_tone_variants((raw_prompt or "").strip())
     text = re.sub(r"^/(?:openmontage|videodohoa)\b\s*", "", text, flags=re.IGNORECASE).strip()
 
     duration = 20
@@ -273,77 +290,196 @@ def parse_brief_options(raw_prompt: str) -> tuple[str, int, str]:
     cleaned = text
     cleaned = re.sub(
         r"^(?:hãy\s+|em\s+|nhờ\s+em\s+)?(?:dùng|dung|sử dụng|su dung|mở|mo|chạy|chay)\s+"
-        r"(?:ứng dụng\s+|app\s+)?(?:open\s*montage(?:inc)?(?:\s+video)?|video\s+đồ\s+họa(?:\s+studio)?|video\s+do\s+hoa(?:\s+studio)?)\s*"
-        r"(?:để\s+|de\s+)?",
+        r"(?:ứng dụng\s+|app\s+|phong cách\s+|phong cach\s+)?(?:open\s*montage(?:inc)?(?:\s+video)?|video\s+đồ\s+họa(?:\s+studio)?|video\s+do\s+hoa(?:\s+studio)?)\s*"
+        r"(?:để\s+|de\s+|edit\s+|biên\s+tập\s+|chỉnh\s+sửa\s+|làm\s+|dựng\s+|tạo\s+)?",
         "",
         cleaned,
         flags=re.IGNORECASE,
     )
     cleaned = re.sub(
-        r"^(?:hãy\s+|em\s+)?(?:tạo|tao|làm|lam|dựng|dung|thiết kế|thiet ke|xuất|xuat)\s+(?:cho\s+(?:anh|tôi|mình)\s+)?(?:một\s+|1\s+)?video(?:\s+đồ\s+họa(?:\s+studio)?)?(?:\s+ngắn)?\s*",
+        r"^(?:hãy\s+|em\s+)?(?:tạo|tao|làm|lam|dựng|dung|edit|biên\s+tập|bien\s+tap|chỉnh\s+sửa|chinh\s+sua|thiết kế|thiet ke|xuất|xuat)\s+(?:cho\s+(?:anh|tôi|mình)\s+)?(?:một\s+|1\s+)?(?:video(?:\s+đồ\s+họa(?:\s+studio)?)?(?:\s+ngắn)?\s*)?",
         "",
         cleaned,
         flags=re.IGNORECASE,
     )
     cleaned = re.sub(r"\b\d{1,3}\s*(?:giây|giay|sec|seconds|s)\b", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\b(?:khung\s+|tỷ lệ\s+|ty le\s+)?(?:9\s*:\s*16|16\s*:\s*9|1\s*:\s*1|dọc|doc|ngang|vuông|vuong)\b", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"(?:[.,;\-]?\s*)\b(?:dùng|dung|lấy|lay|kèm|kem|bằng|bang|từ|tu)\s+(?:ảnh|anh|hình|hinh)\s+(?:này|nay|trên|tren|vừa\s+gửi|vua\s+gui)(?:\s+nhé|\s+nha)?\b", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"(?:[.,;\-]?\s*)\b(?:dùng|dung|lấy|lay|kèm|kem|bằng|bang|từ|tu|với|voi)\s+(?:ảnh|anh|hình|hinh|video|clip)\s+(?:này|nay|trên|tren|đính\s+kèm|dinh\s+kem|vừa\s+gửi|vua\s+gui|của\s+anh|cua\s+anh|của\s+tôi)(?:\s+(?:e|em)?\s*(?:nhé|nha|nja|nhe))?\b",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.-:;")
-    cleaned = re.sub(r"^(?:nói\s+về|noi\s+ve|về\s+chủ\s+đề|chu\s+de|chủ\s+đề|nội\s+dung|noi\s+dung|về|ve)\s*[:\-]?\s*", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\s+(?:nhé|nha|đi\s+em|em\s+nhé)[.!]?$", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"^(?:nói\s+về|noi\s+ve|kể\s+về|ke\s+ve|về\s+chủ\s+đề|chu\s+de|chủ\s+đề|nội\s+dung|noi\s+dung|về|ve)\s*[:\-]?\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s+(?:cho\s+(?:anh|a)|giúp\s+(?:anh|a))?(?:\s*(?:e|em))?\s*(?:nhé|nha|nja|nhe|đi\s+em)[.!]?$", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.-:;")
     if not cleaned:
         cleaned = "Tối ưu hiệu suất công việc mỗi ngày với AI"
     return cleaned, duration, aspect
 
 
-def extract_images_from_prompt(raw_prompt: str) -> list[Path]:
-    """Detect local image file paths inside a prompt (supports Windows & Unix paths, quoted or unquoted)."""
+def has_explicit_aspect_hint(raw_prompt: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(?:9\s*:\s*16|16\s*:\s*9|1\s*:\s*1|dọc|doc|ngang|vuông|vuong|reel|reels|tiktok|shorts|portrait|landscape|square)\b",
+            raw_prompt or "",
+            flags=re.IGNORECASE,
+        )
+    )
+
+
+def infer_aspect_from_clips(raw_prompt: str, default_aspect: str, clips: list[Path]) -> str:
+    if has_explicit_aspect_hint(raw_prompt) or not clips:
+        return default_aspect
+    try:
+        meta = probe_media_info(clips[0])
+        w = int(meta.get("width") or 0)
+        h = int(meta.get("height") or 0)
+        if w > 0 and h > 0:
+            if h > w * 1.08:
+                return "9:16"
+            if abs(w - h) <= min(w, h) * 0.08:
+                return "1:1"
+            return "16:9"
+    except Exception:
+        pass
+    return default_aspect
+
+
+def resolve_local_media_path(raw_path: str | Path, oc_root: Path | None = None) -> Path | None:
+    """Resolve real local filesystem paths as well as OpenClaw 2026.12+ `media://inbound/...` or `file://...` URIs."""
+    s = str(raw_path or "").strip()
+    if not s:
+        return None
+    if s.lower().startswith("media://"):
+        rel = re.sub(r"^media://+", "", s, flags=re.IGNORECASE).lstrip("/")
+        if not rel:
+            return None
+        parts = [p for p in rel.split("/") if p]
+        sub_parts = parts if (parts and parts[0].lower() == "media") else ["media", *parts]
+        home = Path.home()
+        roots: list[Path] = []
+        if oc_root:
+            roots.append(oc_root)
+        env_state = os.environ.get("OPENCLAW_STATE_DIR", "").strip()
+        if env_state:
+            roots.append(Path(env_state).expanduser())
+        roots.extend([home / "openclaw", home / ".openclaw", *sorted(home.glob(".openclaw-member-*"))])
+        for base in roots:
+            cand = base.joinpath(*sub_parts)
+            if cand.is_file():
+                return cand.resolve()
+        return None
+
+    if s.lower().startswith("file://"):
+        try:
+            from urllib.parse import unquote, urlparse
+
+            parsed = urlparse(s)
+            raw_fp = unquote(parsed.path or "")
+            if os.name == "nt" and re.match(r"^/[A-Za-z]:", raw_fp):
+                raw_fp = raw_fp[1:]
+            cand = Path(raw_fp).expanduser()
+            return cand.resolve() if cand.is_file() else None
+        except Exception:
+            return None
+
+    cand = Path(s).expanduser()
+    return cand.resolve() if cand.is_file() else None
+
+
+_RAW_MONTAGE_CUE_RE = re.compile(
+    r"\b(?:ghép\s+(?:nhiều\s+)?(?:video|clip)|ghep\s+(?:nhieu\s+)?(?:video|clip)|"
+    r"cắt\s+khoảng\s+lặng|cat\s+khoang\s+lang|giữ\s+(?:nguyên\s+)?(?:giọng|âm\s+thanh|tiếng)\s+gốc|"
+    r"giu\s+(?:nguyen\s+)?(?:giong|am\s+thanh|tieng)\s+goc|bóc\s+băng|lược\s+câu\s+vấp)\b",
+    re.IGNORECASE,
+)
+
+_PRO_VOICEOVER_CUE_RE = re.compile(
+    r"\b(?:lồng\s+tiếng|long\s+tieng|giọng\s+(?:đọc|quang\s+huy|ai)|giong\s+(?:doc|quang\s+huy|ai)|"
+    r"thuyết\s+minh|thuyet\s+minh|(?:phong\s+cách\s+)?video\s+đồ\s+họa|(?:phong\s+cach\s+)?video\s+do\s+hoa|"
+    r"motion\s+graphics?|kể\s+về|ke\s+ve|câu\s+chuyện|cau\s+chuyen)\b",
+    re.IGNORECASE,
+)
+
+
+def classify_clip_production_mode(
+    prompt: str,
+    clips: list[Path],
+    work_dir: Path,
+    trim_silence: bool = True,
+    remove_retakes: bool = True,
+) -> tuple[str, dict[str, Any] | None]:
+    """Choose between Mode B (`footage_montage` for talking-head speech) and Mode A (`pro_broll` for B-Roll scenery / AI voiceover)."""
+    if not clips:
+        return "ai_studio_pro", None
+    analysis = analyze_raw_clips(clips, work_dir, trim_silence=trim_silence, remove_retakes=remove_retakes)
+    if _RAW_MONTAGE_CUE_RE.search(prompt or ""):
+        return "footage_montage", analysis
+
+    spoken_word_count = sum(
+        len(s.get("words") or [])
+        for s in (analysis.get("segments") or [])
+        if s.get("enabled")
+    )
+    # If the attached clip has zero/minimal spoken dialogue (e.g. B-Roll cafe scenery) OR user explicitly asked for AI graphic storytelling/voiceover
+    if spoken_word_count < 3 or _PRO_VOICEOVER_CUE_RE.search(prompt or ""):
+        return "pro_broll", analysis
+    return "footage_montage", analysis
+
+
+def extract_images_from_prompt(raw_prompt: str, oc_root: Path | None = None) -> list[Path]:
+    """Detect local image file paths or `media://inbound/...` URIs inside a prompt."""
     text = raw_prompt or ""
     found: list[Path] = []
     seen: set[str] = set()
 
-    for m in re.finditer(r"""["']([^"']+\.(?:jpe?g|png|webp|bmp))["']""", text, flags=re.IGNORECASE):
-        p = Path(m.group(1).strip()).expanduser()
-        if p.is_file():
-            rp = str(p.resolve())
+    def _add(cand_str: str) -> None:
+        resolved = resolve_local_media_path(cand_str, oc_root=oc_root)
+        if resolved:
+            rp = str(resolved)
             if rp not in seen:
                 seen.add(rp)
-                found.append(p.resolve())
+                found.append(resolved)
 
+    for m in re.finditer(r"""["']([^"']+\.(?:jpe?g|png|webp|bmp))["']""", text, flags=re.IGNORECASE):
+        _add(m.group(1).strip())
+
+    for m in re.finditer(r"""(media://[^\s,;'"<>|]+?\.(?:jpe?g|png|webp|bmp))""", text, flags=re.IGNORECASE):
+        _add(m.group(1).strip())
+
+    for m in re.finditer(r"""((?:[A-Za-z]:[\\/]|~[\\/]|/|\.{1,2}[\\/])[^\r\n,;'"<>|]+?\.(?:jpe?g|png|webp|bmp))""", text, flags=re.IGNORECASE):
+        _add(m.group(1).strip())
     for m in re.finditer(r"""((?:[A-Za-z]:[\\/]|~[\\/]|/|\.{1,2}[\\/])[^\s,;'"<>|]+?\.(?:jpe?g|png|webp|bmp))""", text, flags=re.IGNORECASE):
-        p = Path(m.group(1).strip()).expanduser()
-        if p.is_file():
-            rp = str(p.resolve())
-            if rp not in seen:
-                seen.add(rp)
-                found.append(p.resolve())
+        _add(m.group(1).strip())
     return found
 
 
-def extract_clips_from_prompt(raw_prompt: str) -> list[Path]:
-    """Detect local video file paths inside a prompt (supports Windows & Unix paths, quoted or unquoted)."""
+def extract_clips_from_prompt(raw_prompt: str, oc_root: Path | None = None) -> list[Path]:
+    """Detect local video file paths or `media://inbound/...` URIs inside a prompt."""
     text = raw_prompt or ""
     found: list[Path] = []
     seen: set[str] = set()
 
-    # 1. Quoted paths ("D:\path with spaces\clip.mp4" or '/tmp/clip.mov')
-    for m in re.finditer(r"""["']([^"']+\.(?:mp4|mov|mkv|webm|m4v|avi))["']""", text, flags=re.IGNORECASE):
-        p = Path(m.group(1).strip()).expanduser()
-        if p.is_file():
-            rp = str(p.resolve())
+    def _add(cand_str: str) -> None:
+        resolved = resolve_local_media_path(cand_str, oc_root=oc_root)
+        if resolved:
+            rp = str(resolved)
             if rp not in seen:
                 seen.add(rp)
-                found.append(p.resolve())
+                found.append(resolved)
 
-    # 2. Unquoted paths
+    for m in re.finditer(r"""["']([^"']+\.(?:mp4|mov|mkv|webm|m4v|avi))["']""", text, flags=re.IGNORECASE):
+        _add(m.group(1).strip())
+
+    for m in re.finditer(r"""(media://[^\s,;'"<>|]+?\.(?:mp4|mov|mkv|webm|m4v|avi))""", text, flags=re.IGNORECASE):
+        _add(m.group(1).strip())
+
+    for m in re.finditer(r"""((?:[A-Za-z]:[\\/]|~[\\/]|/|\.{1,2}[\\/])[^\r\n,;'"<>|]+?\.(?:mp4|mov|mkv|webm|m4v|avi))""", text, flags=re.IGNORECASE):
+        _add(m.group(1).strip())
     for m in re.finditer(r"""((?:[A-Za-z]:[\\/]|~[\\/]|/|\.{1,2}[\\/])[^\s,;'"<>|]+?\.(?:mp4|mov|mkv|webm|m4v|avi))""", text, flags=re.IGNORECASE):
-        p = Path(m.group(1).strip()).expanduser()
-        if p.is_file():
-            rp = str(p.resolve())
-            if rp not in seen:
-                seen.add(rp)
-                found.append(p.resolve())
+        _add(m.group(1).strip())
     return found
 
 
@@ -992,17 +1128,20 @@ def run_studio_job(
         if plan_override.get("topic"):
             clean_topic = str(plan_override["topic"])
 
-    detected_clips = list(clips or [])
+    detected_clips = [p for p in (resolve_local_media_path(c) for c in (clips or [])) if p is not None]
     if not detected_clips and plan_override and isinstance(plan_override.get("clips"), list):
-        detected_clips = [Path(str(c)) for c in plan_override["clips"] if Path(str(c)).is_file()]
+        detected_clips = [p for p in (resolve_local_media_path(str(c)) for c in plan_override["clips"]) if p is not None]
     if not detected_clips:
         detected_clips = extract_clips_from_prompt(prompt)
 
-    detected_images = list(images or [])
+    detected_images = [p for p in (resolve_local_media_path(img) for img in (images or [])) if p is not None]
     if not detected_images and plan_override and isinstance(plan_override.get("images"), list):
-        detected_images = [Path(str(img)) for img in plan_override["images"] if Path(str(img)).is_file()]
+        detected_images = [p for p in (resolve_local_media_path(str(img)) for img in plan_override["images"]) if p is not None]
     if not detected_images:
         detected_images = extract_images_from_prompt(prompt)
+
+    if detected_clips and not (plan_override and plan_override.get("aspectRatio")):
+        aspect = infer_aspect_from_clips(prompt, aspect, detected_clips)
 
     resolution = "1080x1920" if aspect == "9:16" else ("1080x1080" if aspect == "1:1" else "1920x1080")
     project_dir = PROJECTS_DIR / job_id
@@ -1058,13 +1197,28 @@ def run_studio_job(
     entry_rel = f"projects/{job_id}/index.tsx"
 
     # =========================================================================
-    # MODE B: SMART PRE-RECORDED VIDEO MONTAGE & POST-PRODUCTION
+    # ROUTE CLIPS: TALKING-HEAD MONTAGE (`footage_montage`) VS GRAPHIC STUDIO WITH USER B-ROLL (`pro_broll`)
     # =========================================================================
+    clip_mode = "ai_studio_pro"
+    pre_analysis: dict[str, Any] | None = None
     if detected_clips:
         write_status("running", stage="analyzing-footage")
         trim_silence = bool((plan_override or {}).get("trimSilence", True))
         remove_retakes = bool((plan_override or {}).get("removeRetakes", True))
-        analysis = analyze_raw_clips(detected_clips, audio_dir / "_stt", trim_silence=trim_silence, remove_retakes=remove_retakes)
+        explicit_mode = str((plan_override or {}).get("mode") or "").strip()
+        if explicit_mode == "footage_montage" or isinstance((plan_override or {}).get("segments"), list):
+            clip_mode = "footage_montage"
+            pre_analysis = analyze_raw_clips(detected_clips, audio_dir / "_stt", trim_silence=trim_silence, remove_retakes=remove_retakes)
+        else:
+            clip_mode, pre_analysis = classify_clip_production_mode(
+                prompt, detected_clips, audio_dir / "_stt", trim_silence=trim_silence, remove_retakes=remove_retakes
+            )
+
+    # =========================================================================
+    # MODE B: SMART PRE-RECORDED VIDEO MONTAGE & POST-PRODUCTION
+    # =========================================================================
+    if detected_clips and clip_mode == "footage_montage":
+        analysis = pre_analysis or analyze_raw_clips(detected_clips, audio_dir / "_stt")
         segments_override = (plan_override or {}).get("segments") if isinstance((plan_override or {}).get("segments"), list) else None
 
         write_status("running", stage="stitching-footage")
@@ -1190,6 +1344,7 @@ def run_studio_job(
             ai_cfg,
             env_vars,
             user_images=detected_images,
+            user_clips=detected_clips if clip_mode == "pro_broll" else None,
         )
 
         write_status("running", stage="sound-design")
@@ -1333,7 +1488,8 @@ def run_studio_job(
     summary = {
         "job_id": job_id,
         "state": "done",
-        "mode": "footage_montage" if detected_clips else "ai_studio_pro",
+        "mode": "footage_montage" if (detected_clips and clip_mode == "footage_montage") else "ai_studio_pro",
+        "used_user_clips": len(detected_clips),
         "composition": composition_id,
         "topic": clean_topic,
         "voice": voice_label,
@@ -1400,6 +1556,7 @@ def format_studio_plan_for_approval(
     aspect: str,
     plan_data: dict[str, Any],
     image_count: int = 0,
+    clip_count: int = 0,
 ) -> str:
     res = "1080×1920" if aspect == "9:16" else ("1080×1080" if aspect == "1:1" else "1920×1080")
     preset_id = str(plan_data.get("stylePreset") or "tech_explainer")
@@ -1411,8 +1568,10 @@ def format_studio_plan_for_approval(
         f"• Phong cách: {preset_label}",
         f"• Định dạng: {aspect} ({res}) · Thời lượng mục tiêu: ~{duration}s",
     ]
+    if clip_count > 0:
+        out.append(f"• Video của anh: Đã gắn {clip_count} video đính kèm (cắt cảnh B-Roll chuyển động thực tế làm nền xuyên suốt các phân cảnh đồ họa)")
     if image_count > 0:
-        out.append(f"• Hình ảnh của anh: Đã gắn {image_count} ảnh đính kèm (ưu tiên hiển thị nổi bật mở đầu & kết video)")
+        out.append(f"• Hình ảnh của anh: Đã gắn {image_count} ảnh đính kèm (ưu tiên hiển thị nổi bật trong khung trình chiếu)")
     out.append("")
     for idx, sc in enumerate(scenes, 1):
         k_label = KIND_LABELS_VI.get(str(sc.get("kind") or ""), "Cảnh Đồ Họa")
@@ -1500,7 +1659,12 @@ def deliver_mp4_to_openclaw_telegram(
     if mp4_src != staged_mp4.resolve():
         shutil.copy2(mp4_src, staged_mp4)
 
-    mode_lbl = "Hậu kỳ Video Quay Sẵn" if summary.get("mode") == "footage_montage" else f"{summary.get('scene_count', 5)} cảnh Studio Pro"
+    if summary.get("mode") == "footage_montage":
+        mode_lbl = "Hậu kỳ Video Quay Sẵn"
+    elif int(summary.get("used_user_clips") or 0) > 0:
+        mode_lbl = f"{summary.get('scene_count', 5)} cảnh Studio Pro · Đã lồng ghép video của anh"
+    else:
+        mode_lbl = f"{summary.get('scene_count', 5)} cảnh Studio Pro"
     voice_lbl = summary.get("voice") or "Giọng Piper Quang Huy"
     caption = (
         f"✅ Video Đồ Họa Studio ({mode_lbl} · {summary.get('resolution', '1080p')} · "
@@ -1571,22 +1735,29 @@ def main() -> int:
     if args.plan_json and Path(args.plan_json).is_file():
         plan_override = json.loads(Path(args.plan_json).read_text(encoding="utf-8-sig"))
 
-    explicit_clips = [Path(c).expanduser().resolve() for c in (args.clips or []) if Path(c).expanduser().is_file()]
-    explicit_images = [Path(img).expanduser().resolve() for img in (args.images or []) if Path(img).expanduser().is_file()]
+    oc_root_hint = Path(args.openclaw_root).expanduser().resolve() if args.openclaw_root else None
+    explicit_clips = [p for p in (resolve_local_media_path(c, oc_root=oc_root_hint) for c in (args.clips or [])) if p is not None]
+    explicit_images = [p for p in (resolve_local_media_path(img, oc_root=oc_root_hint) for img in (args.images or [])) if p is not None]
 
     try:
         healed_prompt = repair_mojibake_tree(args.prompt or "")
         clean_topic, requested_dur, aspect = parse_brief_options(healed_prompt)
-        all_clips = explicit_clips or extract_clips_from_prompt(healed_prompt)
-        all_images = explicit_images or extract_images_from_prompt(healed_prompt)
+        all_clips = explicit_clips or extract_clips_from_prompt(healed_prompt, oc_root=oc_root_hint)
+        all_images = explicit_images or extract_images_from_prompt(healed_prompt, oc_root=oc_root_hint)
+        if all_clips:
+            aspect = infer_aspect_from_clips(healed_prompt, aspect, all_clips)
 
         if args.plan_only or (not args.approved and os.environ.get("OPENMONTAGE_AUTO_APPROVE") != "1"):
+            draft_mode = "ai_studio_pro"
+            draft_analysis: dict[str, Any] | None = None
             if all_clips:
                 tmp_work = om_root_resolved / ".cache" / "draft_stt" / args.job_id
-                analysis = analyze_raw_clips(all_clips, tmp_work)
+                draft_mode, draft_analysis = classify_clip_production_mode(healed_prompt, all_clips, tmp_work)
                 shutil.rmtree(tmp_work, ignore_errors=True)
-                formatted = format_footage_plan_for_approval(aspect, analysis)
-                plan_payload: dict[str, Any] = {"mode": "footage_montage", "analysis": analysis}
+
+            if all_clips and draft_mode == "footage_montage" and draft_analysis is not None:
+                formatted = format_footage_plan_for_approval(aspect, draft_analysis)
+                plan_payload: dict[str, Any] = {"mode": "footage_montage", "analysis": draft_analysis}
             else:
                 env_vars = load_studio_env(om_root_resolved)
                 brand_kit = load_brand_kit(om_root_resolved)
@@ -1599,6 +1770,7 @@ def main() -> int:
                     aspect,
                     plan_payload,
                     image_count=len(all_images),
+                    clip_count=len(all_clips),
                 )
 
             _write_om_approval_marker(args.job_id, clean_topic)
@@ -1643,6 +1815,7 @@ def main() -> int:
             return 2
 
         _clear_om_approval_marker()
+        has_direct_tg = bool(args.telegram_target and not args.review_only)
         res = run_studio_job(
             om_root=om_root_resolved,
             job_id=args.job_id,
@@ -1654,17 +1827,32 @@ def main() -> int:
             images=all_images,
             plan_override=plan_override,
         )
-        if args.telegram_target and not args.review_only:
+        if has_direct_tg:
+            if status_path and status_path.is_file():
+                try:
+                    cur_st = json.loads(status_path.read_text(encoding="utf-8"))
+                    cur_st["direct_delivery"] = "sending"
+                    status_path.write_text(json.dumps(cur_st, ensure_ascii=False, indent=2), encoding="utf-8")
+                except Exception:
+                    pass
             oc_root = Path(args.openclaw_root).resolve() if args.openclaw_root else (
                 status_path.parent.parent.resolve() if status_path else (Path.home() / "openclaw")
             )
-            res["telegram_delivery"] = deliver_mp4_to_openclaw_telegram(
+            deliv = deliver_mp4_to_openclaw_telegram(
                 oc_root=oc_root,
                 account_id=args.telegram_account,
                 target_sender=args.telegram_target,
                 job_id=args.job_id,
                 summary=res,
             )
+            res["telegram_delivery"] = deliv
+            if status_path and status_path.is_file():
+                try:
+                    cur_st = json.loads(status_path.read_text(encoding="utf-8"))
+                    cur_st["direct_delivery"] = "sent" if deliv.get("ok") else "failed"
+                    status_path.write_text(json.dumps(cur_st, ensure_ascii=False, indent=2), encoding="utf-8")
+                except Exception:
+                    pass
         print(json.dumps(res, ensure_ascii=False, indent=2), flush=True)
         return 0
     except Exception as exc:

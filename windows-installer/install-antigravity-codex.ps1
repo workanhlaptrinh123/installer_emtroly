@@ -842,7 +842,7 @@ function Test-GoogleAuthenticodeSignature([string]$Path, [string]$ExpectedHash, 
   $subject = [string]$signature.SignerCertificate.Subject
   if ([string]::IsNullOrWhiteSpace($subject) -or $subject -notmatch '(?i)Google LLC') { return $false }
   if ($signature.Status -eq 'Valid') { return $true }
-  if ($signature.Status -eq 'Unknown') {
+  if ($signature.Status -in @([System.Management.Automation.SignatureStatus]::UnknownError, [System.Management.Automation.SignatureStatus]::NotTrusted) -or ([string]$signature.Status) -in @('Unknown', 'UnknownError', 'NotTrusted')) {
     if ($ExpectedHash) {
       return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ieq $ExpectedHash
     }
@@ -995,7 +995,8 @@ try {
     if (-not (Test-GoogleAuthenticodeSignature -Path $setup -ExpectedHash $ideHash)) { throw 'editor-installer-signature-invalid' }
     $installMsg = if ($ideAction -eq 'upgrade') { "Đang nâng cấp Antigravity IDE lên v$ideVersion..." } else { "Đang cài đặt Antigravity IDE v$ideVersion (chuẩn như cài tay trên máy)..." }
     Write-EditorStatus $installMsg
-    $setupArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /SP- /MERGETASKS="!runcode" /DIR=' + (Quote-Cmd $appDir)
+    $closeAppsFlag = if ($ideAction -eq 'upgrade') { '/CLOSEAPPLICATIONS' } else { '/NOCLOSEAPPLICATIONS' }
+    $setupArgs = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART $closeAppsFlag /NORESTARTAPPLICATIONS /SP- /MERGETASKS=`"!runcode`" /DIR=" + (Quote-Cmd $appDir)
     if ((Invoke-HiddenProcess $setup $setupArgs 1200) -ne 0) { throw 'editor-install-failed' }
     $installedBundle = Resolve-EditorBundle -Root $appDir -RequirePinnedVersion $false
     if (-not $installedBundle) { throw 'editor-cli-missing' }
@@ -1213,10 +1214,14 @@ try {
   $skillPackApply = if ($repoPayloadDir) { Join-Path $repoPayloadDir 'native\apply_skill_pack.py' } else { '' }
   if (-not $CheckOnly -and $skillPackApply -and (Test-Path -LiteralPath $skillPackApply -PathType Leaf)) {
     $pySkillExe = ''
-    $depPy = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'MemberInstaller\dependencies\python312\python.exe' } else { '' }
-    if ($depPy -and (Test-Path -LiteralPath $depPy -PathType Leaf)) {
-      $pySkillExe = $depPy
-    } else {
+    foreach ($depPyName in @('python313\python.exe', 'python312\python.exe')) {
+      $depPy = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA ("MemberInstaller\dependencies\" + $depPyName) } else { '' }
+      if ($depPy -and (Test-Path -LiteralPath $depPy -PathType Leaf)) {
+        $pySkillExe = $depPy
+        break
+      }
+    }
+    if (-not $pySkillExe) {
       $sysPyCmd = @(Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -and $_.Source -notlike '*\WindowsApps\*' } | Select-Object -First 1)
       if ($sysPyCmd.Count -gt 0) { $pySkillExe = $sysPyCmd[0].Source }
     }

@@ -13,7 +13,7 @@ parser.add_argument('--runtime-root', default='/root')
 parser.add_argument('--workspace-dir')
 parser.add_argument('--overwrite', action='store_true')
 args = parser.parse_args()
-settings = json.loads(pathlib.Path(args.settings).read_text())
+settings = json.loads(pathlib.Path(args.settings).read_text(encoding='utf-8-sig'))
 root = pathlib.Path(args.root)
 runtime_root = pathlib.Path(args.runtime_root) / '.openclaw'
 workspace_dir = pathlib.Path(args.workspace_dir) if args.workspace_dir else root / 'workspace'
@@ -42,9 +42,15 @@ if raw_group:
         if gid not in group_ids:
             group_ids.append(gid)
 os.umask(0o077)
-(root / 'telegram.token').write_text(settings['telegram_token'].strip() + '\n')
+(root / 'telegram.token').write_text(settings['telegram_token'].strip() + '\n', encoding='utf-8')
 owner_strings = [str(x) for x in owners]
-sender_map = {'*': {'alsoAllow': ['exec', 'process', 'group:fs']}}
+NON_OWNER_DENY = [
+    'group:runtime', 'group:fs', 'group:memory', 'group:ui', 'group:automation',
+    'group:messaging', 'group:nodes', 'group:agents', 'group:plugins',
+    'sessions_list', 'sessions_history', 'sessions_send', 'sessions_spawn',
+    'sessions_yield', 'subagents', 'skill_workshop',
+]
+sender_map = {'*': {'deny': NON_OWNER_DENY}}
 for owner in owner_strings:
     sender_map[f'id:{owner}'] = {}
     sender_map[f'channel:telegram:{owner}'] = {}
@@ -94,13 +100,13 @@ document = {
               'exec': {'host': 'gateway', 'mode': 'full', 'strictInlineEval': False},
               'elevated': {'enabled': True, 'allowFrom': {'telegram': list(owner_strings)}}},
 }
-config.write_text(json.dumps(document, ensure_ascii=False, indent=2) + '\n')
+config.write_text(json.dumps(document, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 config.chmod(0o600)
 (root / 'telegram.token').chmod(0o600)
 (workspace_dir).mkdir(parents=True, exist_ok=True)
 media_helper = pathlib.Path(__file__).resolve().parent / 'native/skills/reliable-media-delivery/scripts/media_delivery.py'
 runpy.run_path(str(media_helper))['persist_policy'](workspace_dir, root)
-(root / 'member-provider.secret').write_text(settings['api_key'].strip() + '\n')
+(root / 'member-provider.secret').write_text(settings['api_key'].strip() + '\n', encoding='utf-8')
 (root / 'member-provider.secret').chmod(0o600)
 
 requested_modules = settings.get('modules', [])
@@ -117,5 +123,5 @@ if not isinstance(profile, str) or not re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,127}
 (root / 'modules.json').write_text(json.dumps({
     'profile': profile,
     'modules': requested_modules,
-}, ensure_ascii=False, indent=2) + '\n')
+}, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 (root / 'modules.json').chmod(0o600)

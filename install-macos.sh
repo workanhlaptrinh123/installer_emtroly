@@ -36,8 +36,21 @@ if [[ "$(id -u)" -eq 0 ]]; then
   printf '%s\n' 'Không chạy bộ cài bằng root/sudo. Hãy chạy bằng tài khoản người dùng macOS thường.' >&2
   exit 1
 fi
-if ! command -v python3 >/dev/null 2>&1; then
+py_bin=""
+for cand in /opt/homebrew/bin/python3 /usr/local/bin/python3 /Library/Frameworks/Python.framework/Versions/Current/bin/python3; do
+  if [[ -x "$cand" ]]; then
+    py_bin="$cand"
+    break
+  fi
+done
+if [[ -z "$py_bin" ]] && command -v python3 >/dev/null 2>&1; then
+  cand_which="$(command -v python3)"
+  if [[ "$cand_which" != "/usr/bin/python3" ]] || xcode-select -p >/dev/null 2>&1; then
+    py_bin="$cand_which"
+  fi
+fi
+if [[ -z "$py_bin" ]]; then
   printf '%s\n' 'Thiếu Python 3 trên máy Mac. Hãy chạy: xcode-select --install (hoặc brew install python) rồi thử lại.' >&2
   exit 1
 fi
-exec python3 "$base/unix-installer/cli.py" "$@"
+exec "$py_bin" "$base/unix-installer/cli.py" "$@"

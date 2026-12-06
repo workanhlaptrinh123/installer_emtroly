@@ -9,7 +9,9 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
+import sys
 import time
 
 from local_install import atomic_write
@@ -87,6 +89,30 @@ def shim_payload(node, cli_entry, environment, identifier):
     return "\r\n".join(lines).encode("utf-8")
 
 
+def _is_link_or_junction(path):
+    if path.is_symlink():
+        return True
+    if not path.exists():
+        return False
+    try:
+        st = os.lstat(path)
+        attrs = getattr(st, "st_file_attributes", 0)
+        if not (attrs & 0x400):
+            return False
+        tag = getattr(st, "st_reparse_tag", 0)
+        if tag:
+            # Allow OneDrive / Cloud Files reparse tags (0x9000001A .. 0x9000F01A)
+            if (tag & 0xF000FFFF) == 0x9000001A:
+                return False
+            return tag in (
+                getattr(stat, "IO_REPARSE_TAG_SYMLINK", 0xA000000C),
+                getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003),
+            )
+        return True
+    except OSError:
+        return True
+
+
 def has_reparse_point(path, stop_at=None):
     current = Path(path)
     stop_resolved = None
@@ -96,25 +122,42 @@ def has_reparse_point(path, stop_at=None):
         except OSError:
             stop_resolved = None
     while True:
-        if current.is_symlink():
-            return True
-        if current.exists():
-            try:
-                if getattr(os.lstat(current), "st_file_attributes", 0) & 0x400:
-                    return True
-            except OSError:
-                return True
         if stop_resolved is not None and current.exists():
             try:
                 if current.resolve() == stop_resolved:
                     break
             except OSError:
                 pass
+        if _is_link_or_junction(current):
+            return True
         parent = current.parent
         if parent == current:
             break
         current = parent
     return False
+
+
+def _ensure_python3_shim(directory):
+    """Expose python3.cmd in %LOCALAPPDATA%\\OpenClaw\\bin when Windows only has python.exe + Store stub."""
+    existing_py3 = shutil.which("python3")
+    if existing_py3 and "windowsapps" not in existing_py3.lower():
+        return
+    py_exe = Path(sys.executable)
+    if not py_exe.is_file() or "windowsapps" in str(py_exe).lower():
+        return
+    shim = directory / "python3.cmd"
+    marker = b"@rem OpenClaw EmTroLy python3 shim\r\n"
+    if shim.exists() and (shim.is_symlink() or marker not in shim.read_bytes().splitlines(keepends=True)[:2]):
+        return
+    escaped_py = str(py_exe).replace("%", "%%")
+    payload = (
+        "@echo off\r\n"
+        "@rem OpenClaw EmTroLy python3 shim\r\n"
+        f'"{escaped_py}" %*\r\n'
+        "exit /b %errorlevel%\r\n"
+    ).encode("utf-8")
+    if not (shim.is_file() and shim.read_bytes() == payload):
+        atomic_write(shim, payload)
 
 
 def install(root, home, node, cli_entry, port, profile=None):
@@ -127,9 +170,9 @@ def install(root, home, node, cli_entry, port, profile=None):
         if any(character in str(item) for character in '\r\n\x00"'):
             raise ValueError("Invalid Windows path")
     raw_root, raw_home, raw_node, raw_cli_entry = raw_items
-    if (has_reparse_point(raw_home, stop_at=raw_home.parent)
-            or has_reparse_point(raw_root, stop_at=raw_home)
-            or has_reparse_point(raw_node, stop_at=raw_node.parent)
+    # Allow OS-level junctions on home / nvm-windows node directory, while forbidding symlinks inside root / cli_entry
+    if (has_reparse_point(raw_root, stop_at=raw_home)
+            or _is_link_or_junction(raw_node)
             or has_reparse_point(raw_cli_entry, stop_at=raw_root)):
         raise ValueError("Require existing absolute real paths")
     root, home, node, cli_entry = (item.resolve() for item in raw_items)
@@ -141,9 +184,7 @@ def install(root, home, node, cli_entry, port, profile=None):
     if not os.environ.get("USERPROFILE") or Path(os.environ["USERPROFILE"]).resolve() != home:
         raise ValueError("Refusing to configure a different Windows user's PATH")
     raw_localappdata = Path(os.environ.get("LOCALAPPDATA", ""))
-    if (not raw_localappdata.is_absolute()
-            or not raw_localappdata.is_dir()
-            or has_reparse_point(raw_localappdata, stop_at=raw_localappdata.parent)):
+    if not raw_localappdata.is_absolute() or not raw_localappdata.is_dir():
         raise ValueError("Current user's LOCALAPPDATA is unavailable")
     localappdata = raw_localappdata.resolve()
     config = root / "openclaw.json"
@@ -182,6 +223,7 @@ def install(root, home, node, cli_entry, port, profile=None):
         if destination.exists():
             atomic_write(backup / destination.name, destination.read_bytes())
         atomic_write(destination, body)
+    _ensure_python3_shim(directory)
     changed = update_user_path(directory, backup)
     os.environ["PATH"] = merge_path(os.environ.get("PATH", ""), [directory])
     notified = broadcast_environment()

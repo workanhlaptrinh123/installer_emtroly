@@ -55,21 +55,22 @@ def compliant_config(workspace, telegram_id="123456789", account_id="main"):
 class InstallerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp.name) / ".openclaw"
+        base = Path(self.temp.name).resolve()
+        self.root = base / ".openclaw"
         self.workspace = self.root / "workspace"
         self.workspace.mkdir(parents=True)
         (self.workspace / "AGENTS.md").write_text("# Existing\n", encoding="utf-8")
         (self.root / "openclaw.json").write_text(
             json.dumps(compliant_config(self.workspace)), encoding="utf-8"
         )
-        self.backups = Path(self.temp.name) / "backups"
+        self.backups = base / "backups"
 
     def tearDown(self):
         self.temp.cleanup()
 
     def run_installer(self, action, extra=None, check=True):
         command = [
-            "python3",
+            sys.executable,
             str(INSTALLER),
             "--openclaw-root",
             str(self.root),
@@ -104,13 +105,14 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("openclaw-telegram-owner-approval:start", agents_text)
         helper = self.workspace / "scripts" / HELPER.name
         self.assertTrue(helper.is_file())
-        self.assertEqual(stat.S_IMODE(helper.stat().st_mode), 0o700)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(helper.stat().st_mode), 0o700)
         checked = self.run_installer("--check")
         self.assertIn("status=compliant", checked.stdout)
         reapplied = self.run_installer("--apply")
         self.assertIn("status=already-compliant", reapplied.stdout)
         rollback = subprocess.run(
-            ["python3", str(INSTALLER), "--rollback-manifest", str(manifest)],
+            [sys.executable, str(INSTALLER), "--rollback-manifest", str(manifest)],
             text=True,
             capture_output=True,
             check=True,
@@ -129,6 +131,7 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("status=owner-policy-incomplete", result.stdout)
         self.assertFalse((self.workspace / "scripts" / HELPER.name).exists())
 
+    @unittest.skipIf(os.name == "nt", "POSIX bash helper test")
     def test_helper_check_apply_flow_without_jq(self):
         fixture = Path(self.temp.name) / "helper"
         bin_dir = fixture / "bin"
@@ -196,6 +199,7 @@ fi
         self.assertIn("status=allowed", applied.stdout)
         self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), {"approvals": []})
 
+    @unittest.skipIf(os.name == "nt", "POSIX bash helper test")
     def test_helper_allows_zalo_owner_source_for_telegram_owner(self):
         fixture = Path(self.temp.name) / "cross-channel-helper"
         bin_dir = fixture / "bin"
@@ -273,6 +277,7 @@ fi
         )
         self.assertIn("status=pending", checked.stdout)
 
+    @unittest.skipIf(os.name == "nt", "POSIX bash helper test")
     def test_helper_allows_explicitly_enabled_zalo_group_source(self):
         fixture = Path(self.temp.name) / "zalo-group-helper"
         bin_dir = fixture / "bin"

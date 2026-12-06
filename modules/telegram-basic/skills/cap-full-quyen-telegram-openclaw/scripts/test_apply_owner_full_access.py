@@ -114,7 +114,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_build_context_accepts_nonstandard_member_layout(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = pathlib.Path(temporary)
+            root = pathlib.Path(temporary).resolve()
             data_root = root / "data"
             openclaw_root = data_root / "demo" / ".openclaw"
             (openclaw_root / "workspace").mkdir(parents=True)
@@ -217,7 +217,7 @@ class WorkflowTests(unittest.TestCase):
     def test_apply_workflow_with_fake_dependencies(self):
         telegram_id = "123456789"
         with tempfile.TemporaryDirectory() as temporary:
-            root = pathlib.Path(temporary)
+            root = pathlib.Path(temporary).resolve()
             openclaw_root = root / "data/demo/root/.openclaw"
             workspace = openclaw_root / "workspace"
             workspace.mkdir(parents=True)

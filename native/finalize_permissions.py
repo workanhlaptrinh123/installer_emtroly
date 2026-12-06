@@ -157,6 +157,25 @@ def sync_full_owner_permissions(
     if z_ids:
         elev_allow["zalouser"] = list(z_ids)
 
+    NON_OWNER_DENY = [
+        "group:runtime",
+        "group:fs",
+        "group:memory",
+        "group:ui",
+        "group:automation",
+        "group:messaging",
+        "group:nodes",
+        "group:agents",
+        "group:plugins",
+        "sessions_list",
+        "sessions_history",
+        "sessions_send",
+        "sessions_spawn",
+        "sessions_yield",
+        "subagents",
+        "skill_workshop",
+    ]
+
     # Layer 3: Agent main tools & exact toolsBySender for ALL Telegram & Zalo owners
     main = data.setdefault("agents", {}).setdefault("entries", {}).setdefault("main", {})
     existing_sender_map = main.get("tools", {}).get("toolsBySender", {}) if isinstance(main.get("tools"), dict) else {}
@@ -165,7 +184,8 @@ def sync_full_owner_permissions(
         active_ids = set(tg_ids) | set(z_ids)
         for k, v in existing_sender_map.items():
             if k == "*":
-                sender_map["*"] = v
+                if isinstance(v, dict) and "deny" in v and "alsoAllow" not in v:
+                    sender_map["*"] = v
                 continue
             if not merge_existing:
                 m_id = re.fullmatch(r"id:([1-9][0-9]*)", str(k))
@@ -173,7 +193,7 @@ def sync_full_owner_permissions(
                 if (m_id and m_id.group(1) not in active_ids) or (m_ch_tg and m_ch_tg.group(1) not in set(tg_ids)):
                     continue
             sender_map[k] = v
-    sender_map.setdefault("*", {"alsoAllow": ["exec", "process", "group:fs"]})
+    sender_map.setdefault("*", {"deny": list(NON_OWNER_DENY)})
     for owner in tg_ids:
         sender_map[f"id:{owner}"] = {}
         sender_map[f"channel:telegram:{owner}"] = {}
@@ -233,7 +253,7 @@ def main() -> None:
     p.add_argument("--merge", action="store_true")
     a = p.parse_args()
     path = Path(a.config)
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
     tg_owners, inline_zalo = _parse_id_tokens([a.owners])
     extra_zalo_tg, extra_zalo = _parse_id_tokens([f"zalouser:{x}" for x in re.split(r"[,;\s]+", a.zalo_owners) if x.strip()])
     all_zalo = list(dict.fromkeys([*inline_zalo, *extra_zalo, *extra_zalo_tg]))

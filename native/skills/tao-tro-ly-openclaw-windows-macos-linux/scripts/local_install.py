@@ -29,14 +29,28 @@ def atomic_write(path, payload):
         Path(temporary).unlink(missing_ok=True)
 
 
+def _resolve_deep(path: Path) -> Path:
+    p = Path(path).absolute()
+    tail: list[str] = []
+    cur = p
+    while not cur.exists() and cur.parent != cur:
+        tail.append(cur.name)
+        cur = cur.parent
+    base = cur.resolve() if cur.exists() else cur
+    for part in reversed(tail):
+        base = base / part
+    return base
+
+
 def safe_target(root, relative):
     if not isinstance(relative, str) or "\\" in relative:
         raise ValueError("Invalid manifest path")
     parts = PurePosixPath(relative).parts
     if not parts or relative.startswith("/") or any(part in {"", ".", ".."} or ":" in part or part.startswith(".") for part in relative.split("/")):
         raise ValueError("Unsafe manifest path")
-    target = root.joinpath(*parts)
-    if target.resolve() != target or root not in target.parents:
+    canonical_root = _resolve_deep(root)
+    target = canonical_root.joinpath(*parts)
+    if _resolve_deep(target) != target or canonical_root not in target.parents:
         raise ValueError("Refusing symlinked or escaping skill path")
     return target
 
@@ -66,27 +80,35 @@ def fetch(url, maximum, cancelled=None):
 
 def has_reparse_point(path, stop_at=None):
     current = Path(path)
-    stop_resolved = None
-    if stop_at is not None and Path(stop_at).exists():
-        try:
-            stop_resolved = Path(stop_at).resolve()
-        except OSError:
-            stop_resolved = None
+    stop_abs = Path(stop_at).absolute() if stop_at is not None else None
+    stop_resolved = _resolve_deep(stop_at) if stop_at is not None else None
     while True:
+        if stop_abs is not None:
+            try:
+                cur_abs = current.absolute()
+                if cur_abs == stop_abs or (os.name == "nt" and str(cur_abs).lower() == str(stop_abs).lower()):
+                    break
+            except OSError:
+                pass
+        if stop_resolved is not None and current.exists():
+            try:
+                cur_res = current.resolve()
+                if cur_res == stop_resolved or (os.name == "nt" and str(cur_res).lower() == str(stop_resolved).lower()):
+                    break
+            except OSError:
+                pass
         if current.is_symlink():
             return True
         if current.exists():
             try:
-                if getattr(os.lstat(current), "st_file_attributes", 0) & 0x400:
-                    return True
+                st = os.lstat(current)
+                if getattr(st, "st_file_attributes", 0) & 0x400:
+                    tag = getattr(st, "st_reparse_tag", 0)
+                    # Allow OneDrive Cloud Files reparse tags (0x9000xxxx), block mount/junction/symlink tags (0xA000xxxx)
+                    if not (tag and (tag & 0xFFFF0000) == 0x90000000):
+                        return True
             except OSError:
                 return True
-        if stop_resolved is not None and current.exists():
-            try:
-                if current.resolve() == stop_resolved:
-                    break
-            except OSError:
-                pass
         parent = current.parent
         if parent == current:
             break
@@ -99,8 +121,8 @@ def sync_skills(manifest_url, source_url, workspace, cache_dir, expected_count, 
     if (has_reparse_point(raw_workspace, stop_at=raw_workspace.parent)
             or has_reparse_point(raw_cache_dir, stop_at=raw_cache_dir.parent)):
         raise ValueError("Workspace/cache must use real paths")
-    workspace, cache_dir = raw_workspace.resolve(), raw_cache_dir.resolve()
-    if has_reparse_point(workspace, stop_at=raw_workspace.parent) or has_reparse_point(cache_dir, stop_at=raw_cache_dir.parent):
+    workspace, cache_dir = _resolve_deep(raw_workspace), _resolve_deep(raw_cache_dir)
+    if has_reparse_point(workspace, stop_at=workspace.parent) or has_reparse_point(cache_dir, stop_at=cache_dir.parent):
         raise ValueError("Workspace/cache must use real paths")
     source = urllib.parse.urlsplit(source_url)
     if urllib.parse.urlsplit(manifest_url).netloc != source.netloc:

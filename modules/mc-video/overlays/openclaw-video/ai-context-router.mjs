@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
-const ATTACH_TTL_MS = 45 * 60 * 1000;
+const ATTACH_TTL_MS = 2 * 60 * 60 * 1000;
 const MSG_TTL_MS = 25 * 60 * 1000;
 const HANDOFF_TTL_MS = 3 * 60 * 1000;
 const INTENT_CACHE_TTL_MS = 15_000;
+const TURN_MEDIA_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_BASE_URL = "https://codex.anhlaptrinh.vn/v1";
 const FAST_MODELS = ["gpt-6.2-astra", "cx/gpt-5.4", "gpt-5.4", "gpt-4o-mini", "gpt-4o"];
 
@@ -26,14 +28,61 @@ export function plainVi(input) {
     .trim();
 }
 
+export function hasMediaDownloadFailure(rawText) {
+  return /\[media unavailable:\s*download failed\]/i.test(String(rawText ?? ""));
+}
+
+export function resolveMediaPath(stateRoot, rawPath) {
+  const s = String(rawPath ?? "").trim();
+  if (!s) return "";
+  if (/^media:\/\//i.test(s)) {
+    const rel = s.replace(/^media:\/\/+/i, "").replace(/^\/+/, "");
+    if (!rel) return "";
+    const parts = rel.split("/").filter(Boolean);
+    if (!stateRoot) return s;
+    return parts[0]?.toLowerCase() === "media"
+      ? path.join(stateRoot, ...parts)
+      : path.join(stateRoot, "media", ...parts);
+  }
+  if (/^file:\/\//i.test(s)) {
+    try {
+      return fileURLToPath(s);
+    } catch {
+      return s;
+    }
+  }
+  return s;
+}
+
 export function stripReplyAndMediaTags(rawText) {
-  let text = String(rawText ?? "").replace(/<media:[^>]+>/gi, "").trim();
+  let text = String(rawText ?? "")
+    .replace(/<media:[^>]+>/gi, "")
+    .replace(/\[media (?:attached|unavailable):[^\]]*\]/gi, "")
+    .replace(/\[(?:video|image|photo|audio|document|file|media)\s+attachment[^\]]*\]/gi, "")
+    .trim();
+
+  // Strip OpenClaw 2026.12+ channel envelope prefix: "[Telegram Name (@user) id:123 ...] Name (@user): ..."
+  const envMatch = /^\[(?:Telegram|Zalo|WhatsApp|Discord|Slack)\s+([^\]]+)\]\s*/i.exec(text);
+  if (envMatch) {
+    const headerInner = envMatch[1];
+    text = text.slice(envMatch[0].length).trim();
+    const colonIdx = text.indexOf(":");
+    if (colonIdx > 0 && colonIdx <= 80) {
+      const candidateSpeaker = text.slice(0, colonIdx).trim();
+      if (candidateSpeaker && headerInner.includes(candidateSpeaker)) {
+        text = text.slice(colonIdx + 1).trim();
+      }
+    }
+  }
+
   // Strip leading quoted blocks (> ...) or [Replying to ...] wrappers if present
   text = text.replace(/^\[(?:replying to|tra loi)[^\]]*\]\s*/i, "");
   const lines = text.split(/\r?\n/);
   const nonQuoteLines = lines.filter((line) => !/^\s*>/.test(line));
   if (nonQuoteLines.length > 0 && nonQuoteLines.join("\n").trim()) {
     text = nonQuoteLines.join("\n").trim();
+  } else if (lines.every((line) => /^\s*>/.test(line) || !line.trim())) {
+    text = "";
   }
   return text;
 }
@@ -73,14 +122,70 @@ async function writeJsonAtomic(filePath, data) {
   }
 }
 
-let stateQueue = Promise.resolve();
 function serializeStateOp(fn) {
-  const next = stateQueue.then(fn, fn);
-  stateQueue = next.catch(() => {});
+  const prev = globalThis.__emtrolyUnifiedStateQueue ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  globalThis.__emtrolyUnifiedStateQueue = next.catch(() => {});
   return next;
 }
 
-function pruneSession(sess, now = Date.now()) {
+function getTurnMediaStore() {
+  if (!globalThis.__emtrolyTurnMediaStore) {
+    globalThis.__emtrolyTurnMediaStore = new Map();
+  }
+  return globalThis.__emtrolyTurnMediaStore;
+}
+
+function normalizeTurnMessageId(messageId) {
+  const raw = String(messageId ?? "").trim();
+  if (!raw) return "";
+  const tailDigits = /(?:^|:)(\d+)$/.exec(raw);
+  return tailDigits ? tailDigits[1] : raw;
+}
+
+export function noteInstantTurnMedia(stateRoot, accountId, sender, messageId, { images = [], clips = [] } = {}) {
+  const resolvedImages = images.map((p) => resolveMediaPath(stateRoot, p)).filter(Boolean);
+  const resolvedClips = clips.map((p) => resolveMediaPath(stateRoot, p)).filter(Boolean);
+  if (!resolvedImages.length && !resolvedClips.length) return;
+  const store = getTurnMediaStore();
+  const now = Date.now();
+  for (const [k, v] of store.entries()) {
+    if (now - v.ts > TURN_MEDIA_TTL_MS) store.delete(k);
+  }
+  const normMsgId = normalizeTurnMessageId(messageId);
+  const key = `${sessionId(accountId, sender)}:${normMsgId || "latest"}`;
+  const existing = store.get(key);
+  const uniq = (arr) => [...new Set(arr)];
+  const merged = {
+    ts: now,
+    images: uniq([...(existing?.images || []), ...resolvedImages]),
+    clips: uniq([...(existing?.clips || []), ...resolvedClips]),
+  };
+  store.set(key, merged);
+  if (messageId && String(messageId) !== normMsgId) {
+    store.set(`${sessionId(accountId, sender)}:${String(messageId)}`, merged);
+  }
+  store.set(`${sessionId(accountId, sender)}:latest`, merged);
+}
+
+export function getInstantTurnMedia(accountId, sender, messageId) {
+  const store = getTurnMediaStore();
+  const now = Date.now();
+  const baseKey = sessionId(accountId, sender);
+  const normMsgId = normalizeTurnMessageId(messageId);
+  if (normMsgId) {
+    for (const candId of [normMsgId, String(messageId ?? "").trim()].filter(Boolean)) {
+      const exact = store.get(`${baseKey}:${candId}`);
+      if (exact && now - exact.ts <= TURN_MEDIA_TTL_MS) return exact;
+    }
+    return { images: [], clips: [] };
+  }
+  const recent = store.get(`${baseKey}:latest`);
+  if (recent && now - recent.ts <= 3_000) return recent;
+  return { images: [], clips: [] };
+}
+
+function pruneSession(sess, now = Date.now(), stateRoot = "") {
   if (!sess || typeof sess !== "object") {
     return {
       activeApp: null,
@@ -98,13 +203,20 @@ function pruneSession(sess, now = Date.now()) {
   }
   const expired = now - Number(sess.updatedAt || 0) > SESSION_TTL_MS;
   const images = Array.isArray(sess.images)
-    ? sess.images.filter((x) => x?.path && Number(x.expires || 0) > now)
+    ? sess.images
+        .filter((x) => x?.path && Number(x.expires || 0) > now)
+        .map((x) => ({ ...x, path: resolveMediaPath(stateRoot, x.path) }))
     : [];
   const clips = Array.isArray(sess.clips)
-    ? sess.clips.filter((x) => x?.path && Number(x.expires || 0) > now)
+    ? sess.clips
+        .filter((x) => x?.path && Number(x.expires || 0) > now)
+        .map((x) => ({ ...x, path: resolveMediaPath(stateRoot, x.path) }))
     : [];
   const recentMessages = Array.isArray(sess.recentMessages)
-    ? sess.recentMessages.filter((m) => m?.text && now - Number(m.ts || 0) < MSG_TTL_MS).slice(-6)
+    ? sess.recentMessages
+        .map((m) => (m && typeof m.text === "string" ? { ...m, text: stripReplyAndMediaTags(m.text) } : null))
+        .filter((m) => m?.text && now - Number(m.ts || 0) < MSG_TTL_MS)
+        .slice(-6)
     : [];
   const handoff =
     sess.handoff && now - Number(sess.handoff.ts || 0) < HANDOFF_TTL_MS ? sess.handoff : null;
@@ -124,24 +236,26 @@ function pruneSession(sess, now = Date.now()) {
   };
 }
 
-export async function readUnifiedSession(stateRoot, accountId, sender) {
-  const doc = (await readJsonSafe(unifiedFilePath(stateRoot))) ?? {};
-  const key = sessionId(accountId, sender);
-  const sess = pruneSession(doc?.sessions?.[key]);
-  // Hydrate from legacy pending-video-approval.json if written by Python CLI (e.g. Video Ngắn AI make_reel.py)
-  const legacy = await readJsonSafe(legacyPendingPath(stateRoot));
-  if (
-    legacy?.app &&
-    Date.now() - Number(legacy.updatedAt || 0) < SESSION_TTL_MS &&
-    Number(legacy.updatedAt || 0) > Number(sess.updatedAt || 0)
-  ) {
-    sess.activeApp = legacy.app;
-    sess.stage = "awaiting_approval";
-    if (legacy.topic) sess.topic = String(legacy.topic);
-    if (legacy.jobId) sess.jobId = String(legacy.jobId);
-    sess.updatedAt = Number(legacy.updatedAt);
-  }
-  return sess;
+export function readUnifiedSession(stateRoot, accountId, sender) {
+  return serializeStateOp(async () => {
+    const doc = (await readJsonSafe(unifiedFilePath(stateRoot))) ?? {};
+    const key = sessionId(accountId, sender);
+    const sess = pruneSession(doc?.sessions?.[key], Date.now(), stateRoot);
+    // Hydrate from legacy pending-video-approval.json if written by Python CLI (e.g. Video Ngắn AI make_reel.py)
+    const legacy = await readJsonSafe(legacyPendingPath(stateRoot));
+    if (
+      legacy?.app &&
+      Date.now() - Number(legacy.updatedAt || 0) < SESSION_TTL_MS &&
+      Number(legacy.updatedAt || 0) > Number(sess.updatedAt || 0)
+    ) {
+      sess.activeApp = legacy.app;
+      sess.stage = "awaiting_approval";
+      if (legacy.topic) sess.topic = String(legacy.topic);
+      if (legacy.jobId) sess.jobId = String(legacy.jobId);
+      sess.updatedAt = Number(legacy.updatedAt);
+    }
+    return sess;
+  });
 }
 
 export function updateUnifiedSession(stateRoot, accountId, sender, updater) {
@@ -151,9 +265,9 @@ export function updateUnifiedSession(stateRoot, accountId, sender, updater) {
     if (!doc.sessions || typeof doc.sessions !== "object") doc.sessions = {};
     const key = sessionId(accountId, sender);
     const now = Date.now();
-    const cur = pruneSession(doc.sessions[key], now);
+    const cur = pruneSession(doc.sessions[key], now, stateRoot);
     const patch = typeof updater === "function" ? updater(cur, now) : updater;
-    const merged = pruneSession({ ...cur, ...patch, updatedAt: now }, now);
+    const merged = pruneSession({ ...cur, ...patch, updatedAt: now }, now, stateRoot);
     doc.sessions[key] = merged;
     await writeJsonAtomic(file, doc);
 
@@ -177,18 +291,35 @@ export function updateUnifiedSession(stateRoot, accountId, sender, updater) {
 
 export function recordInboundTurn(stateRoot, accountId, sender, { text = "", images = [], clips = [] } = {}) {
   const cleanText = stripReplyAndMediaTags(text);
+  const resolvedImages = images.map((p) => resolveMediaPath(stateRoot, p)).filter(Boolean);
+  const resolvedClips = clips.map((p) => resolveMediaPath(stateRoot, p)).filter(Boolean);
   return updateUnifiedSession(stateRoot, accountId, sender, (cur, now) => {
-    const mergeUniqueMedia = (existing, incoming) => {
+    // When previous job already finished (or session was idle) and user uploads a brand new video/photo
+    // more than 90s after older attachments, replace stale attachments from previous jobs instead of keeping old ones first!
+    const MULTI_UPLOAD_WINDOW_MS = 90 * 1000;
+    const isFreshJobBatch = cur.stage === "done" || cur.stage === "idle";
+
+    const mergeSmartMedia = (existing, incoming) => {
       if (!incoming.length) return existing;
-      const byPath = new Map(existing.map((x) => [x.path, x]));
+      const newestExistingAddedAt = existing.reduce(
+        (mx, x) => Math.max(mx, Number(x.addedAt || (Number(x.expires || 0) - ATTACH_TTL_MS) || 0)),
+        0
+      );
+      const baseList =
+        isFreshJobBatch && newestExistingAddedAt > 0 && now - newestExistingAddedAt > MULTI_UPLOAD_WINDOW_MS
+          ? []
+          : existing;
+      const byPath = new Map(baseList.map((x) => [x.path, x]));
       for (const rawP of incoming) {
         const p = String(rawP);
-        byPath.set(p, { path: p, expires: now + ATTACH_TTL_MS });
+        // Re-inserting moves the newly uploaded file to the end (most recent)
+        byPath.delete(p);
+        byPath.set(p, { path: p, addedAt: now, expires: now + ATTACH_TTL_MS });
       }
       return [...byPath.values()].slice(-8);
     };
-    const nextImages = mergeUniqueMedia(cur.images, images);
-    const nextClips = mergeUniqueMedia(cur.clips, clips);
+    const nextImages = mergeSmartMedia(cur.images, resolvedImages);
+    const nextClips = mergeSmartMedia(cur.clips, resolvedClips);
     const nextMsgs = [...cur.recentMessages];
     if (cleanText && !cleanText.startsWith("/")) {
       const lastMsg = nextMsgs[nextMsgs.length - 1];

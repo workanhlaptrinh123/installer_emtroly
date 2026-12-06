@@ -138,7 +138,7 @@ def main():
     import updater
     import webbrowser
 
-    source = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    source = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)).resolve()
     app_ver = read_installer_version(source)
     events = queue.Queue()
     codex_events = queue.Queue()
@@ -1138,7 +1138,7 @@ def main():
                     str(workspace),
                     "-",
                 ]
-                env = python_exec.restore_library_path(os.environ.copy())
+                env = python_exec.restore_library_path(env)
                 codex_proc = subprocess.Popen(
                     cmd,
                     cwd=str(workspace),
@@ -1698,7 +1698,20 @@ def main():
         for sys_py in ("python3.12", "python3"):
             found = shutil.which(sys_py)
             if found:
+                if platform.system() == "Darwin" and found == "/usr/bin/python3":
+                    try:
+                        clt = subprocess.run(["xcode-select", "-p"], stdin=subprocess.DEVNULL, capture_output=True, timeout=4)
+                        if clt.returncode != 0:
+                            continue
+                    except (OSError, subprocess.SubprocessError):
+                        continue
                 return [found]
+        try:
+            installed_py = python_runtime.install(dep_root.resolve())
+            if installed_py and Path(installed_py).is_file():
+                return [str(installed_py)]
+        except Exception:
+            pass
         return python_exec.command("")[:-1]
 
     def _build_unix_store_env(extra_pythonpath: str = "") -> dict[str, str]:

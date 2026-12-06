@@ -124,7 +124,7 @@ function ensureZalouserPairingAndOpenGroupTagPolicy(root, accountId = "default")
   const cfgPath = path.join(root, "openclaw.json");
   if (!fs.existsSync(cfgPath)) return false;
   try {
-    const raw = fs.readFileSync(cfgPath, "utf8");
+    const raw = fs.readFileSync(cfgPath, "utf8").replace(/^\uFEFF/, "");
     const cfg = JSON.parse(raw);
     const channels = (cfg.channels && typeof cfg.channels === "object") ? cfg.channels : (cfg.channels = {});
     const zChan = (channels.zalouser && typeof channels.zalouser === "object")
@@ -174,30 +174,62 @@ function ensureZalouserPairingAndOpenGroupTagPolicy(root, accountId = "default")
   return false;
 }
 
-function resolveOwnerId(root, explicitOwner) {
-  if (explicitOwner && /^[1-9]\d*$/.test(explicitOwner.trim())) return explicitOwner.trim();
+function resolveAllOwnerIds(root, explicitOwner) {
+  const out = [];
+  const push = (v) => {
+    const s = String(v || "").trim();
+    if (/^[1-9]\d*$/.test(s) && !out.includes(s)) out.push(s);
+  };
+  if (explicitOwner) {
+    for (const tok of String(explicitOwner).split(/[,;\s]+/)) {
+      const m = tok.trim().match(/^(?:telegram:)?([1-9]\d*)$/);
+      if (m) push(m[1]);
+    }
+  }
   try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(root, "openclaw.json"), "utf8"));
+    const cfg = JSON.parse(fs.readFileSync(path.join(root, "openclaw.json"), "utf8").replace(/^\uFEFF/, ""));
     for (const item of cfg?.commands?.ownerAllowFrom ?? []) {
       const m = String(item).match(/^(?:telegram:)?([1-9]\d*)$/);
-      if (m) return m[1];
+      if (m) push(m[1]);
     }
     for (const item of cfg?.channels?.telegram?.allowFrom ?? []) {
-      const s = String(item).trim();
-      if (/^[1-9]\d*$/.test(s)) return s;
+      push(item);
     }
   } catch {}
-  return "";
+  return out;
+}
+
+function resolveOwnerId(root, explicitOwner) {
+  return resolveAllOwnerIds(root, explicitOwner)[0] || "";
 }
 
 function readTelegramToken(root) {
   const tokPath = path.join(root, "telegram.token");
-  if (!fs.existsSync(tokPath)) return "";
-  try {
-    return fs.readFileSync(tokPath, "utf8").trim();
-  } catch {
-    return "";
+  if (fs.existsSync(tokPath)) {
+    try {
+      const tok = fs.readFileSync(tokPath, "utf8").trim();
+      if (tok) return tok;
+    } catch {}
   }
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(root, "openclaw.json"), "utf8").replace(/^\uFEFF/, ""));
+    const tg = cfg?.channels?.telegram ?? {};
+    const defAcc = tg.defaultAccount && tg.accounts?.[tg.defaultAccount]
+      ? tg.accounts[tg.defaultAccount]
+      : Object.values(tg.accounts ?? {})[0] ?? tg;
+    const directTok = defAcc?.botToken ?? tg?.botToken;
+    if (typeof directTok === "string" && directTok.trim() && !directTok.includes("${")) {
+      return directTok.trim();
+    }
+    const tfRaw = defAcc?.tokenFile ?? tg?.tokenFile;
+    if (typeof tfRaw === "string" && tfRaw.trim()) {
+      const cand = path.isAbsolute(tfRaw.trim()) ? tfRaw.trim() : path.join(root, tfRaw.trim());
+      if (fs.existsSync(cand)) {
+        return fs.readFileSync(cand, "utf8").trim();
+      }
+    }
+  } catch {}
+  return "";
 }
 
 async function sendTelegramQrPhoto(apiBase, token, ownerId, pngPath, caption) {
@@ -315,7 +347,7 @@ function promoteZaloSelfToFullOwner(root, zaloUid, accountId = "default") {
   const cfgPath = path.join(root, "openclaw.json");
   if (!fs.existsSync(cfgPath)) return false;
   try {
-    const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8").replace(/^\uFEFF/, ""));
     const commands = (cfg.commands && typeof cfg.commands === "object") ? cfg.commands : (cfg.commands = {});
     const ownerAllow = Array.isArray(commands.ownerAllowFrom) ? [...commands.ownerAllowFrom] : [];
     const entry = `zalouser:${uid}`;
@@ -364,6 +396,15 @@ function promoteZaloSelfToFullOwner(root, zaloUid, accountId = "default") {
 async function finishConnected(opts, cliEntry, childEnv, ownerId, tgToken, qrHandled, tgDeliveryState) {
   ensureZalouserPairingAndOpenGroupTagPolicy(opts.root, opts.accountId);
   runGatewayCall(cliEntry, childEnv, "channels.start", { channel: "zalouser", accountId: opts.accountId }, 20_000);
+  try {
+    const stProbe = runGatewayCall(cliEntry, childEnv, "channels.status", { probe: true, timeoutMs: 8000 }, 12_000);
+    const zu = stProbe?.channels?.zalouser;
+    const acc = zu?.accounts?.[opts.accountId] ?? zu;
+    const selfUid = String(acc?.probe?.user?.userId ?? zu?.probe?.user?.userId ?? acc?.self?.userId ?? acc?.userId ?? "").trim();
+    if (/^[1-9]\d{4,24}$/.test(selfUid)) {
+      promoteZaloSelfToFullOwner(opts.root, selfUid, opts.accountId);
+    }
+  } catch {}
   writePersistentZaloStatus(opts.root, {
     gatewayHealthy: true,
     linked: true,
@@ -384,7 +425,7 @@ async function finishConnected(opts, cliEntry, childEnv, ownerId, tgToken, qrHan
     qrReady: qrHandled,
     connected: true,
     telegramSent: tgDeliveryState.sent,
-    message: "Đăng nhập Zalo thành công! Kênh Zalo cá nhân của trợ lý đã hoạt động.",
+    message: "Đăng nhập Zalo thành công! Chat riêng (DM) đang bật bảo mật Pairing (duyệt mã bằng /zalopair <MÃ>), Nhóm = trả lời khi được @tag.",
     telegramNote: tgDeliveryState.sent
       ? "✓ Đã gửi thông báo đăng nhập Zalo thành công vào Telegram Chủ sở hữu."
       : tgDeliveryState.note,
@@ -432,7 +473,7 @@ async function main() {
     process.exit(0);
   }
 
-  const ownerId = resolveOwnerId(opts.root, opts.ownerId);
+  let ownerId = resolveOwnerId(opts.root, opts.ownerId);
   const tgToken = readTelegramToken(opts.root);
 
   writeState(opts.stateFile, {
@@ -506,13 +547,16 @@ async function main() {
       });
 
       if (ownerId && tgToken) {
-        tgDeliveryState = await sendTelegramQrPhoto(
-          opts.telegramApiBase,
-          tgToken,
-          ownerId,
-          opts.qrOut,
-          "Mã QR đăng nhập Zalo cá nhân cho Em Trợ Lý (Anh Lập Trình).\nHãy mở Zalo trên điện thoại → Quét mã QR và bấm Đăng nhập ngay nhé!",
-        );
+        const allOwners = resolveAllOwnerIds(opts.root, opts.ownerId || ownerId);
+        const captionQr = "Mã QR đăng nhập Zalo cá nhân cho Em Trợ Lý (Anh Lập Trình).\nHãy mở Zalo trên điện thoại → Quét mã QR và bấm Đăng nhập ngay nhé!";
+        for (const candOwner of (allOwners.length > 0 ? allOwners : [ownerId])) {
+          const tryRes = await sendTelegramQrPhoto(opts.telegramApiBase, tgToken, candOwner, opts.qrOut, captionQr);
+          tgDeliveryState = tryRes;
+          if (tryRes.sent) {
+            ownerId = candOwner;
+            break;
+          }
+        }
         if (!cancelled) {
           writeState(opts.stateFile, {
             phase: "qr_ready",
