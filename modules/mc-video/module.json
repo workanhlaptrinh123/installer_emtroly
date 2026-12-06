@@ -13,5 +13,10 @@
     "state_subdir": "mc-video",
     "source_project": "workanhlaptrinh123/videoai",
     "source_lock": "mc-video.lock.json"
+  },
+  "telegram": {
+    "account_id": "trolymcvideo",
+    "agent_id": "mc-video-creator",
+    "group_policy": "allowlist"
   }
 }

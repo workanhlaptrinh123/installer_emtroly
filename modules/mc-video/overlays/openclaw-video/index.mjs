@@ -9,6 +9,7 @@ import { MAX_BRIEF, MAX_SCRIPT, plain, splitGenerationRequest } from "./generati
 import {
   classifyContextualIntent,
   getInstantTurnMedia,
+  isBotRenderedMediaPath,
   markMediaEntriesConsumed,
   noteInstantTurnMedia,
   parseMediaDownloadFailure,
@@ -30,24 +31,91 @@ const APPROVAL_TTL = 2 * 60 * 60 * 1000;
 const ID = /^[0-9a-f]{32}$/;
 const PENDING = /^([0-9a-f]{64})\.([0-9a-f]{32})(\.storyboard)?\.pending$/;
 const tgId = (v) => /^(?:telegram:)?(?:user:|direct:)?([1-9]\d*)$/.exec(String(v ?? "").trim())?.[1];
+const tgGroupId = (v) => /^(?:telegram:)?(?:group:|channel:)?(-[1-9]\d*)(?:$|:)/i.exec(String(v ?? "").trim())?.[1];
 const KEEP_ORIGINAL = /\b(?:giu (?:nguyen )?(?:giong|tieng)(?: noi)? goc|giu (?:nguyen )?nguoi (?:that|dan) trong clip)\b/;
-const FORCE_AI_PRESENTER = /\b(?:thay\s+bang\s+(?:mc|nguoi\s+dan)\s+(?:ao|ai)|dung\s+(?:mc|nguoi\s+dan)\s+(?:ao|ai)\s+thay|tao\s+(?:mot\s+)?(?:nguoi\s+dan|mc)\s+(?:ao|ai)\s+moi|khong\s+giu\s+(?:nguoi\s+that|giong\s+goc))\b/;
+const REUSE_PREV_CLIP = /\b(?:dung\s+lai|lay\s+lai|giu\s+lai|su\s+dung\s+lai)\s+(?:video|clip)\b/;
+const FORCE_AI_PRESENTER =
+  /\b(?:(?:mc|nguoi\s+dan)\s+(?:ao|ai)|avatar(?:\s+ai)?|khau\s+hinh|nhep\s+moi|thay\s+bang\s+(?:mc|nguoi\s+dan)|dung\s+(?:mc|nguoi\s+dan)\s+(?:ao|ai)|tao\s+(?:mot\s+)?(?:nguoi\s+dan|mc)(?:\s+(?:ao|ai))?\s+moi|khong\s+(?:giu|dung|lay)\s+(?:nguoi\s+that|giong\s+goc)|viet\s+lai\s+(?:day\s+du\s+)?loi\s+thoai|soan\s+(?:va\s+gui\s+lai\s+)?loi\s+thoai)\b/;
 
 const help =
-  "🎙️ Video Người Dẫn AI — Viết tắt: mcvideo · vdmc · nguoidan (gõ thẳng hoặc thêm / đều được)\n" +
-  "• Hậu kỳ Video tự quay (Ưu tiên #1): Gửi video tự quay vào Telegram rồi nhắn: mcvideo (hoặc vdmc) → tự lọc ồn Studio -16 LUFS, cắt khoảng lặng, chèn thẻ kính mờ & phụ đề Karaoke!\n" +
-  "• Tạo MC khẩu hình AI: mcvideo 20s chia sẻ 3 mẹo làm việc hiệu quả với AI\n" +
+  "🎙️ Video Người Dẫn AI — Viết tắt: mcvideo · vdmc · videomc · mc · nguoidan (gõ thẳng hoặc thêm / đều được)\n" +
+  "• Hậu kỳ Video tự quay (Ưu tiên #1 khi vừa gửi clip mới): Gửi video tự quay vào Telegram rồi nhắn: mcvideo → tự lọc ồn Studio -16 LUFS, cắt khoảng lặng, chèn thẻ kính mờ & phụ đề Karaoke!\n" +
+  "• Tạo MC khẩu hình AI (Ditto + Giọng Quang Huy): mcvideo 20s chia sẻ 3 mẹo làm việc hiệu quả với AI\n" +
   "• Duyệt tự nhiên: “A duyệt nhé”, “Rút gọn câu 2 rồi làm luôn”, “Xong chưa em?”, hoặc gõ vdh / videongan để đổi ứng dụng.";
 
-function owner(ctx, config, accountId) {
-  if ((ctx.channelId ?? ctx.channel) !== "telegram" || (ctx.accountId && ctx.accountId !== accountId)) return;
-  const sender = tgId(ctx.senderId ?? ctx.from);
-  if (!sender || !(config?.commands?.ownerAllowFrom ?? []).some((entry) => tgId(entry) === sender)) return;
-  const { from, to, conversationId, sessionKey } = ctx;
-  const routes = [from, to, conversationId].filter(Boolean).map(String);
-  if (routes.some((route) => /^(?:-)|:group:|:channel:|:-[0-9]/i.test(route)) || /:telegram:(?:group|channel):/.test(sessionKey ?? "")) return;
-  const directSession = /:telegram:direct:([1-9]\d*)(?:$|:)/.exec(sessionKey ?? "")?.[1];
-  if (routes.some((route) => tgId(route) === sender) || directSession === sender) return sender;
+function configuredOwnerIds(config, accountId, entryCfg) {
+  const explicit = Array.isArray(entryCfg?.ownerIds) ? entryCfg.ownerIds.map(tgId).filter(Boolean) : [];
+  if (explicit.length > 0) return [...new Set(explicit)];
+  const telegram = config?.channels?.telegram;
+  const account = telegram?.accounts?.[accountId];
+  const allow = account?.allowFrom ?? telegram?.allowFrom ?? [];
+  const allowIds = allow.map(tgId).filter(Boolean);
+  if (allowIds.length > 0) return [...new Set(allowIds)];
+  const allowlist = (account?.dmPolicy ?? telegram?.dmPolicy) === "allowlist";
+  return [
+    ...new Set(
+      (config?.commands?.ownerAllowFrom ?? [])
+        .map(tgId)
+        .filter((id) => id && (!allowlist || !allow.length || allow.some((value) => value === "*" || tgId(value) === id)))
+    ),
+  ];
+}
+
+function configuredGroupIds(config, accountId, entryCfg) {
+  if (Array.isArray(entryCfg?.groupIds) && (entryCfg.groupIds.length > 0 || entryCfg?.customAccess === true)) {
+    return [...new Set(entryCfg.groupIds.map(tgGroupId).filter(Boolean))];
+  }
+  const telegram = config?.channels?.telegram;
+  const account = telegram?.accounts?.[accountId];
+  const groupsObj = account?.groups ?? telegram?.groups ?? {};
+  return [...new Set(Object.keys(groupsObj).map(tgGroupId).filter(Boolean))];
+}
+
+function resolveAuthorizedTarget(ctx, event, config, accountId, entryCfg) {
+  const ch = ctx?.channelId ?? ctx?.channel ?? event?.channel;
+  const acc = ctx?.accountId ?? event?.accountId;
+  if (ch !== "telegram" || (acc && acc !== accountId)) return;
+  const sessionKey = String(ctx?.sessionKey ?? event?.sessionKey ?? "");
+  const routeCandidates = [
+    ctx?.conversationId,
+    event?.conversationId,
+    event?.metadata?.groupId,
+    ctx?.to,
+    event?.metadata?.to,
+    ctx?.from,
+    event?.from,
+  ]
+    .filter(Boolean)
+    .map(String);
+
+  let groupChatId = /:telegram:(?:group|channel):(-[1-9]\d*)(?:$|:)/i.exec(sessionKey)?.[1] || "";
+  if (!groupChatId) {
+    for (const r of routeCandidates) {
+      const m = tgGroupId(r);
+      if (m) {
+        groupChatId = m;
+        break;
+      }
+    }
+  }
+  if (groupChatId || event?.isGroup === true) {
+    if (!groupChatId) return;
+    const allowedGroups = configuredGroupIds(config, accountId, entryCfg);
+    if (allowedGroups.includes(groupChatId)) {
+      return groupChatId;
+    }
+    return;
+  }
+
+  const sender = tgId(ctx?.senderId ?? event?.senderId ?? ctx?.from ?? event?.from);
+  if (!sender) return;
+  const allowedOwners = configuredOwnerIds(config, accountId, entryCfg);
+  if (!allowedOwners.includes(sender)) return;
+  if (/:telegram:(?:group|channel):/i.test(sessionKey)) return;
+  const directSession = /:telegram:direct:([1-9]\d*)(?:$|:)/i.exec(sessionKey)?.[1];
+  if (routeCandidates.some((route) => tgId(route) === sender) || directSession === sender || !routeCandidates.length) {
+    return sender;
+  }
 }
 
 function editorRequest(port, route, init = {}) {
@@ -256,20 +324,27 @@ export default {
       await rm(awaitingFile(sender), { force: true }).catch(() => {});
     }
 
+    function activeAccountId(config) {
+      return config?.plugins?.entries?.["phongbanai-video"]?.config?.accountId ?? api.pluginConfig?.accountId ?? accountId;
+    }
+
+    function activeEntryConfig(config) {
+      return config?.plugins?.entries?.["phongbanai-video"]?.config ?? api.pluginConfig ?? {};
+    }
+
     function currentConfig() {
       const config = api.runtime.config.current();
       const telegram = config.channels?.telegram;
       const entry = config.plugins?.entries?.["phongbanai-video"];
-      const account = telegram?.accounts?.[accountId];
+      const effAccount = activeAccountId(config);
+      const account = telegram?.accounts?.[effAccount];
       if (
         !telegram ||
         (telegram.accounts && !account) ||
         config.plugins?.enabled === false ||
         entry?.enabled === false ||
-        (entry?.config?.accountId ?? accountId) !== accountId ||
         telegram.enabled === false ||
-        account?.enabled === false ||
-        (account?.dmPolicy ?? telegram.dmPolicy) === "disabled"
+        account?.enabled === false
       ) {
         return;
       }
@@ -277,13 +352,10 @@ export default {
     }
 
     function ownerIds(config) {
-      const telegram = config?.channels?.telegram;
-      const account = telegram?.accounts?.[accountId];
-      const allow = account?.allowFrom ?? telegram?.allowFrom ?? [];
-      const allowlist = (account?.dmPolicy ?? telegram?.dmPolicy) === "allowlist";
-      return (config?.commands?.ownerAllowFrom ?? [])
-        .map(tgId)
-        .filter((id) => id && (!allowlist || allow.some((value) => value === "*" || tgId(value) === id)));
+      if (!config) return [];
+      const effAcc = activeAccountId(config);
+      const entryCfg = activeEntryConfig(config);
+      return [...new Set([...configuredOwnerIds(config, effAcc, entryCfg), ...configuredGroupIds(config, effAcc, entryCfg)])];
     }
 
     async function queueDelivery(sender, job, storyboard = false) {
@@ -313,24 +385,31 @@ export default {
 
     function collectPrioritizedClips(staged, unified, briefNorm) {
       if (FORCE_AI_PRESENTER.test(briefNorm)) return [];
-      const unifiedAll = (unified?.clips ?? []).map((c) => resolveMediaPath(state, c.path)).filter(Boolean);
+      const lastConsumedAt = Number(unified?.lastMediaConsumedAt || 0);
       const unifiedUnconsumed = (unified?.clips ?? [])
-        .filter((c) => !c.consumed)
+        .filter((c) => !c.consumed && Number(c.addedAt || 0) >= lastConsumedAt)
         .map((c) => resolveMediaPath(state, c.path))
-        .filter(Boolean);
+        .filter((p) => p && !isBotRenderedMediaPath(p));
       if (unifiedUnconsumed.length > 0) {
         return [...new Set(unifiedUnconsumed)].slice(0, 12);
       }
-      if (unifiedAll.length > 0) {
-        return [...new Set(unifiedAll)].slice(0, 12);
+      if (REUSE_PREV_CLIP.test(briefNorm)) {
+        const unifiedAll = (unified?.clips ?? [])
+          .map((c) => resolveMediaPath(state, c.path))
+          .filter((p) => p && !isBotRenderedMediaPath(p));
+        if (unifiedAll.length > 0) {
+          return [...new Set(unifiedAll)].slice(0, 12);
+        }
       }
       const now = Date.now();
       const rawPaths = [
-        ...(Array.isArray(staged.videos) ? staged.videos.filter((x) => x.expires > now).map((x) => x.path) : []),
-        ...(staged.video?.expires > now ? [staged.video.path] : []),
+        ...(Array.isArray(staged.videos)
+          ? staged.videos.filter((x) => x.expires > now && Number(x.addedAt || 0) > lastConsumedAt).map((x) => x.path)
+          : []),
+        ...(staged.video?.expires > now && Number(staged.video?.addedAt || 0) > lastConsumedAt ? [staged.video.path] : []),
       ]
         .map((p) => resolveMediaPath(state, p))
-        .filter(Boolean);
+        .filter((p) => p && !isBotRenderedMediaPath(p));
       return [...new Set(rawPaths)].slice(0, 12);
     }
 
@@ -380,7 +459,8 @@ export default {
         stagedMedia = path.join(outDir, `MC-Video-${fileTag}.mp4`);
         await writeFile(stagedMedia, mediaBuffer);
       }
-      const cliArgs = ["message", "send", "--channel", "telegram", "--account", accountId, "--target", String(sender), "--message", text, "--json"];
+      const effOutAccount = activeAccountId(currentConfig());
+      const cliArgs = ["message", "send", "--channel", "telegram", "--account", effOutAccount, "--target", `telegram:${sender}`, "--message", text, "--json"];
       if (stagedMedia) cliArgs.push("--media", stagedMedia);
       let stdout = "";
       if (process.platform === "win32") {
@@ -488,7 +568,7 @@ export default {
         const confirmed = await send({
           cfg,
           to: `telegram:${sender}`,
-          accountId,
+          accountId: activeAccountId(cfg),
           text,
           signal,
           assertDirectAdapterHandoff: guard,
@@ -503,11 +583,11 @@ export default {
       }
 
       if (!storyboard && current.state === "done") {
-        await updateUnifiedSession(state, accountId, sender, {
-          activeApp: "mc-video",
-          stage: "done",
-          jobId: job,
-        }).catch(() => {});
+        await updateUnifiedSession(state, accountId, sender, (cur) =>
+          !cur.activeApp || cur.activeApp === "mc-video"
+            ? { activeApp: "mc-video", stage: "done", jobId: job }
+            : {}
+        ).catch(() => {});
       }
       return true;
     }
@@ -554,10 +634,13 @@ export default {
     api.on("message_received", (event, ctx) => {
       if (event.mediaStagingPending) return;
       const cfg = currentConfig() ?? api.config;
-      const sender = owner(
-        { ...ctx, senderId: event.senderId ?? ctx.senderId, from: event.from, sessionKey: event.sessionKey ?? ctx.sessionKey },
+      const effAcc = activeAccountId(cfg);
+      const sender = resolveAuthorizedTarget(
+        { ...ctx, senderId: event.senderId ?? ctx.senderId, from: event.from ?? ctx.from, sessionKey: event.sessionKey ?? ctx.sessionKey },
+        event,
         cfg,
-        accountId
+        effAcc,
+        activeEntryConfig(cfg)
       );
       if (!sender) return;
 
@@ -566,7 +649,9 @@ export default {
         .map((m) => ({ m, p: resolveMediaPath(state, typeof m?.path === "string" ? m.path : m?.url) }))
         .filter(
           ({ m, p }) =>
-            p && (m.kind === "video" || m.contentType?.startsWith("video/") || /\.(?:mp4|mov|mkv|webm|m4v|avi)$/i.test(p))
+            p &&
+            !isBotRenderedMediaPath(p) &&
+            (m.kind === "video" || m.contentType?.startsWith("video/") || /\.(?:mp4|mov|mkv|webm|m4v|avi)$/i.test(p))
         )
         .map(({ p }) => p);
       const images = (event.media ?? [])
@@ -593,12 +678,12 @@ export default {
       const next = { ...prev };
       if (videos.length) {
         const prevVids = Array.isArray(prev.videos) ? prev.videos.filter((x) => x.expires > now) : [];
-        const mergedVids = [...prevVids, ...videos.map((p) => ({ path: p, expires: now + ATTACH_TTL }))].slice(-6);
+        const mergedVids = [...prevVids, ...videos.map((p) => ({ path: p, addedAt: now, expires: now + ATTACH_TTL }))].slice(-6);
         next.videos = mergedVids;
         next.video = mergedVids[mergedVids.length - 1];
       }
       if (images.length) {
-        next.image = { path: images[images.length - 1], expires: now + ATTACH_TTL };
+        next.image = { path: images[images.length - 1], addedAt: now, expires: now + ATTACH_TTL };
       }
       if (videos.length || images.length) {
         attached.set(k, next);
@@ -611,10 +696,11 @@ export default {
       const staged = attached.get(k) ?? {};
       const unified = await readUnifiedSession(state, accountId, sender);
       const rawBrief = String(briefText ?? "").trim().slice(0, MAX_BRIEF);
-      const clipPaths = collectPrioritizedClips(staged, unified, plain(rawBrief));
+      const forceAi = FORCE_AI_PRESENTER.test(plain(rawBrief));
+      const clipPaths = forceAi ? [] : collectPrioritizedClips(staged, unified, plain(rawBrief));
       const hasFreshClips = (unified?.clips ?? []).some((c) => !c.consumed);
-      let sourceProject = hasFreshClips ? null : (existingApproval?.sourceProject ?? null);
-      let extraProjects = hasFreshClips ? [] : (Array.isArray(existingApproval?.extraProjects) ? existingApproval.extraProjects : []);
+      let sourceProject = forceAi || hasFreshClips ? null : (existingApproval?.sourceProject ?? null);
+      let extraProjects = forceAi || hasFreshClips ? [] : (Array.isArray(existingApproval?.extraProjects) ? existingApproval.extraProjects : []);
 
       if (!rawBrief && !clipPaths.length && !sourceProject) {
         return { text: help };
@@ -696,11 +782,16 @@ export default {
       const localAwaiting = await getLocalMcApproval(sender);
       const staged = attached.get(k) ?? {};
       const unified = await readUnifiedSession(state, accountId, sender);
-      const useTagged = (kind) => (staged[kind]?.expires > Date.now() ? staged[kind].path : undefined);
+      const lastConsumedAt = Number(unified?.lastMediaConsumedAt || 0);
+      const useTagged = (kind) =>
+        staged[kind]?.expires > Date.now() && Number(staged[kind]?.addedAt || 0) > lastConsumedAt
+          ? staged[kind].path
+          : undefined;
 
+      const forceAiGen = FORCE_AI_PRESENTER.test(plain(finalBrief));
       const hasFreshClips = (unified?.clips ?? []).some((c) => !c.consumed);
-      let sourceProject = hasFreshClips ? null : (localAwaiting?.sourceProject ?? null);
-      let extraProjects = hasFreshClips ? [] : (Array.isArray(localAwaiting?.extraProjects) ? localAwaiting.extraProjects : []);
+      let sourceProject = forceAiGen || hasFreshClips ? null : (localAwaiting?.sourceProject ?? null);
+      let extraProjects = forceAiGen || hasFreshClips ? [] : (Array.isArray(localAwaiting?.extraProjects) ? localAwaiting.extraProjects : []);
       if (!sourceProject && !FORCE_AI_PRESENTER.test(plain(finalBrief))) {
         const clipPaths = collectPrioritizedClips(staged, unified, plain(finalBrief));
         if (clipPaths.length > 0) {
@@ -714,7 +805,8 @@ export default {
         payload.sourceProject = sourceProject;
         if (extraProjects.length) payload.extraProjects = extraProjects;
       } else {
-        const photoPath = useTagged("image") || unified.images[0]?.path;
+        const freshImages = (unified.images ?? []).filter((img) => !img.consumed && Number(img.addedAt || 0) >= lastConsumedAt);
+        const photoPath = useTagged("image") || freshImages[0]?.path;
         if (photoPath) {
           const imgBuf = await readAttachment(inbound, photoPath, 8 * MIB).catch(() => null);
           if (imgBuf) payload.image = imgBuf.toString("base64");
@@ -815,7 +907,7 @@ export default {
             guard
           );
         }
-        if (!cleaned) {
+        if (!cleaned && unified.activeApp === "mc-video" && unified.stage !== "done") {
           const combinedRecent = unified.recentMessages.map((m) => m.text).join(". ").trim();
           cleaned = combinedRecent || unified.topic || "";
         }
@@ -837,37 +929,41 @@ export default {
       }
     }
 
-    for (const cmdName of ["mcvideo", "vdmc", "nguoidan", "taovideo"]) {
+    for (const cmdName of ["mcvideo", "vdmc", "videomc", "mc", "nguoidan", "videonguoidan", "taovideo"]) {
       api.registerCommand({
         name: cmdName,
         description: "Ưu tiên hậu kỳ video tự quay Studio Pro hoặc tạo người dẫn AI khẩu hình (1080×1920)",
         channels: ["telegram"],
         requireAuth: true,
-        requiredScopes: ["operator.admin"],
-        exposeSenderIsOwner: true,
         acceptsArgs: true,
         async handler(ctx) {
-          const sender = owner(ctx, ctx.config, accountId);
-          if (!sender || ctx.isAuthorizedSender !== true || ctx.senderIsOwner === false) {
-            return { text: "Lệnh này dùng trong chat riêng của chủ bot Telegram." };
+          const cfg = ctx.config ?? currentConfig();
+          const effAcc = activeAccountId(cfg);
+          const sender = resolveAuthorizedTarget(ctx, null, cfg, effAcc, activeEntryConfig(cfg));
+          if (!sender || ctx.isAuthorizedSender === false) {
+            return { text: "Lệnh này chỉ dùng cho Chủ sở hữu hoặc thành viên trong Nhóm Telegram đã được cấp quyền." };
           }
-          return handleSlashCommand(sender, ctx.args ?? "", () => ctx.assertOwnerCurrent?.());
+          return handleSlashCommand(sender, ctx.args ?? "", () => {});
         },
       });
     }
 
     api.on("before_dispatch", async (event, ctx) => {
-      if (ctx.channelId !== "telegram" || ctx.accountId !== accountId || event.isGroup !== false || typeof event.content !== "string") return;
+      const cfgNow = currentConfig();
+      if (!cfgNow || ctx.channelId !== "telegram" || typeof event.content !== "string") return;
+      const effAcc = activeAccountId(cfgNow);
+      if (ctx.accountId && ctx.accountId !== effAcc) return;
       const currentOwner = () => {
         const config = currentConfig();
         if (!config) return;
-        const s = owner(ctx, config, accountId);
-        return ownerIds(config).includes(s) ? s : undefined;
+        const accId = activeAccountId(config);
+        const s = resolveAuthorizedTarget(ctx, event, config, accId, activeEntryConfig(config));
+        return s && ownerIds(config).includes(s) ? s : undefined;
       };
       const sender = currentOwner();
       if (!sender) return;
       const guard = () => {
-        if (currentOwner() !== sender) throw new Error("Lệnh này dùng trong chat riêng của chủ bot Telegram.");
+        if (currentOwner() !== sender) throw new Error("Không có quyền sử dụng Video Người Dẫn AI trong cuộc trò chuyện này.");
       };
 
       const k = key(sender);
@@ -1032,12 +1128,17 @@ export default {
               return { handled: true, text: reply.text };
             }
             case "create_new": {
-              const combinedRecent = unified.recentMessages
-                .slice(0, -1)
-                .map((m) => m.text)
-                .join(". ");
+              const canMergeRecent =
+                unified.activeApp === "mc-video" && unified.stage !== "done" && unified.stage !== "idle";
+              const combinedRecent = canMergeRecent
+                ? unified.recentMessages
+                    .slice(0, -1)
+                    .map((m) => m.text)
+                    .join(". ")
+                : "";
               const rawClean = stripReplyAndMediaTags(event.content);
               const fullBrief = decision.merged_topic || (combinedRecent ? `${combinedRecent}. ${rawClean}` : rawClean);
+              await rm(path.join(omDeliveryDir, `${k}.awaiting.json`), { force: true }).catch(() => {});
               const reply = await createStoryboardDraft(sender, fullBrief, guard);
               return { handled: true, text: reply.text };
             }

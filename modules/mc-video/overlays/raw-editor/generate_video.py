@@ -43,8 +43,20 @@ VOICE_GENDER = re.compile(r"\bgiong (?:(?:doc|noi|thuyet minh) )?(?:cua )?(nam|n
 PRESENTER_GENDER = re.compile(r"\b(?:nguoi dan|mc|nguoi thuyet minh)(?: chuong trinh)?(?: ao| ai)? (?:la )?(?:mot )?(nam|nu|nguoi dan ong|nguoi phu nu)\b")
 NEW_PRESENTER = re.compile(r"\b(?:tao|dung|doi sang) (?:mot )?(?:nguoi dan|mc)(?: ao| ai)? moi\b")
 FORCE_AI_PRESENTER = re.compile(
-    r"\b(?:thay\s+bang\s+(?:mc|nguoi\s+dan)\s+(?:ao|ai)|dung\s+(?:mc|nguoi\s+dan)\s+(?:ao|ai)\s+thay|"
-    r"tao\s+(?:mot\s+)?(?:nguoi\s+dan|mc)\s+(?:ao|ai)\s+moi|khong\s+giu\s+(?:nguoi\s+that|giong\s+goc))\b"
+    r"\b(?:(?:mc|nguoi\s+dan)\s+(?:ao|ai)|avatar(?:\s+ai)?|khau\s+hinh|nhep\s+moi|"
+    r"thay\s+bang\s+(?:mc|nguoi\s+dan)|dung\s+(?:mc|nguoi\s+dan)\s+(?:ao|ai)|"
+    r"tao\s+(?:mot\s+)?(?:nguoi\s+dan|mc)(?:\s+(?:ao|ai))?\s+moi|"
+    r"khong\s+(?:giu|dung|lay)\s+(?:nguoi\s+that|giong\s+goc)|"
+    r"viet\s+lai\s+(?:day\s+du\s+)?loi\s+thoai|soan\s+(?:va\s+gui\s+lai\s+)?loi\s+thoai)\b"
+)
+_BOT_RENDERED_MEDIA_RE = re.compile(
+    r"^(?:om-[a-z0-9_-]{4,}|MC-Video-[a-z0-9_-]{4,}|mc-video-[a-z0-9_-]{4,}|vf-[a-z0-9_-]{4,}|reel-[a-z0-9_-]{4,})"
+    r"(?:---[0-9a-f-]{20,})?\.(?:mp4|mov|m4v|webm|mkv|avi)$",
+    re.I,
+)
+_ASR_HALLUCINATION_RE = re.compile(
+    r"\b(?:hay\s+subscribe|dang\s+ky\s+kenh|khong\s+bo\s+lo\s+nhung\s+video|"
+    r"cam\s+on\s+cac\s+ban\s+da\s+(?:xem|theo\s+doi)|subtitles?\s+by|amara\.org)\b"
 )
 
 
@@ -53,24 +65,14 @@ def wants_ai_presenter_replacement(brief: str) -> bool:
 
 
 def discover_recent_telegram_videos(max_age_seconds: int = 2700) -> list[str]:
-    """Find self-recorded videos recently sent into Telegram."""
+    """Find UNCONSUMED self-recorded videos recently sent into Telegram (ignoring bot-rendered MP4s)."""
     now = time.time()
     found: dict[str, float] = {}
+    consumed_paths: set[str] = set()
+    latest_consumed_ts: float = 0.0
     video_exts = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
     bases = [Path.home() / "openclaw", Path.home() / ".openclaw", *sorted(Path.home().glob(".openclaw-member-*"))]
     for base in bases:
-        inbound = base / "media" / "inbound"
-        if inbound.is_dir():
-            for f in inbound.iterdir():
-                try:
-                    if f.is_file() and f.suffix.lower() in video_exts:
-                        st = f.stat()
-                        fresh_ts = max(st.st_mtime, getattr(st, "st_ctime", 0.0))
-                        if st.st_size >= 8192 and (now - fresh_ts) <= max_age_seconds:
-                            rp = str(f.resolve())
-                            found[rp] = max(found.get(rp, 0.0), fresh_ts)
-                except OSError:
-                    continue
         unified_f = base / "unified-app-context.json"
         if unified_f.is_file():
             try:
@@ -78,32 +80,41 @@ def discover_recent_telegram_videos(max_age_seconds: int = 2700) -> list[str]:
                 for sess in (u_doc.get("sessions") or {}).values():
                     if not isinstance(sess, dict):
                         continue
+                    last_cons_ms = float(sess.get("lastMediaConsumedAt") or 0)
+                    if last_cons_ms > 0:
+                        latest_consumed_ts = max(latest_consumed_ts, last_cons_ms / 1000.0)
                     for item in (sess.get("clips") or []):
                         p_str = item.get("path") if isinstance(item, dict) else str(item or "")
+                        if not p_str:
+                            continue
+                        cand = Path(p_str).expanduser()
+                        if _BOT_RENDERED_MEDIA_RE.match(cand.name):
+                            continue
+                        is_cons = bool(item.get("consumed")) if isinstance(item, dict) else False
+                        if is_cons and cand.exists():
+                            consumed_paths.add(str(cand.resolve()))
+                            continue
                         exp_ms = float(item.get("expires") or 0) if isinstance(item, dict) else (now + 600) * 1000
-                        if p_str and exp_ms > now * 1000:
-                            cand = Path(p_str).expanduser()
-                            if cand.is_file() and cand.suffix.lower() in video_exts and cand.stat().st_size >= 8192:
-                                rp = str(cand.resolve())
-                                found[rp] = max(found.get(rp, 0.0), cand.stat().st_mtime)
+                        if exp_ms > now * 1000 and cand.is_file() and cand.suffix.lower() in video_exts and cand.stat().st_size >= 8192:
+                            rp = str(cand.resolve())
+                            found[rp] = max(found.get(rp, 0.0), cand.stat().st_mtime)
             except Exception:
                 pass
-        for sub in ("phongbanai-video", "openmontage-video"):
-            ctx_dir = base / sub
-            if not ctx_dir.is_dir():
-                continue
-            for ctx_f in ctx_dir.glob("*.context.json"):
+        inbound = base / "media" / "inbound"
+        if inbound.is_dir():
+            for f in inbound.iterdir():
                 try:
-                    data = json.loads(ctx_f.read_text(encoding="utf-8-sig"))
-                    for item in (data.get("clips") or data.get("videos") or []):
-                        p_str = item.get("path") if isinstance(item, dict) else str(item or "")
-                        exp_ms = float(item.get("expires") or 0) if isinstance(item, dict) else (now + 600) * 1000
-                        if p_str and exp_ms > now * 1000:
-                            cand = Path(p_str).expanduser()
-                            if cand.is_file() and cand.suffix.lower() in video_exts and cand.stat().st_size >= 8192:
-                                rp = str(cand.resolve())
-                                found[rp] = max(found.get(rp, 0.0), cand.stat().st_mtime)
-                except Exception:
+                    if f.is_file() and f.suffix.lower() in video_exts and not _BOT_RENDERED_MEDIA_RE.match(f.name):
+                        rp = str(f.resolve())
+                        if rp in consumed_paths:
+                            continue
+                        st = f.stat()
+                        fresh_ts = max(st.st_mtime, getattr(st, "st_ctime", 0.0))
+                        if fresh_ts <= latest_consumed_ts:
+                            continue
+                        if st.st_size >= 8192 and (now - fresh_ts) <= max_age_seconds:
+                            found[rp] = max(found.get(rp, 0.0), fresh_ts)
+                except OSError:
                     continue
     return [p for p, _ in sorted(found.items(), key=lambda kv: kv[1])]
 GENDERS = {"nam": "male", "nu": "female", "nguoi dan ong": "male", "nguoi phu nu": "female"}
@@ -710,9 +721,14 @@ def prepare_storyboard(destination, key, brief, seconds, *, source_clips=None):
             words = []
             if p["source"].get("hasAudio", True):
                 try:
-                    words = edit.words_from_video(stage, "vi", initial_prompt=brief).get("words") or []
-                    if words and key:
-                        words = _proofread_asr_words_with_codex(key, words, brief)
+                    raw_asr = edit.words_from_video(stage, "vi", initial_prompt=brief).get("words") or []
+                    joined_raw = plain(" ".join(str(w.get("word") or "") for w in raw_asr))
+                    if raw_asr and len(raw_asr) <= 14 and _ASR_HALLUCINATION_RE.search(joined_raw):
+                        words = []
+                    else:
+                        words = raw_asr
+                        if words and key:
+                            words = _proofread_asr_words_with_codex(key, words, brief)
                 except Exception:
                     words = []
             if len(words) >= 4:

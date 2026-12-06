@@ -119,6 +119,16 @@ export function hasMediaDownloadFailure(rawText) {
   return Boolean(parseMediaDownloadFailure(rawText));
 }
 
+export const BOT_RENDERED_MEDIA_RE =
+  /^(?:om-[a-z0-9_-]{4,}|MC-Video-[a-z0-9_-]{4,}|mc-video-[a-z0-9_-]{4,}|vf-[a-z0-9_-]{4,}|reel-[a-z0-9_-]{4,})(?:---[0-9a-f-]{20,})?\.(?:mp4|mov|m4v|webm|mkv|avi)$/i;
+
+export function isBotRenderedMediaPath(rawPath) {
+  const s = String(rawPath ?? "").trim();
+  if (!s) return false;
+  const base = path.basename(s.replace(/\\/g, "/"));
+  return BOT_RENDERED_MEDIA_RE.test(base);
+}
+
 export function resolveMediaPath(stateRoot, rawPath) {
   const s = String(rawPath ?? "").trim();
   if (!s) return "";
@@ -232,7 +242,9 @@ function normalizeTurnMessageId(messageId) {
 
 export function noteInstantTurnMedia(stateRoot, accountId, sender, messageId, { images = [], clips = [] } = {}) {
   const resolvedImages = images.map((p) => resolveMediaPath(stateRoot, p)).filter(Boolean);
-  const resolvedClips = clips.map((p) => resolveMediaPath(stateRoot, p)).filter(Boolean);
+  const resolvedClips = clips
+    .map((p) => resolveMediaPath(stateRoot, p))
+    .filter((p) => p && !isBotRenderedMediaPath(p));
   if (!resolvedImages.length && !resolvedClips.length) return;
   const store = getTurnMediaStore();
   const now = Date.now();
@@ -338,8 +350,12 @@ export function readUnifiedSession(stateRoot, accountId, sender) {
     const sess = pruneSession(doc?.sessions?.[key], Date.now(), stateRoot);
     // Hydrate from legacy pending-video-approval.json if written by Python CLI (e.g. Video Ngắn AI make_reel.py)
     const legacy = await readJsonSafe(legacyPendingPath(stateRoot));
+    const legacySenderMatch = !legacy?.sender || String(legacy.sender) === String(sender);
+    const legacyAccountMatch = !legacy?.accountId || legacy.accountId === (accountId || "emtroly");
     if (
       legacy?.app &&
+      legacySenderMatch &&
+      legacyAccountMatch &&
       Date.now() - Number(legacy.updatedAt || 0) < SESSION_TTL_MS &&
       Number(legacy.updatedAt || 0) > Number(sess.updatedAt || 0)
     ) {
@@ -369,6 +385,7 @@ export function updateUnifiedSession(stateRoot, accountId, sender, updater) {
     if (merged.stage === "awaiting_approval" && merged.activeApp) {
       await writeJsonAtomic(legacyPendingPath(stateRoot), {
         app: merged.activeApp,
+        accountId: accountId || "emtroly",
         sender: String(sender),
         jobId: merged.jobId || merged.storyboardId || "",
         topic: merged.topic || "",
@@ -376,7 +393,11 @@ export function updateUnifiedSession(stateRoot, accountId, sender, updater) {
       }).catch(() => {});
     } else if (merged.stage !== "awaiting_approval") {
       const leg = await readJsonSafe(legacyPendingPath(stateRoot));
-      if (leg && (!merged.activeApp || leg.app === merged.activeApp)) {
+      if (
+        leg &&
+        (!leg.sender || String(leg.sender) === String(sender)) &&
+        (!leg.accountId || leg.accountId === (accountId || "emtroly"))
+      ) {
         await rm(legacyPendingPath(stateRoot), { force: true }).catch(() => {});
       }
     }
@@ -388,7 +409,9 @@ export function recordInboundTurn(stateRoot, accountId, sender, { text = "", ima
   const cleanText = stripReplyAndMediaTags(text);
   const normText = plainVi(cleanText);
   const resolvedImages = images.map((p) => resolveMediaPath(stateRoot, p)).filter(Boolean);
-  const resolvedClips = clips.map((p) => resolveMediaPath(stateRoot, p)).filter(Boolean);
+  const resolvedClips = clips
+    .map((p) => resolveMediaPath(stateRoot, p))
+    .filter((p) => p && !isBotRenderedMediaPath(p));
   return updateUnifiedSession(stateRoot, accountId, sender, (cur, now) => {
     // Multi-video batch isolation:
     // - Clips/images already consumed by a previous draft or render (`consumed: true`) are AUTOMATICALLY replaced
@@ -592,6 +615,27 @@ function inferTargetAppFromText(norm, fallbackApp = null) {
   return fallbackApp;
 }
 
+function stripLeadingExplicitAppPrefix(cleanText) {
+  let s = String(cleanText ?? "").trim();
+  // Strip optional leading cancel-previous-app clause ("Thôi đừng làm MC nữa, ")
+  s = s.replace(
+    /^(?:thoi\s+)?(?:dung|khong)\s+(?:lam|dung|tao)\s+(?:ung\s+dung\s+)?(?:video\s+nguoi\s+dan(?:\s+ai)?|mc[\s-]*video|video\s+mc|mc|video\s+do\s+hoa(?:\s+studio)?|vdh|videodohoa|video\s+ngan(?:\s+ai)?|vdn|videongan)(?:\s+nua)?[,\s.;-]*/i,
+    ""
+  );
+  // Strip explicit switch/use app prefix ("chuyển qua làm Video Đồ Họa", "dùng video mc...")
+  s = s.replace(
+    /^(?:(?:em\s+oi|anh\s+muon|cho\s+anh|giup\s+anh|bay\s+gio|gio|tiep\s+theo)[,\s]+)*(?:hay\s+)?(?:dung|su\s+dung|chuyen\s+(?:sang|qua)(?:\s+lam|\s+dung|\s+tao)?|doi\s+(?:sang|qua)(?:\s+lam|\s+dung|\s+tao)?|lam\s+bang|tao\s+bang)\s+(?:ung\s+dung\s+)?(?:video\s+nguoi\s+dan(?:\s+ai)?|mc[\s-]*video|video\s+mc|nguoi\s+dan(?:\s+ai|\s+ao)?|mc(?:\s+ao|\s+ai)?|video\s+do\s+hoa(?:\s+studio)?|open\s*montage|vdh|videodohoa|video\s+ngan(?:\s+ai)?|xuong\s+video(?:\s+ai)?|vdn|videongan)[\s:,\-]*/i,
+    ""
+  );
+  // Strip trailing pure filler particles if nothing substantive remains ("đi em", "nhé", "giúp anh")
+  const checkFiller = plainVi(s).replace(
+    /^(?:di(?:\s+em)?|em\s+nhe|nhe|nha|giup\s+anh|cho\s+anh|luon(?:\s+di)?(?:\s+em)?)[!.?\s]*$/i,
+    ""
+  );
+  if (!checkFiller.trim()) return "";
+  return s.trim();
+}
+
 export function heuristicFallbackClassify(cleanText, unifiedSession) {
   const norm = plainVi(cleanText);
   const activeApp = unifiedSession?.activeApp || null;
@@ -602,14 +646,24 @@ export function heuristicFallbackClassify(cleanText, unifiedSession) {
     return { intent: "clear_attachments", target_app: activeApp || explicitApp };
   }
 
+  // If user explicitly names a DIFFERENT video app than activeApp:
+  if (explicitApp && activeApp && explicitApp !== activeApp && !norm.endsWith("?")) {
+    const strippedTopic = stripLeadingExplicitAppPrefix(cleanText);
+    const asksCarryCurrentDraft =
+      stage === "awaiting_approval" &&
+      /\b(?:kich\s+ban\s+nay|chu\s+de\s+nay|noi\s+dung\s+nay|ban\s+nhap\s+nay)\b/.test(norm);
+    const mergedTopic =
+      asksCarryCurrentDraft || strippedTopic.length < 8
+        ? (stage === "awaiting_approval" ? unifiedSession?.topic : "") || cleanText
+        : strippedTopic;
+    return {
+      intent: "switch_app",
+      target_app: explicitApp,
+      merged_topic: mergedTopic,
+    };
+  }
+
   if (stage === "awaiting_approval" && activeApp) {
-    if (explicitApp && explicitApp !== activeApp && /\b(?:doi|chuyen|lam\s+bang|dung|sang|qua)\b/.test(norm)) {
-      return {
-        intent: "switch_app",
-        target_app: explicitApp,
-        merged_topic: unifiedSession.topic || cleanText,
-      };
-    }
     if (/\b(?:huy|thoi\s+khong\s+lam|dung\s+lam\s+nua|bo\s+kich\s+ban)\b/.test(norm)) {
       return {
         intent: "cancel",
@@ -659,7 +713,6 @@ export function heuristicFallbackClassify(cleanText, unifiedSession) {
   ) {
     return { intent: "resend_video", target_app: activeApp };
   }
-  const hasClips = (unifiedSession?.clips?.length || 0) > 0;
   if (activeApp && /\b(?:lam\s+lai|dung\s+lai|xuat\s+lai|render\s+lai)\b/.test(norm)) {
     return {
       intent: "create_new",
@@ -667,7 +720,8 @@ export function heuristicFallbackClassify(cleanText, unifiedSession) {
       merged_topic: unifiedSession?.topic || cleanText,
     };
   }
-  const defaultCreateApp = explicitApp || (hasClips ? "openmontage-video" : activeApp === "openmontage-video" ? "openmontage-video" : null);
+  const defaultCreateApp =
+    explicitApp || (hasUnconsumedClips ? "openmontage-video" : activeApp === "openmontage-video" ? "openmontage-video" : null);
   if (defaultCreateApp && VIDEO_DOMAIN_HINT_RE.test(norm) && !norm.endsWith("?")) {
     return { intent: "create_new", target_app: defaultCreateApp, merged_topic: cleanText };
   }
@@ -721,6 +775,36 @@ export async function classifyContextualIntent({
       target_app: unifiedSession.handoff.targetApp,
       merged_topic: unifiedSession.handoff.prompt || unifiedSession.topic || clean,
       from_handoff: true,
+    };
+  }
+
+  // Deterministic explicit video-app creation/switch guard (0ms, zero old-topic pollution):
+  // e.g. after creating Video Đồ Họa, user says "dùng video mc tạo video 15s hướng dẫn chăm sóc vợ bầu" or "Thôi đừng làm MC nữa, chuyển qua làm Video Đồ Họa đi em"
+  const explicitApp = !norm.endsWith("?") ? inferTargetAppFromText(norm, null) : null;
+  const hasExplicitCreateOrSwitchVerb =
+    /\b(?:tao|lam|dung|quay|xuat|soan|viet|chuyen\s+(?:sang|qua)|doi\s+(?:sang|qua)|su\s+dung)\b/.test(norm);
+  if (explicitApp && hasExplicitCreateOrSwitchVerb && explicitApp !== unifiedSession?.activeApp) {
+    const strippedNewTopic = stripLeadingExplicitAppPrefix(clean);
+    if (unifiedSession?.activeApp) {
+      const asksCarryDraft =
+        unifiedSession?.stage === "awaiting_approval" &&
+        /\b(?:kich\s+ban\s+nay|chu\s+de\s+nay|noi\s+dung\s+nay|ban\s+nhap\s+nay)\b/.test(norm);
+      const mergedSwitchTopic =
+        asksCarryDraft || strippedNewTopic.length < 8
+          ? (unifiedSession?.stage === "awaiting_approval" ? unifiedSession?.topic : "") || clean
+          : strippedNewTopic;
+      return {
+        intent: "switch_app",
+        target_app: explicitApp,
+        merged_topic: mergedSwitchTopic,
+        source: "fast_explicit_switch",
+      };
+    }
+    return {
+      intent: "create_new",
+      target_app: explicitApp,
+      merged_topic: strippedNewTopic.length >= 6 ? strippedNewTopic : clean,
+      source: "fast_explicit_app",
     };
   }
 
@@ -782,20 +866,22 @@ export async function classifyContextualIntent({
       "Chỉ trả về JSON:\n" +
       '{"intent":"...","target_app":"openmontage-video|mc-video|video-factory-ai|other","edit_instructions":"","merged_topic":"","reply_text":""}';
 
-    const stagedClipNames = (unifiedSession?.clips || [])
+    const unconsumedClips = (unifiedSession?.clips || []).filter((c) => !c?.consumed);
+    const stagedClipNames = unconsumedClips
       .map((c) => path.basename(String(c?.path || "")).replace(/---[0-9a-f-]{20,}(?=\.[^.]+$)/i, ""))
       .filter(Boolean);
-    const unconsumedClipCount = (unifiedSession?.clips || []).filter((c) => !c?.consumed).length;
+    const unconsumedClipCount = unconsumedClips.length;
+    const isFinishedStage = unifiedSession?.stage === "done" || unifiedSession?.stage === "idle";
 
     const userContextPayload =
       `[TRẠNG THÁI HIỆN TẠI]\n` +
       `- activeApp: ${unifiedSession?.activeApp || "none"}\n` +
       `- stage: ${unifiedSession?.stage || "idle"}\n` +
-      `- topic hiện tại: ${unifiedSession?.topic || "(trống)"}\n` +
-      `- tóm tắt kịch bản nháp: ${(unifiedSession?.draftSummary || "(trống)").slice(0, 600)}\n` +
-      `- số ảnh vừa đính kèm: ${unifiedSession?.images?.length || 0}\n` +
-      `- số video clip vừa đính kèm: ${unifiedSession?.clips?.length || 0} (mới chưa dựng: ${unconsumedClipCount}; tên file: ${stagedClipNames.join(", ") || "không có"})\n` +
-      `- các tin nhắn gần đây:\n${recentTextSummary || "(không có)"}\n\n` +
+      `- topic hiện tại: ${isFinishedStage ? "(phiên trước đã hoàn tất)" : unifiedSession?.topic || "(trống)"}\n` +
+      `- tóm tắt kịch bản nháp: ${isFinishedStage ? "(phiên trước đã hoàn tất)" : (unifiedSession?.draftSummary || "(trống)").slice(0, 600)}\n` +
+      `- số ảnh mới chưa dựng: ${(unifiedSession?.images || []).filter((i) => !i?.consumed).length}\n` +
+      `- số video clip vừa đính kèm: ${unconsumedClipCount} (tên file mới: ${stagedClipNames.join(", ") || "không có"})\n` +
+      `- các tin nhắn gần đây:\n${isFinishedStage ? "(không có)" : recentTextSummary || "(không có)"}\n\n` +
       `[TIN NHẮN MỚI CỦA NGƯỜI DÙNG]\n"${clean}"`;
 
     const fetchFn = globalThis.__EMTROLY_AI_FETCH || globalThis.fetch;
@@ -841,13 +927,23 @@ export async function classifyContextualIntent({
             }
             // video-factory-ai only generates static AI images and cannot use user-uploaded .mp4/.mov clips.
             // When user attached real video clips and didn't explicitly ask for video-factory-ai or mc-video, route to openmontage-video!
-            if (
-              (unifiedSession?.clips?.length || 0) > 0 &&
-              (parsed.intent === "create_new" || parsed.intent === "switch_app") &&
-              parsed.target_app === "video-factory-ai" &&
-              !inferTargetAppFromText(norm, null)
-            ) {
-              parsed.target_app = "openmontage-video";
+            if (unconsumedClipCount > 0 && !inferTargetAppFromText(norm, null) && unifiedSession?.activeApp !== "mc-video") {
+              if (
+                (parsed.intent === "create_new" || parsed.intent === "switch_app") &&
+                parsed.target_app === "video-factory-ai"
+              ) {
+                parsed.target_app = "openmontage-video";
+              } else if (
+                parsed.intent === "general_chat" &&
+                !norm.endsWith("?") &&
+                /\b(?:tao|lam|dung|ghep|edit|chinh\s+sua|hau\s+ky)\s+(?:cho\s+anh\s+|giup\s+anh\s+|mot\s+|1\s+|\d+\s+)?(?:video|clip)\b/.test(
+                  norm
+                )
+              ) {
+                parsed.intent = "create_new";
+                parsed.target_app = "openmontage-video";
+                parsed.merged_topic = parsed.merged_topic || clean;
+              }
             }
             return { ...parsed, source: "ai" };
           }

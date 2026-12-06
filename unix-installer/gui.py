@@ -1879,8 +1879,166 @@ def main():
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def invoke_store_app(app_item, installed, force_reinstall=False):
+    def open_video_app_telegram_dialog(app_item, installed, force_reinstall=False):
+        app_id_val = str(app_item.get("id") or "")
+        app_title = app_item.get("name", "Ứng dụng Video")
+        rel_script = (app_item.get("unix_script") or app_item.get("install_script") or "").strip().replace("\\", "/")
+        script_path = source / rel_script if rel_script else None
+        if not (script_path and script_path.is_file()):
+            messagebox.showerror("Không tìm thấy module", f"Không tìm thấy tệp khởi chạy: {rel_script}")
+            return
+
+        inst_root = store_env._find_existing_instance_root(Path.home(), preferred_member=_current_store_member())
+        tg_rel = "phongbanai-video/telegram.json" if app_id_val == "mc-video" else "openmontage-video/telegram.json"
+        saved_tg = {}
+        if inst_root and (inst_root / tg_rel).is_file():
+            try:
+                saved_tg = json.loads((inst_root / tg_rel).read_text(encoding="utf-8-sig"))
+            except Exception:
+                saved_tg = {}
+
+        dlg = tk.Toplevel(window)
+        dlg.title(f"Cấu hình Telegram · {app_title}")
+        dlg.configure(bg="#FFFFFF")
+        dlg.transient(window)
+        dlg.grab_set()
+        dlg.geometry("620x420")
+
+        mode_var = tk.StringVar(value=str(saved_tg.get("mode") or "existing_bot"))
+        tok_var = tk.StringVar(value="")
+        inherit_ids = bool(saved_tg.get("inherit_emtroly_ids", True))
+        init_owners = "" if inherit_ids else ",".join(saved_tg.get("custom_owner_ids") or saved_tg.get("owner_ids") or [])
+        init_groups = "" if inherit_ids else ",".join(saved_tg.get("custom_group_ids") or saved_tg.get("group_ids") or [])
+        owner_var = tk.StringVar(value=init_owners)
+        group_var = tk.StringVar(value=init_groups)
+
+        frm = ttk.Frame(dlg, padding=18)
+        frm.pack(fill="both", expand=True)
+        frm.columnconfigure(0, weight=1)
+
+        ttk.Label(frm, text=f"{'Cấu hình' if installed and not force_reinstall else 'Cài đặt'} {app_title}", font=font_bold).grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            frm,
+            text="Đặt Bot Telegram riêng, Owner ID riêng hoặc Group ID riêng (thành viên trong Group toàn quyền). Nếu để trống sẽ mặc định dùng của Em Trợ Lý.",
+            style="Hint.TLabel",
+            wraplength=570,
+        ).grid(row=1, column=0, sticky="w", pady=(2, 12))
+
+        m_frame = ttk.Frame(frm)
+        m_frame.grid(row=2, column=0, sticky="w", pady=(0, 8))
+        ttk.Radiobutton(m_frame, text="Mặc định dùng Bot Em Trợ Lý", variable=mode_var, value="existing_bot").pack(side="left", padx=(0, 14))
+        ttk.Radiobutton(m_frame, text="Dùng Bot Telegram riêng", variable=mode_var, value="separate_bot").pack(side="left")
+
+        ttk.Label(frm, text="Telegram Bot Token riêng (bỏ trống sẽ mặc định dùng Bot Em Trợ Lý):").grid(row=3, column=0, sticky="w")
+        ttk.Entry(frm, textvariable=tok_var, show="*").grid(row=4, column=0, sticky="ew", pady=(2, 8))
+
+        ttk.Label(frm, text="Telegram Owner ID riêng (tùy chọn — cách nhau dấu phẩy; bỏ trống dùng của Em Trợ Lý):").grid(row=5, column=0, sticky="w")
+        ttk.Entry(frm, textvariable=owner_var).grid(row=6, column=0, sticky="ew", pady=(2, 8))
+
+        ttk.Label(frm, text="Telegram Group ID riêng (tùy chọn, VD -1001234567890 — thành viên trong nhóm toàn quyền):").grid(row=7, column=0, sticky="w")
+        ttk.Entry(frm, textvariable=group_var).grid(row=8, column=0, sticky="ew", pady=(2, 14))
+
+        btn_row = ttk.Frame(frm)
+        btn_row.grid(row=9, column=0, sticky="e")
+
+        def _submit():
+            raw_owners = [x.strip() for x in owner_var.get().replace(";", ",").split(",") if x.strip()]
+            raw_groups = [x.strip() for x in group_var.get().replace(";", ",").split(",") if x.strip()]
+            if any(not x.isdigit() or x.startswith("0") for x in raw_owners):
+                messagebox.showerror("Owner ID không hợp lệ", "Telegram Owner ID phải là số nguyên dương.", parent=dlg)
+                return
+            if any(not (x.startswith("-") and x[1:].isdigit() and not x.startswith("-0")) for x in raw_groups):
+                messagebox.showerror("Group ID không hợp lệ", "Telegram Group ID phải bắt đầu bằng dấu trừ, ví dụ -1001234567890.", parent=dlg)
+                return
+
+            import tempfile as _tf
+            cfg_payload = {
+                "mode": mode_var.get(),
+                "bot_token": tok_var.get().strip(),
+                "owner_ids": ",".join(raw_owners),
+                "group_ids": ",".join(raw_groups),
+            }
+            fd, tmp_cfg = _tf.mkstemp(prefix="emtroly-vid-tg-", suffix=".json")
+            os.close(fd)
+            Path(tmp_cfg).write_text(json.dumps(cfg_payload, ensure_ascii=False), encoding="utf-8")
+            try:
+                os.chmod(tmp_cfg, 0o600)
+            except OSError:
+                pass
+            dlg.destroy()
+
+            extra_args = ["--no-open", "--telegram-config", tmp_cfg]
+            if installed and force_reinstall:
+                extra_args.append("--update")
+            elif installed:
+                extra_args.append("--configure-only")
+
+            env_copy = _build_unix_store_env(str(script_path.parent))
+            env_copy["EMTROLY_CALLER_SENDS_TG_NOTICE"] = "1"
+            py_prefix = _resolve_unix_store_python()
+            if py_prefix == [sys.executable] and getattr(sys, "frozen", False):
+                command = python_exec.command(script_path, *extra_args)
+            else:
+                command = [*py_prefix, str(script_path), *extra_args]
+            member_snap = _current_store_member()
+
+            def _bg():
+                try:
+                    proc = subprocess.run(
+                        command,
+                        cwd=str(script_path.parent.parent),
+                        env=env_copy,
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=3600,
+                    )
+                    ok = proc.returncode == 0
+                    detail = (proc.stderr or proc.stdout or "").strip()[-700:]
+                except Exception as exc:
+                    ok = False
+                    detail = str(exc)
+                finally:
+                    Path(tmp_cfg).unlink(missing_ok=True)
+                if ok:
+                    try:
+                        telegram.send_owner_install_notice(
+                            target_type="app",
+                            app_id=app_id_val,
+                            app_name=app_title,
+                            is_update=bool(installed),
+                            preferred_member=member_snap,
+                        )
+                    except Exception:
+                        pass
+
+                def _done():
+                    refresh_store_view()
+                    if ok:
+                        messagebox.showinfo(f"{app_title} · Hoàn tất", f"✓ Đã lưu cấu hình Telegram & cập nhật {app_title}!")
+                    else:
+                        messagebox.showerror(f"Lỗi {app_title}", f"Không thể hoàn tất {app_title}:\n\n{detail}")
+
+                window.after(0, _done)
+
+            threading.Thread(target=_bg, daemon=True).start()
+            messagebox.showinfo(app_title, f"Đang áp dụng cấu hình cho {app_title} ở chế độ nền...")
+
+        ttk.Button(btn_row, text="Đóng", style="Secondary.TButton", command=dlg.destroy).pack(side="right", padx=(6, 0))
+        ttk.Button(
+            btn_row,
+            text="Lưu cấu hình & cập nhật" if installed else f"Cài {app_title}",
+            style="Primary.TButton",
+            command=_submit,
+        ).pack(side="right")
+
+    def invoke_store_app(app_item, installed, force_reinstall=False, configure_telegram=False):
         act_type = (app_item.get("action_type") or "coming_soon").strip().lower()
+        if app_item.get("id") in ("mc-video", "openmontage-video") and (configure_telegram or not installed or force_reinstall):
+            open_video_app_telegram_dialog(app_item, installed, force_reinstall=force_reinstall)
+            return
         if act_type == "skill-pack":
             pack_id = (app_item.get("skill_pack_id") or app_item.get("id") or "").strip()
             if installed and not force_reinstall:
@@ -1937,7 +2095,7 @@ def main():
                 env_copy = _build_unix_store_env(str(script_path.parent))
                 supports_gh_update = app_item.get("id") in ("mc-video", "openmontage-video", "social-auto-publisher") or bool(app_item.get("update_source_repo"))
                 extra_args: list[str] = []
-                is_open_only = installed and not force_reinstall and app_item.get("id") == "openmontage-video"
+                is_open_only = installed and not force_reinstall and app_item.get("id") in ("openmontage-video", "mc-video")
                 if installed and force_reinstall and supports_gh_update:
                     extra_args.append("--update")
                 elif is_open_only:
@@ -2100,10 +2258,17 @@ def main():
             if installed:
                 ttk.Button(
                     act_wrap,
-                    text="Xem kỹ năng" if is_skill_item else "Mở",
+                    text="Xem kỹ năng" if is_skill_item else ("Cấu hình" if app_item.get("id") == "video-factory-ai" else "Mở"),
                     style="Secondary.TButton",
                     command=lambda item=app_item: invoke_store_app(item, True),
                 ).pack(side="left", padx=(0, 4))
+                if app_item.get("id") in ("mc-video", "openmontage-video"):
+                    ttk.Button(
+                        act_wrap,
+                        text="Cấu hình",
+                        style="Secondary.TButton",
+                        command=lambda item=app_item: invoke_store_app(item, True, configure_telegram=True),
+                    ).pack(side="left", padx=(0, 4))
                 ttk.Button(
                     act_wrap,
                     text="↻ Đồng bộ lại" if is_skill_item else ("Cập nhật từ GitHub" if (app_item.get("id") in ("mc-video", "openmontage-video") or app_item.get("update_source_repo")) else "Cập nhật"),

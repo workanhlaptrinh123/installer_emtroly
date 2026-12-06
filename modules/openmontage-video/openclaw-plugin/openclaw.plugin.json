@@ -1,7 +1,7 @@
 {
   "id": "openmontage-video",
   "name": "Video Đồ Họa Studio",
-  "description": "Tạo video đồ họa chuyển động đa cảnh Studio Pro & biên tập ghép nối video quay sẵn Full HD (mặc định giọng Piper Quang Huy) ngay trong Telegram.",
+  "description": "Tạo video đồ họa chuyển động đa cảnh Studio Pro & biên tập ghép nối video quay sẵn Full HD ngay trong Telegram cá nhân hoặc Nhóm.",
   "commandAliases": [
     {"name": "openmontage", "kind": "runtime-slash"},
     {"name": "videodohoa", "kind": "runtime-slash"},
@@ -17,7 +17,10 @@
     "additionalProperties": false,
     "properties": {
       "accountId": {"type": "string", "minLength": 1},
-      "openmontageDir": {"type": "string", "minLength": 1}
+      "openmontageDir": {"type": "string", "minLength": 1},
+      "ownerIds": {"type": "array", "items": {"type": "string"}},
+      "groupIds": {"type": "array", "items": {"type": "string"}},
+      "customAccess": {"type": "boolean"}
     }
   }
 }

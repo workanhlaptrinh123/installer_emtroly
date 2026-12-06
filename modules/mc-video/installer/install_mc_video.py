@@ -694,7 +694,49 @@ def sync_openclaw_skill(config_path: Path, version: str = "") -> None:
     print(f"Đã đồng bộ skill mc-video vào {ws_skill}", flush=True)
 
 
-def merge_plugin_config(config_path: Path, target: Path, lock: dict) -> None:
+def _load_video_telegram_access():
+    import importlib.util
+
+    mod_name = "_emtroly_video_telegram_access"
+    if mod_name in sys.modules:
+        return sys.modules[mod_name]
+    cand = module_root().parent / "video_telegram_access.py"
+    if cand.is_file():
+        spec = importlib.util.spec_from_file_location(mod_name, str(cand))
+        if spec and spec.loader:
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[mod_name] = mod
+            spec.loader.exec_module(mod)
+            return mod
+    return None
+
+
+def merge_plugin_config(config_path: Path, target: Path, lock: dict, tg_opts: dict | None = None) -> dict | None:
+    sync_openclaw_skill(config_path, str(lock.get("version") or ""))
+    vta = _load_video_telegram_access()
+    opts = tg_opts or {"explicit": False}
+    if vta is not None:
+        res = vta.apply_video_app_telegram_config(
+            state_dir=config_path.parent,
+            app_id="mc-video",
+            requested_mode=str(opts.get("mode") or ""),
+            bot_token=str(opts.get("bot_token") or ""),
+            owner_ids=opts.get("owner_ids"),
+            group_ids=opts.get("group_ids"),
+            api_key=str(opts.get("api_key") or ""),
+            plugin_dir=target / "openclaw-video",
+            plugin_extra_config={"rawEditorDir": (target / "raw-editor").resolve().as_posix()},
+            preserve_saved_when_unspecified=not bool(opts.get("explicit")),
+        )
+        print(
+            f"Đã đăng ký plugin MC Video (account={res['account_id']}, mode={res['mode']}), backup tại {res['backup_path']}",
+            flush=True,
+        )
+        if res.get("active_bot_token") and os.environ.get("MC_VIDEO_SKIP_DEPENDENCIES", "").strip() != "1":
+            vta.sync_telegram_menu_for_token(res["active_bot_token"])
+        _restart_openclaw_gateway_soft(config_path.parent)
+        return res
+
     original = json.loads(config_path.read_text(encoding="utf-8-sig"))
     if not isinstance(original, dict):
         raise RuntimeError("openclaw.json phải là JSON object.")
@@ -731,8 +773,8 @@ def merge_plugin_config(config_path: Path, target: Path, lock: dict) -> None:
     temporary.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     temporary.replace(config_path)
     print(f"Đã đăng ký plugin MC Video, backup tại {backup}", flush=True)
-    sync_openclaw_skill(config_path, str(lock.get("version") or ""))
     _restart_openclaw_gateway_soft(config_path.parent)
+    return None
 
 
 def _sync_telegram_app_shortcuts(oc_root: Path) -> None:
@@ -827,10 +869,54 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--open", action="store_true", default=True)
     parser.add_argument("--no-open", action="store_true")
+    parser.add_argument("--open-only", action="store_true", help="Mở nhanh trình dựng MC Video nếu đã cài")
+    parser.add_argument("--configure-only", action="store_true", help="Chỉ đồng bộ overlay & cập nhật cấu hình Bot/Owner/Group Telegram")
+    parser.add_argument("--reinstall", action="store_true", help="Cài đặt lại toàn bộ mã nguồn và gói phụ thuộc")
     parser.add_argument("--update", action="store_true", help="Tìm và cài release MC Video mới nhất từ GitHub")
+    parser.add_argument("--telegram-config", default="", help="Đường dẫn file JSON cấu hình Telegram riêng")
+    parser.add_argument("--telegram-mode", default="", help="separate_bot hoặc existing_bot")
+    parser.add_argument("--bot-token", default="", help="Telegram Bot Token riêng (tùy chọn)")
+    parser.add_argument("--owner-ids", default="", help="Danh sách Telegram Owner ID riêng (tùy chọn)")
+    parser.add_argument("--group-ids", default="", help="Danh sách Telegram Group ID riêng (tùy chọn)")
     args = parser.parse_args()
     lock = read_lock()
     target = app_root()
+    vta = _load_video_telegram_access()
+    tg_opts = (
+        vta.load_cli_telegram_options(
+            args.telegram_config,
+            telegram_mode=args.telegram_mode,
+            bot_token=args.bot_token,
+            owner_ids=args.owner_ids,
+            group_ids=args.group_ids,
+        )
+        if vta is not None
+        else {"explicit": False}
+    )
+
+    already_ready = (target / "raw-editor" / "server.py").is_file() and _is_ditto_ready_on_target(target)
+    if args.open_only and already_ready:
+        apply_module_overlays(target, str(lock.get("version") or ""), prefer_remote=False)
+        start_editor(target / "raw-editor")
+        return 0
+
+    if (args.configure_only or (not args.update and not args.reinstall and bool(tg_opts.get("explicit")))) and already_ready:
+        apply_module_overlays(target, str(lock.get("version") or ""), prefer_remote=False)
+        oc_cfg_path = find_openclaw_config_optional()
+        tg_res = None
+        if oc_cfg_path:
+            tg_res = merge_plugin_config(oc_cfg_path, target, lock, tg_opts=tg_opts)
+        _write_app_ditto_ready_marker(target)
+        print(f"Đã cập nhật cấu hình Telegram cho MC Video tại {target}", flush=True)
+        if (
+            os.environ.get("EMTROLY_CALLER_SENDS_TG_NOTICE", "").strip() != "1"
+            and os.environ.get("EMTROLY_DISABLE_TELEGRAM_NOTICE", "").strip() != "1"
+        ):
+            _notify_telegram_owners_direct(is_update=True, tg_res=tg_res)
+        if args.open and not args.no_open and not args.configure_only:
+            start_editor(target / "raw-editor")
+        return 0
+
     if (
         os.environ.get("MC_VIDEO_SKIP_DISK_CHECK", "").strip() != "1"
         and os.environ.get("MC_VIDEO_SKIP_DEPENDENCIES", "").strip() != "1"
@@ -860,6 +946,10 @@ def main() -> int:
             except (OSError, ValueError):
                 current = {}
         if _version_key(latest["version"]) <= _version_key(str(current.get("version") or "")) and _is_ditto_ready_on_target(target):
+            apply_module_overlays(target, str(current.get("version") or latest["version"]), prefer_remote=False)
+            oc_cfg_path = find_openclaw_config_optional()
+            if oc_cfg_path:
+                merge_plugin_config(oc_cfg_path, target, lock, tg_opts=tg_opts)
             print(f"MC Video & bộ khẩu hình Ditto đang ở bản mới nhất {current.get('version') or latest['version']}.", flush=True)
             return 0
         if _version_key(latest["version"]) > _version_key(str(current.get("version") or "")):
@@ -879,8 +969,9 @@ def main() -> int:
     raw_editor = target / "raw-editor"
     install_dependencies(raw_editor)
     oc_cfg_path = find_openclaw_config_optional()
+    tg_res = None
     if oc_cfg_path:
-        merge_plugin_config(oc_cfg_path, target, lock)
+        tg_res = merge_plugin_config(oc_cfg_path, target, lock, tg_opts=tg_opts)
     else:
         print(
             "[Lưu ý] Chưa tìm thấy openclaw.json trên máy — đã cài xong MC Video độc lập; "
@@ -907,53 +998,57 @@ def main() -> int:
         os.environ.get("EMTROLY_CALLER_SENDS_TG_NOTICE", "").strip() != "1"
         and os.environ.get("EMTROLY_DISABLE_TELEGRAM_NOTICE", "").strip() != "1"
     ):
-        _notify_telegram_owners_direct(is_update=bool(args.update))
+        _notify_telegram_owners_direct(is_update=bool(args.update), tg_res=tg_res)
     if args.open and not args.no_open:
         start_editor(raw_editor)
     return 0
 
 
-def _notify_telegram_owners_direct(*, is_update: bool = False) -> None:
-    cfg_path = find_openclaw_config_optional()
-    if not cfg_path or not cfg_path.is_file():
-        return
-    oc_root = cfg_path.parent
-    token = ""
-    tf = oc_root / "telegram.token"
-    if tf.is_file():
+def _notify_telegram_owners_direct(*, is_update: bool = False, tg_res: dict | None = None) -> None:
+    token = str((tg_res or {}).get("active_bot_token") or "").strip()
+    owners: list[str] = list((tg_res or {}).get("owner_ids") or [])
+    groups: list[str] = list((tg_res or {}).get("group_ids") or [])
+    if not token or (not owners and not groups):
+        cfg_path = find_openclaw_config_optional()
+        if not cfg_path or not cfg_path.is_file():
+            return
+        oc_root = cfg_path.parent
+        tf = oc_root / "telegram.token"
+        if not token and tf.is_file():
+            try:
+                raw = re.sub(r"\s+", "", tf.read_text(encoding="utf-8", errors="ignore").strip())
+                m = re.fullmatch(r"(?i)(?:bot)?([0-9]{5,}:[A-Za-z0-9_-]{20,})", raw)
+                if m:
+                    token = m.group(1)
+            except OSError:
+                pass
         try:
-            raw = re.sub(r"\s+", "", tf.read_text(encoding="utf-8", errors="ignore").strip())
-            m = re.fullmatch(r"(?i)(?:bot)?([0-9]{5,}:[A-Za-z0-9_-]{20,})", raw)
-            if m:
-                token = m.group(1)
-        except OSError:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+            if not owners:
+                for item in (cfg.get("commands") or {}).get("ownerAllowFrom") or []:
+                    m_o = re.fullmatch(r"(?i)telegram:([1-9][0-9]*)", str(item).strip())
+                    if m_o and m_o.group(1) not in owners:
+                        owners.append(m_o.group(1))
+            if not owners:
+                tg = (cfg.get("channels") or {}).get("telegram") or {}
+                for item in tg.get("allowFrom") or []:
+                    m_a = re.fullmatch(r"(?i)(?:telegram:)?([1-9][0-9]*)", str(item).strip())
+                    if m_a and m_a.group(1) not in owners:
+                        owners.append(m_a.group(1))
+        except (OSError, ValueError):
             pass
-    owners: list[str] = []
-    try:
-        cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
-        for item in (cfg.get("commands") or {}).get("ownerAllowFrom") or []:
-            m_o = re.fullmatch(r"(?i)telegram:([1-9][0-9]*)", str(item).strip())
-            if m_o and m_o.group(1) not in owners:
-                owners.append(m_o.group(1))
-        if not owners:
-            tg = (cfg.get("channels") or {}).get("telegram") or {}
-            for item in tg.get("allowFrom") or []:
-                m_a = re.fullmatch(r"(?i)(?:telegram:)?([1-9][0-9]*)", str(item).strip())
-                if m_a and m_a.group(1) not in owners:
-                    owners.append(m_a.group(1))
-    except (OSError, ValueError):
-        pass
-    if not token or not owners:
+    targets = list(dict.fromkeys([*owners, *groups]))
+    if not token or not targets:
         return
     verb = "cập nhật xong" if is_update else "cài xong"
     msg = (
         f'✅ Ứng dụng "Video Người Dẫn AI" trong Kho ứng dụng đã {verb}, xin mời sử dụng!\n\n'
-        "👉 Anh/chị có thể gửi video tự quay hoặc nhắn chủ đề để dựng video MC AI, phụ đề Karaoke & thẻ kính mờ ngay tại đây."
+        "👉 Anh/chị có thể gửi video tự quay hoặc nhắn mcvideo [chủ đề] để dựng video MC AI khẩu hình Ditto, phụ đề Karaoke & thẻ kính mờ ngay tại đây."
     )
     url = f"https://api.telegram.org/bot{token}/sendMessage"
-    for oid in owners:
+    for chat_id in targets:
         try:
-            body = json.dumps({"chat_id": oid, "text": msg, "disable_web_page_preview": True}).encode("utf-8")
+            body = json.dumps({"chat_id": chat_id, "text": msg, "disable_web_page_preview": True}).encode("utf-8")
             req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json; charset=utf-8"})
             with urllib.request.urlopen(req, timeout=12) as resp:
                 resp.read(65536)

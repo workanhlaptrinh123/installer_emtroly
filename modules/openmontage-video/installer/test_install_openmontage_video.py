@@ -1317,6 +1317,452 @@ console.log("ALL_E2E_PLUGIN_SCENARIOS_PASSED");
                 self.assertTrue((proj_pub / "user_broll_1.mp4").is_file())
                 shutil.rmtree(real_om / "projects/om-sim-precheck-mov", ignore_errors=True)
 
+    def test_per_video_app_telegram_bot_owner_group_config_and_emtroly_fallback(self):
+        sys.path.insert(0, str(ROOT / "modules"))
+        import video_telegram_access as vta
+
+        with tempfile.TemporaryDirectory(prefix="vta-cfg-") as td:
+            state_dir = Path(td) / "openclaw"
+            apps_dir = Path(td) / "apps"
+            state_dir.mkdir(parents=True)
+            (state_dir / "telegram.token").write_text("111111:EMTROLY_MAIN_BOT_TOKEN\n", encoding="utf-8")
+            (state_dir / "openclaw.json").write_text(
+                json.dumps(
+                    {
+                        "commands": {"ownerAllowFrom": ["telegram:6980864856"]},
+                        "agents": {
+                            "entries": {
+                                "main": {
+                                    "tools": {
+                                        "profile": "full",
+                                        "toolsBySender": {
+                                            "id:6980864856": {"allow": ["*"]},
+                                            "*": {"deny": ["exec", "process"]},
+                                        },
+                                    }
+                                }
+                            }
+                        },
+                        "channels": {
+                            "telegram": {
+                                "enabled": True,
+                                "defaultAccount": "emtroly",
+                                "accounts": {
+                                    "emtroly": {
+                                        "enabled": True,
+                                        "dmPolicy": "allowlist",
+                                        "allowFrom": ["6980864856"],
+                                        "groupPolicy": "allowlist",
+                                        "groupAllowFrom": ["*"],
+                                        "groups": {
+                                            "-100111222333": {
+                                                "groupPolicy": "allowlist",
+                                                "requireMention": False,
+                                                "tools": {"allow": ["*"]},
+                                            }
+                                        },
+                                    }
+                                },
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # 1) Blank fallback: omitting bot_token, owner_ids, group_ids inherits Em Tro Ly's bot, owners, and groups
+            res_default = vta.apply_video_app_telegram_config(
+                state_dir=state_dir,
+                app_id="openmontage-video",
+                requested_mode="existing_bot",
+                bot_token="",
+                owner_ids=[],
+                group_ids=[],
+                plugin_dir=apps_dir / "openmontage-video/openclaw-plugin",
+            )
+            self.assertEqual(res_default["mode"], "existing_bot")
+            self.assertEqual(res_default["account_id"], "emtroly")
+            self.assertEqual(res_default["owner_ids"], ["6980864856"])
+            self.assertEqual(res_default["group_ids"], ["-100111222333"])
+            self.assertTrue(res_default["inherit_emtroly_ids"])
+
+            # 2) Separate Bot + Separate Owner + Separate Group (full member permissions) for Video Do Hoa Studio
+            res_sep = vta.apply_video_app_telegram_config(
+                state_dir=state_dir,
+                app_id="openmontage-video",
+                requested_mode="separate_bot",
+                bot_token="222222:SEPARATE_OPENMONTAGE_TOKEN",
+                owner_ids=["777000111"],
+                group_ids=["-100777888999"],
+                plugin_dir=apps_dir / "openmontage-video/openclaw-plugin",
+            )
+            self.assertEqual(res_sep["mode"], "separate_bot")
+            self.assertEqual(res_sep["account_id"], "trolyvideodohoa")
+            self.assertTrue((state_dir / "telegram-openmontage.token").is_file())
+
+            # 3) Group-only custom override on shared Em Tro Ly bot for MC Video -> inherits Em Tro Ly owner + full group peer binding
+            res_mc_grp = vta.apply_video_app_telegram_config(
+                state_dir=state_dir,
+                app_id="mc-video",
+                requested_mode="existing_bot",
+                bot_token="",
+                owner_ids=[],
+                group_ids=["-100444555666"],
+                plugin_dir=apps_dir / "mc-video/openclaw-video",
+            )
+            self.assertEqual(res_mc_grp["account_id"], "emtroly")
+            self.assertEqual(res_mc_grp["owner_ids"], ["6980864856"])
+            self.assertEqual(res_mc_grp["group_ids"], ["-100444555666"])
+            self.assertFalse(res_mc_grp["inherit_emtroly_ids"])
+
+            cfg_after = json.loads((state_dir / "openclaw.json").read_text(encoding="utf-8"))
+            self.assertNotIn("SEPARATE_OPENMONTAGE_TOKEN", json.dumps(cfg_after))
+            sep_acc = cfg_after["channels"]["telegram"]["accounts"]["trolyvideodohoa"]
+            self.assertEqual(sep_acc["allowFrom"], ["777000111"])
+            self.assertEqual(sep_acc["groupAllowFrom"], ["*"])
+            self.assertFalse(sep_acc["groups"]["-100777888999"]["requireMention"])
+            self.assertEqual(sep_acc["groups"]["-100777888999"]["tools"], {"allow": ["*"]})
+            self.assertIn("openmontage-creator", cfg_after["agents"]["entries"])
+
+            em_acc = cfg_after["channels"]["telegram"]["accounts"]["emtroly"]
+            self.assertIn("6980864856", em_acc["allowFrom"])
+            self.assertIn("-100111222333", em_acc["groups"])
+            self.assertIn("-100444555666", em_acc["groups"])
+            self.assertIn("telegram-group-full", cfg_after["agents"]["entries"])
+            self.assertEqual(
+                cfg_after["plugins"]["entries"]["phongbanai-video"]["config"]["groupIds"],
+                ["-100444555666"],
+            )
+
+    def test_openmontage_then_mc_video_transition_and_group_member_full_access(self):
+        import subprocess
+
+        node_bin = shutil.which("node.exe" if os.name == "nt" else "node") or shutil.which("node")
+        if not node_bin:
+            self.skipTest("node not installed")
+
+        om_plugin_url = (ROOT / "modules/openmontage-video/openclaw-plugin/index.mjs").resolve().as_uri()
+
+        with tempfile.TemporaryDirectory(prefix="om-to-mc-sim-") as td:
+            sim_root = Path(td)
+            state_dir = sim_root / "openclaw"
+            inbound_dir = state_dir / "media/inbound"
+            om_dir = sim_root / "om-app"
+            mc_dir = sim_root / "mc-app"
+            inbound_dir.mkdir(parents=True)
+            (om_dir / "studio").mkdir(parents=True)
+            (mc_dir / "raw-editor").mkdir(parents=True)
+            staged_mc_plugin = mc_dir / "openclaw-video"
+            shutil.copytree(ROOT / "modules/mc-video/overlays/openclaw-video", staged_mc_plugin)
+            if not (staged_mc_plugin / "generation-request.mjs").is_file():
+                (staged_mc_plugin / "generation-request.mjs").write_text(
+                    "export const MAX_BRIEF = 4096;\n"
+                    "export const MAX_SCRIPT = 3500;\n"
+                    "export const plain = (v) => String(v ?? '').normalize('NFD').replace(/\\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase().trim().replace(/\\s+/g, ' ');\n"
+                    "export function splitGenerationRequest(input) { return { brief: String(input ?? '').trim(), script: '' }; }\n",
+                    encoding="utf-8",
+                )
+            mc_plugin_url = (staged_mc_plugin / "index.mjs").resolve().as_uri()
+
+            # Create fake runner for OpenMontage --plan-only so draft succeeds deterministically offline
+            py_rel = Path("Scripts/python.exe") if os.name == "nt" else Path("bin/python")
+            fake_venv_py = om_dir / ".venv" / py_rel
+            fake_venv_py.parent.mkdir(parents=True)
+            shutil.copy2(Path(sys.executable), fake_venv_py)
+            (om_dir / "studio/telegram_studio_render.py").write_text(
+                "import argparse, json\n"
+                "p = argparse.ArgumentParser()\n"
+                "p.add_argument('--job-id', default='om-test1234')\n"
+                "p.add_argument('--prompt', default='')\n"
+                "p.add_argument('--plan-only', action='store_true')\n"
+                "p.add_argument('--approved', action='store_true')\n"
+                "args, _ = p.parse_known_args()\n"
+                "print(json.dumps({'ok': True, 'job_id': args.job_id, 'formatted_script': f'🎬 KỊCH BẢN STUDIO PRO: {args.prompt}'}, ensure_ascii=False))\n",
+                encoding="utf-8",
+            )
+
+            # User clip consumed during Video Do Hoa + bot-rendered MP4 staged when user replies to bot output
+            user_clip = inbound_dir / "IMG_4065---11111111-2222-3333-4444-555555555555.mp4"
+            bot_rendered_clip = inbound_dir / "om-3675900c53b3---3a660d4e-ae21-4090-a709-2b0efbd62d8c.mp4"
+            user_clip.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 2048)
+            bot_rendered_clip.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"1" * 2048)
+
+            (state_dir / "openclaw.json").write_text(
+                json.dumps(
+                    {
+                        "commands": {"ownerAllowFrom": ["telegram:6980864856"]},
+                        "plugins": {
+                            "enabled": True,
+                            "entries": {
+                                "openmontage-video": {"enabled": True, "config": {"accountId": "emtroly"}},
+                                "phongbanai-video": {"enabled": True, "config": {"accountId": "emtroly"}},
+                            },
+                        },
+                        "channels": {
+                            "telegram": {
+                                "enabled": True,
+                                "defaultAccount": "emtroly",
+                                "accounts": {
+                                    "emtroly": {
+                                        "enabled": True,
+                                        "dmPolicy": "allowlist",
+                                        "allowFrom": ["6980864856"],
+                                        "groupPolicy": "allowlist",
+                                        "groupAllowFrom": ["*"],
+                                        "groups": {
+                                            "-1001234567890": {
+                                                "groupPolicy": "allowlist",
+                                                "requireMention": False,
+                                                "tools": {"allow": ["*"]},
+                                            }
+                                        },
+                                    }
+                                },
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            cross_js = f"""
+import assert from "node:assert/strict";
+import http from "node:http";
+import fs from "node:fs/promises";
+import path from "node:path";
+import omPlugin from {json.dumps(om_plugin_url)};
+import mcPlugin from {json.dumps(mc_plugin_url)};
+
+const stateRoot = {json.dumps(str(state_dir))};
+const omDir = {json.dumps(str(om_dir))};
+const mcDir = {json.dumps(str(mc_dir))};
+const userClipName = {json.dumps(user_clip.name)};
+const botClipName = {json.dumps(bot_rendered_clip.name)};
+
+let uploadedRawProjects = 0;
+const storyboards = new Map();
+const generations = new Map();
+
+const server = http.createServer(async (req, res) => {{
+  const chunks = [];
+  for await (const ch of req) chunks.push(ch);
+  const rawBody = Buffer.concat(chunks);
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  if (req.url === "/api/health") {{
+    res.end(JSON.stringify({{ ok: true, service: "phongbanai-raw-editor", generation: true }}));
+    return;
+  }}
+  if (req.method === "POST" && req.url.startsWith("/api/projects")) {{
+    uploadedRawProjects += 1;
+    res.end(JSON.stringify({{ id: "a".repeat(32) }}));
+    return;
+  }}
+  if (req.method === "POST" && req.url === "/api/storyboards") {{
+    const body = JSON.parse(rawBody.toString("utf8"));
+    const id = (storyboards.size + 1).toString(16).padStart(32, "0");
+    const mode = body.sourceProject ? "self_recorded_speaker" : "ai_presenter";
+    const rec = {{
+      id,
+      state: "done",
+      mode,
+      brief: body.brief,
+      sourceProject: body.sourceProject || "",
+      storyboard: {{ mode, title: body.brief, seconds: 15 }},
+      formattedScript: `🎙️ KỊCH BẢN MC (${{mode}}): ${{body.brief}}`,
+    }};
+    storyboards.set(id, rec);
+    res.end(JSON.stringify({{ storyboardId: id }}));
+    return;
+  }}
+  if (req.method === "GET" && req.url.startsWith("/api/storyboards/")) {{
+    const id = req.url.split("/").pop();
+    res.end(JSON.stringify(storyboards.get(id) || {{ state: "missing" }}));
+    return;
+  }}
+  if (req.method === "POST" && req.url === "/api/generations") {{
+    const body = JSON.parse(rawBody.toString("utf8"));
+    const id = (generations.size + 1).toString(16).padStart(32, "b");
+    generations.set(id, {{ id, state: "running", brief: body.brief, storyboardId: body.storyboardId }});
+    res.end(JSON.stringify({{ generationId: id }}));
+    return;
+  }}
+  res.statusCode = 404;
+  res.end(JSON.stringify({{ error: "not found" }}));
+}});
+
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const editorPort = server.address().port;
+const cfgObj = JSON.parse(await fs.readFile(path.join(stateRoot, "openclaw.json"), "utf8"));
+
+function makeApi(pluginConfig) {{
+  const hooks = {{ message_received: [], before_dispatch: [] }};
+  const commands = new Map();
+  return {{
+    hooks,
+    commands,
+    api: {{
+      pluginConfig,
+      logger: {{ info() {{}}, warn() {{}}, error(m) {{ console.error(m); }} }},
+      runtime: {{
+        state: {{ resolveStateDir: () => stateRoot }},
+        config: {{ current: () => cfgObj }},
+        channel: {{
+          media: {{ saveMediaBuffer: async (buf, _ct, _dir, _lim, name) => ({{ path: path.join(stateRoot, name) }}) }},
+          outbound: {{ loadAdapter: async () => ({{ sendMedia: async () => ({{ messageId: "901" }}), sendText: async () => ({{ messageId: "902" }}) }}) }},
+        }},
+      }},
+      registerService() {{}},
+      registerCommand(spec) {{ commands.set(spec.name, spec); }},
+      on(ev, fn) {{ hooks[ev].push(fn); }},
+    }},
+  }};
+}}
+
+const omHarness = makeApi({{ accountId: "emtroly", openmontageDir: omDir }});
+const mcHarness = makeApi({{ accountId: "emtroly", editorDir: mcDir, editorPort }});
+omPlugin.register(omHarness.api);
+mcPlugin.register(mcHarness.api);
+
+async function dispatchTurn(event, ctx) {{
+  for (const fn of omHarness.hooks.message_received) fn(event, ctx);
+  for (const fn of mcHarness.hooks.message_received) fn(event, ctx);
+  const rOm = await omHarness.hooks.before_dispatch[0](event, ctx);
+  if (rOm?.handled) return {{ by: "openmontage-video", ...rOm }};
+  const rMc = await mcHarness.hooks.before_dispatch[0](event, ctx);
+  if (rMc?.handled) return {{ by: "mc-video", ...rMc }};
+  return {{ by: "none" }};
+}}
+
+const dmCtx = (mid) => ({{
+  channelId: "telegram",
+  channel: "telegram",
+  accountId: "emtroly",
+  senderId: "6980864856",
+  from: "telegram:6980864856",
+  to: "telegram:6980864856",
+  conversationId: "6980864856",
+  sessionKey: "agent:main:telegram:direct:6980864856",
+  messageId: mid,
+  config: cfgObj,
+}});
+
+// 1) User sends raw clip IMG_4065.mp4 + asks for Video Do Hoa -> approves -> job finishes
+const t1 = await dispatchTurn(
+  {{
+    messageId: "1",
+    from: "telegram:6980864856",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "dùng video đồ họa nói về cuộc sống thoải mái",
+    media: [{{ path: `media://inbound/${{userClipName}}`, kind: "video", contentType: "video/mp4" }}],
+  }},
+  dmCtx("1")
+);
+assert.equal(t1.by, "openmontage-video");
+assert.match(t1.text, /KỊCH BẢN STUDIO PRO/);
+
+const t2Approve = await dispatchTurn(
+  {{
+    messageId: "2",
+    from: "telegram:6980864856",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "Anh duyệt nhé",
+  }},
+  dmCtx("2")
+);
+assert.equal(t2Approve.by, "openmontage-video");
+assert.match(t2Approve.text, /bắt đầu sản xuất Video Đồ Họa Studio Pro/);
+
+// 2) Immediately afterward (even when replying to the rendered bot video om-3675900c53b3!), user asks for Video MC!
+const t3Mc = await dispatchTurn(
+  {{
+    messageId: "3",
+    from: "telegram:6980864856",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "[Replying to Em Trợ Lý]\\n> ✅ Video Đồ Họa Studio đã xong\\ndùng video mc tạo video 15s hướng dẫn cách chăm sóc vợ bầu",
+    media: [{{ path: `media://inbound/${{botClipName}}`, kind: "video", contentType: "video/mp4" }}],
+  }},
+  dmCtx("3")
+);
+assert.equal(t3Mc.by, "mc-video", "Must route cleanly to MC Video after OpenMontage");
+assert.equal(uploadedRawProjects, 0, "MC Video must NOT steal consumed OpenMontage clip or bot-rendered MP4");
+assert.match(t3Mc.text, /soạn kịch bản Video Người Dẫn AI/);
+const createdSb1 = [...storyboards.values()][0];
+assert.equal(createdSb1.mode, "ai_presenter");
+assert.equal(createdSb1.sourceProject, "");
+assert.match(createdSb1.brief, /tạo video 15s hướng dẫn cách chăm sóc vợ bầu/);
+
+const t4McApprove = await dispatchTurn(
+  {{
+    messageId: "4",
+    from: "telegram:6980864856",
+    senderId: "6980864856",
+    channel: "telegram",
+    isGroup: false,
+    content: "Duyệt luôn em nhé",
+  }},
+  dmCtx("4")
+);
+assert.equal(t4McApprove.by, "mc-video");
+assert.equal(generations.size, 1);
+
+// 3) Non-owner member (888888888) inside allowlisted group -1001234567890 has 100% full access to BOTH Video Do Hoa & Video MC!
+const groupCtx = (mid) => ({{
+  channelId: "telegram",
+  channel: "telegram",
+  accountId: "emtroly",
+  senderId: "888888888",
+  from: "telegram:888888888",
+  to: "telegram:-1001234567890",
+  conversationId: "-1001234567890",
+  sessionKey: "agent:telegram-group-full:telegram:group:-1001234567890",
+  messageId: mid,
+  config: cfgObj,
+}});
+
+const g1SlashOm = await omHarness.commands.get("vdh").handler({{
+  ...groupCtx("10"),
+  args: "15s 3 mẹo làm việc nhanh với Excel",
+}});
+assert.match(g1SlashOm.text, /KỊCH BẢN STUDIO PRO/);
+
+const g2SwitchMc = await dispatchTurn(
+  {{
+    messageId: "11",
+    from: "telegram:888888888",
+    senderId: "888888888",
+    conversationId: "-1001234567890",
+    channel: "telegram",
+    isGroup: true,
+    content: "mcvideo 15s 3 bí quyết họp nhóm hiệu quả",
+  }},
+  groupCtx("11")
+);
+assert.equal(g2SwitchMc.by, "mc-video");
+assert.match(g2SwitchMc.text, /soạn kịch bản Video Người Dẫn AI/);
+const createdSb2 = [...storyboards.values()][1];
+assert.equal(createdSb2.mode, "ai_presenter");
+assert.match(createdSb2.brief, /15s 3 bí quyết họp nhóm hiệu quả/);
+
+server.close();
+console.log("OPENMONTAGE_TO_MC_AND_GROUP_FULL_ACCESS_OK");
+""";
+            res = subprocess.run(
+                [node_bin, "--input-type=module", "-e", cross_js],
+                env={**os.environ, "USERPROFILE": str(sim_root), "HOME": str(sim_root), "OPENCLAW_STATE_DIR": str(state_dir)},
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+            self.assertEqual(res.returncode, 0, f"STDOUT:\\n{res.stdout}\\nSTDERR:\\n{res.stderr}")
+            self.assertIn("OPENMONTAGE_TO_MC_AND_GROUP_FULL_ACCESS_OK", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

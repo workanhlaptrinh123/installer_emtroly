@@ -14,5 +14,10 @@
     "state_subdir": "openmontage-video",
     "source_project": "OpenMontageInc/OpenMontage",
     "source_lock": "openmontage-video.lock.json"
+  },
+  "telegram": {
+    "account_id": "trolyvideodohoa",
+    "agent_id": "openmontage-creator",
+    "group_policy": "allowlist"
   }
 }
