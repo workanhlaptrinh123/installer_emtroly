@@ -1038,8 +1038,9 @@ def run_install(
             else:
                 if opts.bot_token.strip():
                     norm_owners = [str(x).strip() for x in (opts.owner_ids or []) if str(x).strip()]
-                    if not norm_owners:
-                        raise RuntimeError("Vui lòng nhập Telegram Owner ID để kích hoạt Bot Video.")
+                    if not norm_owners and getattr(opts.env, "existing_owners", None):
+                        norm_owners = [str(x).strip() for x in opts.env.existing_owners if str(x).strip()]
+                        opts.owner_ids = norm_owners
                     if not opts.api_key.strip():
                         raise RuntimeError("Vui lòng nhập Provider API Key để kích hoạt Bot Video.")
                     if _bootstrap_openclaw_for_video(opts, on_log):

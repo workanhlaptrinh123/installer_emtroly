@@ -168,8 +168,7 @@ def parse_group_ids(values: list[str] | str | None, *, strict: bool = True) -> l
     return groups
 
 
-def resolve_emtroly_defaults(cfg: dict) -> dict[str, Any]:
-    """Extract Em Trợ Lý's primary Telegram account, Owner IDs, and Group IDs."""
+def _extract_cfg_owners_and_groups(cfg: dict) -> tuple[str, list[str], list[str]]:
     telegram = (cfg.get("channels") or {}).get("telegram")
     if not isinstance(telegram, dict):
         telegram = {}
@@ -214,6 +213,71 @@ def resolve_emtroly_defaults(cfg: dict) -> dict[str, Any]:
         groups.extend(parse_group_ids(list(acc_groups.keys()), strict=False))
     if not groups and isinstance(telegram.get("groups"), dict):
         groups = parse_group_ids(list(telegram["groups"].keys()), strict=False)
+    return primary_account, owners, groups
+
+
+def resolve_emtroly_defaults(cfg: dict, state_dir: Path | None = None) -> dict[str, Any]:
+    """Extract Em Trợ Lý's primary Telegram account, Owner IDs, and Group IDs (inheriting across primary instance if needed)."""
+    primary_account, owners, groups = _extract_cfg_owners_and_groups(cfg)
+
+    if state_dir is not None and (not owners or not groups):
+        try:
+            resolved_sd = state_dir.resolve()
+            home_base = resolved_sd.parent
+        except OSError:
+            resolved_sd = state_dir
+            home_base = state_dir.parent
+
+        sibling_roots = [
+            home_base / "openclaw",
+            home_base / ".openclaw-member-emtroly",
+            home_base / ".openclaw",
+            *sorted(home_base.glob(".openclaw-member-*")),
+        ]
+        for cand_root in sibling_roots:
+            try:
+                if cand_root.resolve() == resolved_sd:
+                    continue
+                cand_cfg_path = cand_root / "openclaw.json"
+                if not cand_cfg_path.is_file():
+                    continue
+                cand_doc = json.loads(cand_cfg_path.read_text(encoding="utf-8-sig"))
+                if not isinstance(cand_doc, dict):
+                    continue
+                _, sib_owners, sib_groups = _extract_cfg_owners_and_groups(cand_doc)
+                if not owners and sib_owners:
+                    owners = sib_owners
+                if not groups and sib_groups:
+                    groups = sib_groups
+                if owners and groups:
+                    break
+            except (OSError, ValueError):
+                continue
+
+        if not owners or not groups:
+            draft_candidates = [home_base / "AppData" / "Local" / "EmTroLyUI" / "setup-draft.json"]
+            local_app = os.environ.get("LOCALAPPDATA", "").strip()
+            if local_app:
+                try:
+                    la_path = Path(local_app).resolve()
+                    if la_path.is_relative_to(home_base):
+                        draft_candidates.insert(0, la_path / "EmTroLyUI" / "setup-draft.json")
+                except (OSError, ValueError):
+                    pass
+            for draft_file in draft_candidates:
+                if not draft_file.is_file():
+                    continue
+                try:
+                    draft_doc = json.loads(draft_file.read_text(encoding="utf-8-sig"))
+                    if isinstance(draft_doc, dict):
+                        if not owners:
+                            owners = parse_owner_ids(draft_doc.get("owner_ids"), strict=False)
+                        if not groups:
+                            groups = parse_group_ids(draft_doc.get("group_id") or draft_doc.get("group_ids"), strict=False)
+                except (OSError, ValueError):
+                    continue
+                if owners and groups:
+                    break
 
     return {
         "account_id": primary_account,
@@ -274,7 +338,7 @@ def resolve_effective_video_telegram_settings(
     preserve_saved_when_unspecified: bool = False,
 ) -> dict[str, Any]:
     canonical_id, spec = get_app_spec(app_id)
-    defaults = resolve_emtroly_defaults(cfg)
+    defaults = resolve_emtroly_defaults(cfg, state_dir=state_dir)
     saved = read_saved_video_telegram_config(state_dir, canonical_id) if preserve_saved_when_unspecified else None
 
     sep_account_id = str(account_id_override or spec["account_id"] or "").strip()
@@ -312,26 +376,9 @@ def resolve_effective_video_telegram_settings(
         custom_owners = parse_owner_ids(owner_ids, strict=True)
         custom_groups = parse_group_ids(group_ids, strict=True)
 
-    if not custom_owners and not custom_groups:
-        inherit_emtroly_ids = True
-        effective_owners = list(defaults["owner_ids"])
-        effective_groups = list(defaults["group_ids"])
-    elif custom_groups and not custom_owners:
-        # Group ID riêng (owner_ids omitted -> fall back to Em Trợ Lý's owner IDs for DM/approver safety)
-        inherit_emtroly_ids = False
-        effective_groups = list(custom_groups)
-        effective_owners = list(defaults["owner_ids"])
-    elif custom_owners and not custom_groups:
-        inherit_emtroly_ids = False
-        effective_owners = list(custom_owners)
-        effective_groups = []
-    else:
-        inherit_emtroly_ids = False
-        effective_owners = list(custom_owners)
-        effective_groups = list(custom_groups)
-
-    if effective_mode == "separate_bot" and not effective_owners and not effective_groups:
-        raise ValueError("Cần ít nhất một Telegram Owner ID hoặc Group ID (hoặc cài đặt Em Trợ Lý trước để kế thừa tự động).")
+    inherit_emtroly_ids = not custom_owners and not custom_groups
+    effective_owners = list(custom_owners) if custom_owners else list(defaults["owner_ids"])
+    effective_groups = list(custom_groups) if custom_groups else list(defaults["group_ids"])
 
     active_account_id = sep_account_id if effective_mode == "separate_bot" else defaults["account_id"]
 

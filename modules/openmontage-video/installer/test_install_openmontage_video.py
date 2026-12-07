@@ -1434,6 +1434,59 @@ console.log("ALL_E2E_PLUGIN_SCENARIOS_PASSED");
                 ["-100444555666"],
             )
 
+            # 4) Separate Bot WITH blank owner_ids & blank group_ids -> automatically inherits Em Trợ Lý default Owner & Group IDs!
+            res_sep_inherit = vta.apply_video_app_telegram_config(
+                state_dir=state_dir,
+                app_id="openmontage-video",
+                requested_mode="separate_bot",
+                bot_token="333333:SEPARATE_INHERIT_DEFAULT_IDS_TOKEN",
+                owner_ids=[],
+                group_ids=[],
+                plugin_dir=apps_dir / "openmontage-video/openclaw-plugin",
+            )
+            self.assertEqual(res_sep_inherit["mode"], "separate_bot")
+            self.assertTrue(res_sep_inherit["inherit_emtroly_ids"])
+            self.assertEqual(res_sep_inherit["owner_ids"], ["6980864856"])
+            self.assertIn("-100111222333", res_sep_inherit["group_ids"])
+
+            # 5) Secondary Telegram-less member instance (.openclaw-member-member01) alongside ~/openclaw:
+            #    - cross-instance fallback inherits Em Trợ Lý's default Owner/Group IDs without error
+            #    - register_openclaw_plugin in separate_bot mode binds dedicated bot only to primary ~/openclaw
+            sec_member_dir = state_dir.parent / ".openclaw-member-member01"
+            sec_member_dir.mkdir(parents=True)
+            (sec_member_dir / "openclaw.json").write_text(json.dumps({"agents": {"defaults": {}}}), encoding="utf-8")
+
+            res_cross = vta.apply_video_app_telegram_config(
+                state_dir=sec_member_dir,
+                app_id="openmontage-video",
+                requested_mode="separate_bot",
+                bot_token="444444:CROSS_INSTANCE_TOKEN",
+                owner_ids=[],
+                group_ids=[],
+                plugin_dir=apps_dir / "openmontage-video/openclaw-plugin",
+            )
+            self.assertEqual(res_cross["mode"], "separate_bot")
+            self.assertEqual(res_cross["owner_ids"], ["6980864856"])
+
+            # 6) Completely Telegram-less machine (Em Trợ Lý also installed without Telegram -> 0 Owner IDs & 0 Group IDs):
+            #    Owner ID & Group ID are 100% optional and never raise ValueError even in separate_bot mode!
+            with tempfile.TemporaryDirectory(prefix="om-zero-ids-") as zero_td:
+                zero_state = Path(zero_td) / "openclaw"
+                zero_state.mkdir(parents=True)
+                (zero_state / "openclaw.json").write_text(json.dumps({"agents": {"defaults": {}}}), encoding="utf-8")
+                res_zero = vta.apply_video_app_telegram_config(
+                    state_dir=zero_state,
+                    app_id="openmontage-video",
+                    requested_mode="separate_bot",
+                    bot_token="555555:ZERO_OWNER_OPTIONAL_TOKEN",
+                    owner_ids=[],
+                    group_ids=[],
+                    plugin_dir=apps_dir / "openmontage-video/openclaw-plugin",
+                )
+                self.assertEqual(res_zero["mode"], "separate_bot")
+                self.assertEqual(res_zero["owner_ids"], [])
+                self.assertEqual(res_zero["group_ids"], [])
+
     def test_openmontage_then_mc_video_transition_and_group_member_full_access(self):
         import subprocess
 
