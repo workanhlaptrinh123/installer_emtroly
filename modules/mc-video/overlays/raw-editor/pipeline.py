@@ -155,6 +155,8 @@ def validate(incoming, saved):
     """Only accept edit fields. Source and asset paths are assigned by the pipeline."""
     d = saved["source"]["duration"]
     p = {**saved, "title": clean_text(incoming.get("title", ""), 160)}
+    if isinstance(incoming.get("naturalVideoBrightness"), bool):
+        p["naturalVideoBrightness"] = incoming["naturalVideoBrightness"]
     for key in ("segments", *LAYERS):
         rows = incoming.get(key)
         if not isinstance(rows, list) or len(rows) > (500 if key == "segments" else 5000):
@@ -231,8 +233,7 @@ def _normalize_single_source_clip(file: Path, dst_mp4: Path, *, polish: bool = F
         vf = (
             f"scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
             f"crop=1080:1920:(iw-1080)/2:{crop_y},"
-            "eq=contrast=1.04:saturation=1.06:brightness=0.01,"
-            "unsharp=3:3:0.30:3:3:0.0,setsar=1,fps=30"
+            "unsharp=3:3:0.25:3:3:0.0,setsar=1,fps=30"
         )
     else:
         vf = "scale=w='min(1920,iw)':h=-2:force_divisible_by=2,setsar=1,fps=30"
@@ -252,6 +253,7 @@ def import_video(d, file, name, *, polish=False):
                    and v.get("avg_frame_rate") == f"{FPS}/1" and v.get("start_pts") == 0
                    and v.get("nb_frames") == str(round(duration * FPS)))
     p = {"schema": 1, "title": (Path(name).stem or "Video quay thô")[:160],
+         "naturalVideoBrightness": True,
          "source": {"file": "source.mp4", "duration": duration, "width": v["width"], "height": v["height"],
                     "hasAudio": has_audio, "wholeProxy": whole_proxy},
          "segments": [{"start": 0, "end": duration, "keep": True, "reason": ""}],
@@ -296,6 +298,7 @@ def import_videos(d, files, name, *, polish=True):
                    and v.get("avg_frame_rate") == f"{FPS}/1" and v.get("start_pts") == 0
                    and v.get("nb_frames") == str(round(duration * FPS)))
     p = {"schema": 1, "title": (Path(name).stem or "Video tự quay Studio Pro")[:160],
+         "naturalVideoBrightness": True,
          "source": {"file": "source.mp4", "duration": duration, "width": v["width"], "height": v["height"],
                     "hasAudio": any_audio, "wholeProxy": whole_proxy},
          "segments": [{"start": 0, "end": duration, "keep": True, "reason": ""}],
@@ -491,8 +494,7 @@ def add_asset(d, raw, name, suffix, *, presenter=False, start_offset=0.0, max_se
             scale = (
                 f"scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
                 f"crop=1080:1920:(iw-1080)/2:{crop_y},"
-                "eq=contrast=1.04:saturation=1.06:brightness=0.01,"
-                "unsharp=3:3:0.30:3:3:0.0,setsar=1,fps=30"
+                "unsharp=3:3:0.25:3:3:0.0,setsar=1,fps=30"
             )
         else:
             scale = SCALE

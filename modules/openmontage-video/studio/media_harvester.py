@@ -483,6 +483,7 @@ def harvest_scene_visuals(
         enriched[v_idx].pop("imageFile", None)
         enriched[v_idx].pop("imageDataUrl", None)
         enriched[v_idx]["videoFile"] = v_fname
+        enriched[v_idx]["isUserVideo"] = True
 
     for p_idx, p_fname in pinned_photo_by_scene.items():
         enriched[p_idx].pop("videoFile", None)

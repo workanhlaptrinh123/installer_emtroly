@@ -61,6 +61,10 @@ video.background {
   z-index: 2;
   pointer-events: none;
 }
+#root[data-natural-video="1"] .scrim-top,
+#root[data-natural-video="1"] .scrim-bottom {
+  display: none !important;
+}
 #hook {
   position: absolute;
   left: 72px;

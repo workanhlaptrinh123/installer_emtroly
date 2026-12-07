@@ -15,7 +15,10 @@
   background:linear-gradient(0deg, rgba(4, 10, 20, 0.84) 0%, rgba(4, 10, 20, 0.40) 54%, rgba(4, 10, 20, 0) 100%);
   z-index:3; pointer-events:none;
 }
-.social[data-theme="shop"] .scrim-top, .social[data-theme="shop"] .scrim-bottom { display:none; }
+.social[data-theme="shop"] .scrim-top,
+.social[data-theme="shop"] .scrim-bottom,
+.social[data-natural-video="1"] .scrim-top,
+.social[data-natural-video="1"] .scrim-bottom { display:none !important; }
 .social .progress-track {
   position:absolute; left:0; right:0; bottom:0; height:7px;
   background:rgba(255, 255, 255, 0.14); z-index:9; pointer-events:none;

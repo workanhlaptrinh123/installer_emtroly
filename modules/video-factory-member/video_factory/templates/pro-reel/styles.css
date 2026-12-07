@@ -72,6 +72,11 @@ video.scene-video.scene-even {
   z-index: 9;
   pointer-events: none;
 }
+#root[data-natural-video="1"] .scrim-top,
+#root[data-natural-video="1"] .scrim-bottom,
+#root[data-natural-video="1"] .vignette-layer {
+  display: none !important;
+}
 .brand-logo-wrap {
   position: absolute;
   top: __LOGO_TOP__px;

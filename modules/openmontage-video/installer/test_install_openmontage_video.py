@@ -1816,6 +1816,53 @@ console.log("OPENMONTAGE_TO_MC_AND_GROUP_FULL_ACCESS_OK");
             self.assertEqual(res.returncode, 0, f"STDOUT:\\n{res.stdout}\\nSTDERR:\\n{res.stderr}")
             self.assertIn("OPENMONTAGE_TO_MC_AND_GROUP_FULL_ACCESS_OK", res.stdout)
 
+    def test_self_recorded_videos_preserve_natural_full_brightness_without_dark_scrims(self) -> None:
+        from unittest import mock
+        import media_harvester
+
+        shared_tsx = (STUDIO_DIR / "atelier" / "StudioShared.tsx").read_text(encoding="utf-8")
+        pro_tsx = (STUDIO_DIR / "atelier" / "StudioProReel.tsx").read_text(encoding="utf-8")
+        footage_tsx = (STUDIO_DIR / "atelier" / "StudioFootageReel.tsx").read_text(encoding="utf-8")
+
+        self.assertIn("export function isUserRealVideoFile", shared_tsx)
+        self.assertIn('preserveNaturalVideo\n              ? "none"', shared_tsx)
+        self.assertIn("{!preserveNaturalVideo && (", shared_tsx)
+        self.assertIn("{hasMedia && !preserveNaturalVideo && (", shared_tsx)
+        self.assertGreaterEqual(pro_tsx.count("isUserVideo={scene.isUserVideo}"), 9)
+
+        # StudioFootageReel Layout 1 must render full-screen speaker arollFile with zero dark gradient scrim
+        aroll_idx = footage_tsx.index('effectiveLayout === "cutaway" && props.arollFile')
+        split_idx = footage_tsx.index('effectiveLayout === "split_vertical"')
+        aroll_block = footage_tsx[aroll_idx:split_idx]
+        self.assertNotIn("linear-gradient", aroll_block)
+        self.assertNotIn("rgba(6,11,22", aroll_block)
+
+        # harvest_scene_visuals must tag user_clips scenes with isUserVideo=True
+        with tempfile.TemporaryDirectory(prefix="om-bright-user-clip-") as td:
+            tmp_dir = Path(td)
+            fake_clip = tmp_dir / "self_recorded.mp4"
+            fake_clip.write_bytes(b"0" * 4096)
+            pub_dir = tmp_dir / "public"
+            scenes = [
+                {"id": "sc1", "kind": "hero_cinematic", "headline": "Cảnh thực tế 1"},
+                {"id": "sc2", "kind": "split_showcase", "headline": "Cảnh thực tế 2"},
+            ]
+            with (
+                mock.patch.object(media_harvester, "_probe_clip_duration", return_value=8.0),
+                mock.patch.object(
+                    media_harvester,
+                    "_stage_user_video_segment",
+                    side_effect=lambda _src, out_p, *_a, **_kw: (out_p.parent.mkdir(parents=True, exist_ok=True), out_p.write_bytes(b"mp4"), True)[2],
+                ),
+            ):
+                enriched = media_harvester.harvest_scene_visuals(
+                    scenes, [4.0, 4.0], "9:16", pub_dir, ai_cfg=None, env_vars={}, user_clips=[fake_clip]
+                )
+            self.assertEqual(enriched[0]["videoFile"], "user_broll_1.mp4")
+            self.assertTrue(enriched[0]["isUserVideo"])
+            self.assertEqual(enriched[1]["videoFile"], "user_broll_2.mp4")
+            self.assertTrue(enriched[1]["isUserVideo"])
+
 
 if __name__ == "__main__":
     unittest.main()
