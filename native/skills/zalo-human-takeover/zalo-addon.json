@@ -1,0 +1,9 @@
+{
+  "id": "zalo-human-takeover",
+  "title": "Tự động nhường lời khi Chủ thật đang chat & Loại trừ người thân",
+  "description": "Khi Chủ sở hữu trực tiếp nhắn tin trên điện thoại/Zalo PC, AI tự động tạm dừng trả lời ở hội thoại đó 20 phút; hỗ trợ danh sách người thân không bao giờ tự trả lời.",
+  "version": "1.0.0",
+  "default_enabled": true,
+  "order": 30,
+  "suite_feature": "human_takeover"
+}

@@ -1,0 +1,37 @@
+{
+  "id": "emtroly-zalo-suite",
+  "name": "Em Trợ Lý Zalo User Suite",
+  "categories": [
+    "other"
+  ],
+  "commandAliases": [
+    {
+      "name": "zalopause",
+      "kind": "runtime-slash"
+    },
+    {
+      "name": "zaloarchive",
+      "kind": "runtime-slash"
+    },
+    {
+      "name": "zaloaddons",
+      "kind": "runtime-slash"
+    }
+  ],
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "zalouser_find_user_by_phone",
+      "zalouser_get_group_members",
+      "zalouser_send_file",
+      "zalouser_manage_suite"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "id": "zalo-silent-group-archive",
+  "title": "Ghi chép ngầm & Tóm tắt báo cáo nhóm Zalo theo yêu cầu Chủ sở hữu",
+  "description": "Ghi chép ngầm tin nhắn các nhóm Zalo được Chủ sở hữu chọn vào tệp JSONL theo ngày (0 tốn token, không tự phát ngôn trong nhóm) và hỗ trợ đọc/tóm tắt báo cáo khi Chủ yêu cầu.",
+  "version": "1.0.0",
+  "default_enabled": true,
+  "order": 70,
+  "suite_feature": "silent_group_archive"
+}

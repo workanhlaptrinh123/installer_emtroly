@@ -23,11 +23,15 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
+from typing import Any
 import urllib.error
 import urllib.request
 import zipfile
+
+HERE = Path(__file__).resolve().parent
 
 for _stream in (sys.stdout, sys.stderr):
     try:
@@ -598,13 +602,85 @@ def _apply_resolved_packs(
         if oc_root and ((oc_root / "openclaw.json").is_file() or explicit_oc_root):
             write_json(oc_root / "module-state" / f"{pid}.json", receipt_data)
 
-    return {
+    zalo_addons_summary = _maybe_apply_zalo_skill_addons(oc_root=oc_root, home=home, sources=sources)
+
+    out_payload: dict[str, Any] = {
         "ok": True,
         "packs": expanded_packs,
         "skill_count": len(skills),
         "skills": skills,
         "targets": synced_targets,
     }
+    if zalo_addons_summary is not None:
+        out_payload["zalo_addons"] = zalo_addons_summary
+    return out_payload
+
+
+def _maybe_apply_zalo_skill_addons(oc_root: Path | None, home: Path, sources: list[Path]) -> dict[str, Any] | None:
+    """When Zalo User (`zalouser`) is configured on `oc_root`, auto-apply any discovered `zalo-addon.json` skills."""
+    if not oc_root or not (oc_root / "openclaw.json").is_file():
+        return None
+    try:
+        oc_cfg = read_json(oc_root / "openclaw.json")
+    except Exception:
+        return None
+    if not isinstance(oc_cfg, dict):
+        return None
+    has_zalouser = bool(
+        oc_cfg.get("channels", {}).get("zalouser", {}).get("enabled")
+        or "zalouser" in (oc_cfg.get("plugins", {}).get("entries") or {})
+    )
+    if not has_zalouser:
+        return None
+
+    runner: Path | None = None
+    for cand in (
+        HERE.parent / "zalo" / "run_zalo_addons.py",
+        oc_root / "module-catalog" / "zalo" / "run_zalo_addons.py",
+        oc_root / "zalo" / "run_zalo_addons.py",
+    ):
+        if cand.is_file():
+            runner = cand
+            break
+    if runner is None:
+        return None
+
+    cmd = [
+        sys.executable,
+        "-X",
+        "utf8",
+        str(runner),
+        "--root",
+        str(oc_root),
+        "--home",
+        str(home),
+        "--apply",
+        "--json",
+    ]
+    for src in sources:
+        if src.is_dir():
+            cmd.extend(["--skills-source", str(src)])
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            stdin=subprocess.DEVNULL,
+        )
+        if proc.returncode == 0 and "{" in (proc.stdout or ""):
+            raw_out = (proc.stdout or "").strip()
+            parsed = json.loads(raw_out[raw_out.index("{"):])
+            return {
+                "ok": True,
+                "addon_count": parsed.get("addon_count", 0),
+                "applied_count": parsed.get("applied_count", 0),
+            }
+        return {"ok": False, "returncode": proc.returncode}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)[:200]}
 
 
 def cmd_apply(args: argparse.Namespace) -> int:

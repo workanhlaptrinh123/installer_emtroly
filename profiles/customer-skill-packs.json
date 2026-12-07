@@ -71,7 +71,13 @@
         "zalo-buffer-file-send",
         "zalo-group-session-finder",
         "zalo-silent-group-archive",
-        "openclaw-zalo-reliability"
+        "openclaw-zalo-reliability",
+        "zalo-nhan-rieng-theo-sdt",
+        "zalo-delivery-guard",
+        "zalo-human-takeover",
+        "zalo-auto-bind-owner",
+        "zalo-watchdog-and-rotation",
+        "zalo-voice-stt"
       ]
     },
     {
@@ -186,7 +192,13 @@
         "zalo-buffer-file-send",
         "zalo-group-session-finder",
         "zalo-silent-group-archive",
-        "openclaw-zalo-reliability"
+        "openclaw-zalo-reliability",
+        "zalo-nhan-rieng-theo-sdt",
+        "zalo-delivery-guard",
+        "zalo-human-takeover",
+        "zalo-auto-bind-owner",
+        "zalo-watchdog-and-rotation",
+        "zalo-voice-stt"
       ]
     },
     {

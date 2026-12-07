@@ -122,6 +122,13 @@ def configure(root, home, node, entry, env, member, owners, source, enable_zalo=
                             "--root", root, "--node", node, "--cli-entry", entry), environment, 300, "Zalo mention setup")
     except RuntimeError:
         pass
+    addons_runner = source / "zalo/run_zalo_addons.py"
+    if addons_runner.is_file():
+        try:
+            _run(python_command(addons_runner, "--root", root, "--home", home, "--plugin-source", plugin["source"],
+                                "--node", node, "--cli-entry", entry, "--apply"), environment, 300, "Zalo skill addons setup")
+        except RuntimeError:
+            pass
     if has_telegram:
         result = _cli_json(node, entry, environment, ["plugins", "inspect", "telegram-zalo-owner-login", "--runtime", "--json"])
         commands = set(result.get("commands") or [])

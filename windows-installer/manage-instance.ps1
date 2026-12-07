@@ -2022,6 +2022,14 @@ try {
             [void](Invoke-EmTroLyNativeQuiet -FilePath $pyForHelper -ArgumentList @($mentionScript, '--plugin-source', $zPluginSrc, '--root', $root, '--node', $nodeExe, '--cli-entry', $newCliEntry) -TimeoutSeconds 300)
           } catch { }
         }
+        $zaloAddonsScript = Join-Path $PayloadDir 'zalo\run_zalo_addons.py'
+        if ((Test-Path -LiteralPath $zaloAddonsScript -PathType Leaf) -and $pyForHelper) {
+          try {
+            $addonArgs = @('-X', 'utf8', $zaloAddonsScript, '--root', $root, '--home', $userHome, '--node', $nodeExe, '--cli-entry', $newCliEntry, '--apply')
+            if ($zPluginSrc) { $addonArgs += @('--plugin-source', $zPluginSrc) }
+            [void](Invoke-EmTroLyNativeQuiet -FilePath $pyForHelper -ArgumentList $addonArgs -TimeoutSeconds 300)
+          } catch { }
+        }
       }
 
       if ($needsPostPluginDoctorVerify) {

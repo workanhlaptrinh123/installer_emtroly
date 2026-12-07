@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "auto_discover_skill_addons": true,
+  "description": "Danh mục tính năng mở rộng Zalo User tự cài theo Skill (zalo-addon.json). Muốn thêm tính năng mới chỉ cần thêm 1 thư mục skill có zalo-addon.json vào native/skills hoặc kho GitHub nhuanlaptrinh/skills.",
+  "addons": [
+    {
+      "id": "zalo-nhan-rieng-theo-sdt",
+      "title": "Tra tìm Zalo theo SĐT & Thành viên nhóm",
+      "default_enabled": true,
+      "order": 10,
+      "suite_feature": "phone_and_members"
+    },
+    {
+      "id": "zalo-delivery-guard",
+      "title": "Chuẩn hóa tin nhắn dài & Gửi file ổn định qua Zalo",
+      "default_enabled": true,
+      "order": 20,
+      "suite_feature": "delivery_guard"
+    },
+    {
+      "id": "zalo-human-takeover",
+      "title": "Tự động nhường lời khi Chủ thật đang chat & Loại trừ người thân",
+      "default_enabled": true,
+      "order": 30,
+      "suite_feature": "human_takeover"
+    },
+    {
+      "id": "zalo-auto-bind-owner",
+      "title": "Tự nhận diện & cấp quyền Owner Zalo ngay khi quét QR xong",
+      "default_enabled": true,
+      "order": 40,
+      "suite_feature": "auto_bind_owner"
+    },
+    {
+      "id": "zalo-watchdog-and-rotation",
+      "title": "Tự phục hồi sau Sleep/đổi mạng & Xoay ngữ cảnh 70k token",
+      "default_enabled": true,
+      "order": 50,
+      "suite_feature": "watchdog_and_rotation"
+    },
+    {
+      "id": "zalo-voice-stt",
+      "title": "Nghe & chuyển tin nhắn thoại Zalo sang chữ miễn phí (Faster-Whisper)",
+      "default_enabled": true,
+      "order": 60,
+      "suite_feature": "voice_stt"
+    },
+    {
+      "id": "zalo-silent-group-archive",
+      "title": "Ghi chép ngầm & Tóm tắt báo cáo nhóm Zalo theo yêu cầu Chủ sở hữu",
+      "default_enabled": true,
+      "order": 70,
+      "suite_feature": "silent_group_archive"
+    }
+  ]
+}
