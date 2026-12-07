@@ -1,0 +1,116 @@
+"""Unit tests for Windows-matched Unix GUI diagnostics, secret scrubbing & payload retry."""
+
+from pathlib import Path
+import sys
+import unittest
+
+UNIX_DIR = Path(__file__).resolve().parent
+if str(UNIX_DIR) not in sys.path:
+    sys.path.insert(0, str(UNIX_DIR))
+
+import gui  # noqa: E402
+
+
+class GuiDiagnosticsTests(unittest.TestCase):
+    def test_gui_source_has_no_label_key_bug_and_has_codex_copy_controls(self):
+        src = (UNIX_DIR / "gui.py").read_text(encoding="utf-8")
+        compile(src, str(UNIX_DIR / "gui.py"), "exec")
+        self.assertNotIn("label_key", src)
+        self.assertIn("Sao chép lỗi cho Codex CLI", src)
+        self.assertIn("Mở Công cụ Codex CLI →", src)
+        self.assertIn("Tự sửa lỗi bằng Codex", src)
+        self.assertIn("CHI TIẾT SỰ CỐ & CHẨN ĐOÁN", src)
+        self.assertIn("Tiến trình tự động từ A–Z", src)
+        self.assertIn("TRIỂN KHAI & QUẢN LÝ", src)
+        self.assertIn("CÔNG CỤ & HỆ THỐNG", src)
+        self.assertNotIn("Trợ lý OpenClaw", src)
+        self.assertNotIn("trợ lý OpenClaw", src)
+
+    def test_scrub_all_secrets_masks_api_keys_and_bot_tokens(self):
+        raw = (
+            "Failed with key sk-proj-abc1234567890xyz and bot "
+            "123456789:AAHabcdefghijklmnopqrstuvwx and Bearer mysecrettoken123456 "
+            "plus custom-secret-999"
+        )
+        cleaned = gui.scrub_all_secrets(raw, secrets=("custom-secret-999",))
+        self.assertNotIn("sk-proj-abc1234567890xyz", cleaned)
+        self.assertNotIn("123456789:AAHabcdefghijklmnopqrstuvwx", cleaned)
+        self.assertNotIn("mysecrettoken123456", cleaned)
+        self.assertNotIn("custom-secret-999", cleaned)
+
+    def test_infer_install_stage_maps_steps_and_autoheal(self):
+        s1, _, p1, h1 = gui.infer_install_stage("Đang kiểm tra Telegram và nhà cung cấp AI...", 1)
+        self.assertEqual((s1, h1), (1, False))
+        self.assertGreaterEqual(p1, 10)
+
+        s2, _, _, h2 = gui.infer_install_stage("Đang cài đặt Codex CLI...", 1)
+        self.assertEqual((s2, h2), (2, False))
+
+        s3, _, _, h3 = gui.infer_install_stage("Đang chuẩn bị Python...", 2)
+        self.assertEqual((s3, h3), (3, False))
+
+        s4, _, _, h4 = gui.infer_install_stage("Đang cài OpenClaw và các skill...", 3)
+        self.assertEqual((s4, h4), (4, False))
+
+        sh, _, _, hh = gui.infer_install_stage("Codex CLI đang tự sửa lỗi bước cài skill...", 4)
+        self.assertEqual((sh, hh), (4, True))
+
+        s5, _, _, h5 = gui.infer_install_stage("Đang cài đặt Zalo cá nhân (/zaloqr)...", 4)
+        self.assertEqual((s5, h5), (5, False))
+
+    def test_gui_module_attributes_all_exist(self):
+        import ast
+        import codex_setup
+        import license_gate
+        import provider
+        import python_runtime
+        import runner
+        import service
+        import settings
+        import store_env
+        import telegram
+        import uninstaller
+        import updater
+
+        mods = {
+            m.__name__: m
+            for m in (
+                codex_setup,
+                license_gate,
+                provider,
+                python_runtime,
+                runner,
+                service,
+                settings,
+                store_env,
+                telegram,
+                uninstaller,
+                updater,
+            )
+        }
+        tree = ast.parse((UNIX_DIR / "gui.py").read_text(encoding="utf-8"))
+        missing = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in mods:
+                if not hasattr(mods[node.value.id], node.attr):
+                    missing.append(f"L{node.lineno}:{node.value.id}.{node.attr}")
+        self.assertEqual(missing, [])
+
+    def test_build_codex_error_report_structure_and_scrubbing(self):
+        report = gui.build_codex_error_report(
+            "Bước 4 · Cài OpenClaw",
+            "Module install failed with sk-secret1234567890",
+            error_code="RuntimeError",
+            technical_lines=["[12:00:01] Running module-manager.py", "[12:00:02] exit 1"],
+            secrets=("my-private-secret",),
+        )
+        self.assertIn("Thời điểm ghi nhận :", report)
+        self.assertIn("Hạng mục thực hiện : Bước 4 · Cài OpenClaw", report)
+        self.assertIn("Mã chẩn đoán       : RuntimeError", report)
+        self.assertIn("--- Nhật ký kỹ thuật chi tiết (đã ẩn mã bí mật) ---", report)
+        self.assertIn("--- Yêu cầu gợi ý gửi cho Codex CLI ---", report)
+        self.assertNotIn("sk-secret1234567890", report)
+
+
+if __name__ == "__main__":
+    unittest.main()

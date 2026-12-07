@@ -243,6 +243,12 @@ def install(values, source, progress=lambda message: None, *, _notify_telegram: 
         progress=progress,
     )
     progress("Đang cài các skill...")
+
+    def _cleanup_partial_catalog():
+        catalog_dir = root / "module-catalog"
+        if catalog_dir.exists() and not catalog_dir.is_symlink():
+            shutil.rmtree(catalog_dir, ignore_errors=True)
+
     if enable_zalo:
         codex_setup.run_step_with_auto_heal(
             "skills",
@@ -253,6 +259,7 @@ def install(values, source, progress=lambda message: None, *, _notify_telegram: 
             source=source,
             node=node,
             progress=progress,
+            on_before_retry=_cleanup_partial_catalog,
         )
     else:
         codex_setup.run_step_with_auto_heal(
@@ -264,6 +271,7 @@ def install(values, source, progress=lambda message: None, *, _notify_telegram: 
             source=source,
             node=node,
             progress=progress,
+            on_before_retry=_cleanup_partial_catalog,
         )
     progress("Đang cấu hình quyền Telegram và Zalo..." if enable_zalo else "Đang cấu hình quyền Telegram...")
     codex_setup.run_step_with_auto_heal(

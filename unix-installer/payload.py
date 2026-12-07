@@ -47,9 +47,14 @@ def install(root, source, enable_zalo=True, replace_existing=False):
                     "--profile", profile_name]
     command = python_command(*cmd_args)
     try:
-        subprocess.run(command, check=True, capture_output=True, timeout=300)
-    except (OSError, subprocess.SubprocessError):
-        raise RuntimeError("Module and skill installation failed") from None
+        subprocess.run(command, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or exc.stdout or "").strip()
+        tail = " | ".join(line.strip() for line in detail.splitlines()[-6:] if line.strip())[:360]
+        msg = "Module and skill installation failed" + (f": {tail}" if tail else "")
+        raise RuntimeError(msg) from None
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"Module and skill installation failed: {exc}") from None
     if (root / "apply_skill_pack.py").is_file() and (catalog / "profiles" / "customer-skill-packs.json").is_file():
         pack_args = [
             root / "apply_skill_pack.py",
