@@ -25,6 +25,10 @@ class GuiDiagnosticsTests(unittest.TestCase):
         self.assertIn("CÔNG CỤ & HỆ THỐNG", src)
         self.assertNotIn("Trợ lý OpenClaw", src)
         self.assertNotIn("trợ lý OpenClaw", src)
+        self.assertNotIn('res["owner_ids"]', src)
+        self.assertNotIn('res["group_ids"]', src)
+        self.assertIn('res.get("owners")', src)
+        self.assertIn('res.get("groups")', src)
 
     def test_scrub_all_secrets_masks_api_keys_and_bot_tokens(self):
         raw = (

@@ -232,7 +232,7 @@ def read_installer_version(source: Path) -> str:
         for line in manifest.read_text(encoding="utf-8", errors="ignore").splitlines():
             if line.startswith("installer_version="):
                 return line.split("=", 1)[1].strip()
-    return "2026.12.07.1"
+    return "2026.12.07.2"
 
 
 def _open_path_in_os(target: Path) -> None:
@@ -927,15 +927,27 @@ def main():
     step2_inner.columnconfigure(0, weight=1)
 
     s2_hdr = tk.Frame(step2_inner, bg=C_CARD)
-    s2_hdr.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+    s2_hdr.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+    s2_hdr.columnconfigure(0, weight=1)
+    s2_title_col = tk.Frame(s2_hdr, bg=C_CARD)
+    s2_title_col.grid(row=0, column=0, sticky="w")
     tk.Label(
-        s2_hdr,
-        text="Bước 2 · Kết nối Telegram Bot & Quyền hoạt động (Telegram tùy chọn — có thể bỏ trống)",
+        s2_title_col,
+        text="Bước 2 · Kết nối Telegram Bot & Quyền hoạt động",
         font=font_section,
         bg=C_CARD,
         fg=C_TEXT,
-    ).pack(side="left")
-    botfather_lnk = tk.Label(s2_hdr, text="Mở Telegram Web (@BotFather) ↗", font=font_small_b, bg=C_CARD, fg=C_PRIMARY, cursor="hand2")
+    ).pack(anchor="w")
+    tk.Label(
+        s2_title_col,
+        text="Telegram là tùy chọn — có thể bỏ trống nếu chỉ dùng Zalo / Codex CLI.",
+        font=font_small,
+        bg=C_CARD,
+        fg=C_SUB,
+    ).pack(anchor="w")
+    s2_right = tk.Frame(s2_hdr, bg=C_CARD)
+    s2_right.grid(row=0, column=1, sticky="ne", padx=(8, 0))
+    botfather_lnk = tk.Label(s2_right, text="Mở @BotFather ↗", font=font_small_b, bg=C_CARD, fg=C_PRIMARY, cursor="hand2")
     botfather_lnk.pack(side="right", padx=(10, 0))
     botfather_lnk.bind("<Button-1>", lambda _e: webbrowser.open("https://t.me/BotFather"))
 
@@ -947,7 +959,7 @@ def main():
             except tk.TclError:
                 pass
 
-    ttk.Checkbutton(s2_hdr, text="Hiện mã", variable=show_secrets_var, command=_toggle_secrets).pack(side="right")
+    ttk.Checkbutton(s2_right, text="Hiện mã", variable=show_secrets_var, command=_toggle_secrets).pack(side="right")
 
     # Single Bot Token Row
     tok_row = tk.Frame(step2_inner, bg=C_CARD)
@@ -1012,6 +1024,8 @@ def main():
         bg=C_SUBTLE,
         fg=C_SUB,
         anchor="w",
+        justify="left",
+        wraplength=310,
     ).pack(anchor="w", padx=(22, 0), pady=(2, 0))
 
     exec_card = tk.Frame(opt_cards_row, bg=C_WARN, highlightbackground=C_WARN_BD, highlightthickness=1, padx=12, pady=10)
@@ -1026,6 +1040,8 @@ def main():
         bg=C_WARN,
         fg=C_WARN_TXT,
         anchor="w",
+        justify="left",
+        wraplength=310,
     ).pack(anchor="w", padx=(22, 0), pady=(2, 0))
 
     # Unified Collapsible Expander for Advanced / Optional Settings
@@ -2372,28 +2388,39 @@ def main():
 
         def _run_fetch():
             try:
-                bot_info = telegram.verify_bot(tok)
                 res = telegram.fetch_ids_from_updates(tok)
-                uname = f"@{bot_info.get('username')}" if bot_info.get("username") else "Bot"
+                owners = [str(x).strip() for x in (res.get("owners") or []) if str(x).strip()]
+                groups = [str(x).strip() for x in (res.get("groups") or []) if str(x).strip()]
+                uname = str(res.get("bot_username") or "Bot")
+                priv_warn = str(res.get("privacy_warning") or "").strip()
 
                 def _apply_ok():
-                    fetch_btn.state(["!disabled"])
-                    if res["owner_ids"]:
-                        variables["owner_ids"].set(",".join(res["owner_ids"]))
-                        variables["qr_owner_id"].set(res["owner_ids"][0])
-                    if res["group_ids"]:
-                        variables["group_id"].set(",".join(res["group_ids"]))
-                    set_adv_expanded(True)
-                    if res["owner_ids"] or res["group_ids"]:
-                        set_live_banner(
-                            f"✓ Kết nối {uname} thành công! Đã tự điền Owner ID: {', '.join(res['owner_ids']) or '(trống)'} · Group ID: {', '.join(res['group_ids']) or '(trống)'}",
-                            "ok",
-                        )
-                    else:
-                        set_live_banner(
-                            f"✓ Kết nối {uname} thành công nhưng chưa thấy tin nhắn mới. Hãy nhắn /start cho bot trên Telegram rồi bấm lại.",
-                            "warn",
-                        )
+                    try:
+                        fetch_btn.state(["!disabled"])
+                        if owners:
+                            variables["owner_ids"].set(",".join(owners))
+                            variables["qr_owner_id"].set(owners[0])
+                        if groups:
+                            variables["group_id"].set(",".join(groups))
+                        set_adv_expanded(True)
+                        if owners or groups:
+                            msg_ok = (
+                                f"✓ Kết nối {uname} thành công! Đã tự điền Owner ID: {', '.join(owners) or '(trống)'}"
+                                f" · Group ID: {', '.join(groups) or '(trống)'}"
+                            )
+                            if priv_warn:
+                                msg_ok += f"\n{priv_warn}"
+                            set_live_banner(msg_ok, "ok")
+                        else:
+                            msg_warn = (
+                                f"✓ Kết nối {uname} thành công nhưng chưa thấy tin nhắn mới. "
+                                "Hãy nhắn /start cho bot trên Telegram rồi bấm 'Lấy ID tự động' lại."
+                            )
+                            if priv_warn:
+                                msg_warn += f"\n{priv_warn}"
+                            set_live_banner(msg_warn, "warn")
+                    except Exception as ui_exc:
+                        set_live_banner(f"Không cập nhật được ID lên giao diện: {ui_exc}", "err")
 
                 window.after(0, _apply_ok)
             except Exception as exc:
