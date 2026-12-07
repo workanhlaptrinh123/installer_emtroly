@@ -1,0 +1,9 @@
+{
+  "id": "zalo-auto-bind-owner",
+  "title": "Tự nhận diện & cấp quyền Owner Zalo ngay khi quét QR xong",
+  "description": "Ngay khi phiên Zalo cá nhân kết nối, tự động lấy Zalo User ID của chính chủ tài khoản và đồng bộ đủ 5 lớp quyền Owner trong openclaw.json mà không cần tra UID thủ công.",
+  "version": "1.0.0",
+  "default_enabled": true,
+  "order": 40,
+  "suite_feature": "auto_bind_owner"
+}

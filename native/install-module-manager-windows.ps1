@@ -14,4 +14,13 @@ Copy-Item -Recurse -Force (Join-Path $base 'modules') $catalog
 Copy-Item -Recurse -Force (Join-Path $base 'profiles') $catalog
 Copy-Item -Force (Join-Path $PSScriptRoot 'module-skills.json') $catalog
 Copy-Item -Recurse -Force (Join-Path $PSScriptRoot 'skills\*') (Join-Path $catalog 'skills')
+$zaloCatalogDir = Join-Path $catalog 'zalo'
+if (Test-Path -LiteralPath (Join-Path $base 'zalo\run_zalo_addons.py') -PathType Leaf) {
+  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $zaloCatalogDir
+  New-Item -ItemType Directory -Force -Path $zaloCatalogDir | Out-Null
+  Copy-Item -Force (Join-Path $base 'zalo\run_zalo_addons.py') (Join-Path $zaloCatalogDir 'run_zalo_addons.py')
+  if (Test-Path -LiteralPath (Join-Path $base 'zalo\emtroly_zalo_suite') -PathType Container) {
+    Copy-Item -Recurse -Force (Join-Path $base 'zalo\emtroly_zalo_suite') (Join-Path $zaloCatalogDir 'emtroly_zalo_suite')
+  }
+}
 Write-Host "Native module manager installed at $OpenClawRoot"

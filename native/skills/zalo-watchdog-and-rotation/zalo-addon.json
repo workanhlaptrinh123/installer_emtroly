@@ -1,0 +1,9 @@
+{
+  "id": "zalo-watchdog-and-rotation",
+  "title": "Tự phục hồi sau Sleep/đổi mạng & Xoay ngữ cảnh 70k token",
+  "description": "Canh gác nền mỗi 45 giây: phát hiện máy tính gập màn hình Sleep/Wake để tự khôi phục kết nối Zalo, và tự động xoay gọn các phiên chat Zalo vượt 70.000 token khi rảnh.",
+  "version": "1.0.0",
+  "default_enabled": true,
+  "order": 50,
+  "suite_feature": "watchdog_and_rotation"
+}

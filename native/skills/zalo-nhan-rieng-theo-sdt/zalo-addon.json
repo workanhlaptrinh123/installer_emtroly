@@ -1,0 +1,9 @@
+{
+  "id": "zalo-nhan-rieng-theo-sdt",
+  "title": "Tra tìm Zalo theo SĐT & Thành viên nhóm",
+  "description": "Cung cấp tool zalouser_find_user_by_phone (chỉ Owner DM, có giới hạn chống khóa 15s/lần & 12 lần/giờ) và zalouser_get_group_members.",
+  "version": "1.0.0",
+  "default_enabled": true,
+  "order": 10,
+  "suite_feature": "phone_and_members"
+}

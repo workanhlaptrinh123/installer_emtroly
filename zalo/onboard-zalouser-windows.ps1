@@ -333,6 +333,15 @@ try {
       & $pythonExe -X utf8 $mentionInstaller --plugin-source $pluginInfo.plugin.source --root $Root --node $node --cli-entry $env:OPENCLAW_CLI_ENTRY 2>$null
     } catch { } finally { $ErrorActionPreference = $prevMentionEap }
   }
+  $addonsRunner = Join-Path $PSScriptRoot 'run_zalo_addons.py'
+  if (Test-Path -LiteralPath $addonsRunner -PathType Leaf) {
+    Set-ZaloInstallStage 'zalo-addons'
+    $prevAddonsEap = $ErrorActionPreference
+    try {
+      $ErrorActionPreference = 'Continue'
+      & $pythonExe -X utf8 $addonsRunner --root $Root --home $env:USERPROFILE --plugin-source $pluginInfo.plugin.source --node $node --cli-entry $env:OPENCLAW_CLI_ENTRY --apply 2>$null | Out-Null
+    } catch { } finally { $ErrorActionPreference = $prevAddonsEap }
+  }
 } catch {
   if (-not $PreGateway) {
     $prevStartErrEap = $ErrorActionPreference

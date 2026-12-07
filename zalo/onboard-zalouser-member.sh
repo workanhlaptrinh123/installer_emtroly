@@ -89,6 +89,11 @@ runtime openclaw plugins enable zalouser
 runtime openclaw plugins doctor >/dev/null
 python3 "$BASE/../docker/stage-zalo-text-guard.py" --release "$BASE/.." \
   --state "/root/Apps/member_vps/docker-users/data/$MEMBER_LABEL/root/.openclaw" --onboard
+if [[ -f "$BASE/run_zalo_addons.py" && -d "/root/Apps/member_vps/docker-users/data/$MEMBER_LABEL/root/.openclaw" ]]; then
+  python3 "$BASE/run_zalo_addons.py" \
+    --root "/root/Apps/member_vps/docker-users/data/$MEMBER_LABEL/root/.openclaw" \
+    --apply >/dev/null 2>&1 || true
+fi
 typing="$BASE/../native/skills/openclaw-zalouser-typing-fix/bundle/install.sh"
 bash "$typing" --container "$CONTAINER" --check-only
 runtime supervisorctl stop openclaw-gateway

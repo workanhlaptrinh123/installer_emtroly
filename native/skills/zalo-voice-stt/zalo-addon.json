@@ -1,0 +1,9 @@
+{
+  "id": "zalo-voice-stt",
+  "title": "Nghe & chuyển tin nhắn thoại Zalo sang chữ miễn phí (Faster-Whisper)",
+  "description": "Tự động nhận diện tin nhắn thoại Zalo (chat.voice), chuyển giọng nói tiếng Việt sang văn bản cục bộ miễn phí bằng Faster-Whisper trước khi đưa vào AI xử lý.",
+  "version": "1.0.0",
+  "default_enabled": true,
+  "order": 60,
+  "suite_feature": "voice_stt"
+}

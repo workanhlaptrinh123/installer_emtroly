@@ -1,0 +1,9 @@
+{
+  "id": "zalo-delivery-guard",
+  "title": "Chuẩn hóa tin nhắn dài & Gửi file ổn định qua Zalo",
+  "description": "Tự làm sạch ký tự Markdown thô trên Zalo, chia đoạn thông minh <= 1000 ký tự có đánh số [1/N] + tự retry, và cung cấp tool zalouser_send_file gửi file qua Buffer.",
+  "version": "1.0.0",
+  "default_enabled": true,
+  "order": 20,
+  "suite_feature": "delivery_guard"
+}

@@ -122,7 +122,14 @@
     "zalo-buffer-file-send",
     "zalo-reliable-task-delivery",
     "openclaw-zalo-text-delivery-guard",
-    "openclaw-zalouser-typing-fix"
+    "openclaw-zalouser-typing-fix",
+    "zalo-nhan-rieng-theo-sdt",
+    "zalo-delivery-guard",
+    "zalo-human-takeover",
+    "zalo-auto-bind-owner",
+    "zalo-watchdog-and-rotation",
+    "zalo-voice-stt",
+    "zalo-silent-group-archive"
   ],
   "zalo-qr-basic": [
     "telegram-zalo-owner-login",
@@ -134,7 +141,14 @@
     "zalo-reliable-task-delivery",
     "openclaw-zalo-text-delivery-guard",
     "openclaw-zalo-reply-mention",
-    "set-openclaw-windows-full-owner-zalo-qr"
+    "set-openclaw-windows-full-owner-zalo-qr",
+    "zalo-nhan-rieng-theo-sdt",
+    "zalo-delivery-guard",
+    "zalo-human-takeover",
+    "zalo-auto-bind-owner",
+    "zalo-watchdog-and-rotation",
+    "zalo-voice-stt",
+    "zalo-silent-group-archive"
   ],
   "facebook-fanpage-auto-reply": [
     "core-social-messaging",

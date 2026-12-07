@@ -1,0 +1,21 @@
+{
+  "name": "emtroly-zalo-suite",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "index.mjs",
+  "files": [
+    "index.mjs",
+    "settings.json",
+    "openclaw.plugin.json",
+    "transcribe_zalo_voice.py"
+  ],
+  "openclaw": {
+    "extensions": [
+      "./index.mjs"
+    ],
+    "compat": {
+      "pluginApi": ">=2026.9.9",
+      "minGatewayVersion": "2026.9.9"
+    }
+  }
+}

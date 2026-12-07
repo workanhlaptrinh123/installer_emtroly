@@ -14,9 +14,21 @@ def stage(source, destination):
     output = subprocess.check_output(["git", "-C", str(source), "ls-files", "-z", "--",
                                       "native/skills", "native/module-manager.py", "native/module-skills.json",
                                       "native/finalize_permissions.py", "modules", "profiles",
-                                      "zalo/configure-zalo.py", "zalo/install-windows-reply-mention.py"])
+                                      "zalo/configure-zalo.py", "zalo/install-windows-reply-mention.py",
+                                      "zalo/run_zalo_addons.py", "zalo/emtroly_zalo_suite"])
     names = [item.decode("utf-8") for item in output.split(b"\0") if item]
-    for extra in ("native/install_unix_cli.py", "native/apply_skill_pack.py", "profiles/customer-skill-packs.json"):
+    for extra in (
+        "native/install_unix_cli.py",
+        "native/apply_skill_pack.py",
+        "profiles/customer-skill-packs.json",
+        "profiles/zalo-addons.json",
+        "zalo/run_zalo_addons.py",
+        "zalo/emtroly_zalo_suite/patch_zalouser_bridge.py",
+        "zalo/emtroly_zalo_suite/plugin/openclaw.plugin.json",
+        "zalo/emtroly_zalo_suite/plugin/package.json",
+        "zalo/emtroly_zalo_suite/plugin/index.mjs",
+        "zalo/emtroly_zalo_suite/plugin/transcribe_zalo_voice.py",
+    ):
         if extra not in names and (source / extra).is_file():
             names.append(extra)
     if len(names) < 100:
