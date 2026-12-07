@@ -300,6 +300,91 @@ class McVideoDittoInstallerTests(unittest.TestCase):
             install_mc_video.sync_raw_editor_env(target, oc_cfg, explicit_api_key="sk-rotated-explicit-999")
             self.assertIn("PBAI_CODEX_API_KEY=sk-rotated-explicit-999", (raw_editor / ".env").read_text(encoding="utf-8"))
 
+    def test_self_recorded_video_preserves_natural_brightness_without_dark_scrims(self) -> None:
+        import importlib
+        import types
+
+        css_path = OVERLAY_RAW_EDITOR / "templates" / "social-talking-head.css"
+        self.assertTrue(css_path.is_file())
+        css_txt = css_path.read_text(encoding="utf-8")
+        self.assertIn('.social[data-natural-video="1"] .scrim-top', css_txt)
+        self.assertIn('.social[data-natural-video="1"] .scrim-bottom', css_txt)
+
+        pipeline_txt = (OVERLAY_RAW_EDITOR / "pipeline.py").read_text(encoding="utf-8")
+        self.assertNotIn("eq=contrast=1.04", pipeline_txt)
+        self.assertIn('"naturalVideoBrightness": True', pipeline_txt)
+
+        stub_names = ("social_video", "typography", "renderer", "pipeline")
+        saved = {name: sys.modules.get(name) for name in stub_names}
+        try:
+            sv_mod = types.ModuleType("social_video")
+            sv_mod.STYLE = "social-talking-head"
+            sv_mod.TEMPLATE = {"sound": {"minGap": 1.2, "maxHits": 4, "volume": 0.2}}
+            sv_mod.visual_plan = lambda _b="", visual=None: {
+                "id": "technology",
+                "accent": "#7DE7FF",
+                "ink": "#102532",
+                "paper": "#F0FBFF",
+                "bg": "#101C2B",
+                "caption": "pill",
+                "transition": "fade",
+                "motion": "rise",
+                **(visual or {}),
+            }
+            sys.modules["social_video"] = sv_mod
+
+            typo_mod = types.ModuleType("typography")
+            typo_mod.FONT_CSS = Path("be-vietnam-pro.css")
+            typo_mod.FONT_FILE = Path("BeVietnamPro.woff2")
+            typo_mod.ILLUSTRATION_FILE = "illustration.svg"
+            typo_mod.embed_illustration_font = lambda b: b
+            sys.modules["typography"] = typo_mod
+
+            sys.modules.pop("pipeline", None)
+            sys.modules.pop("renderer", None)
+            ren = importlib.import_module("renderer")
+
+            base_project = {
+                "style": "social-talking-head",
+                "theme": {"id": "technology"},
+                "source": {"duration": 6.0},
+                "segments": [{"start": 0.0, "end": 6.0, "keep": True, "reason": ""}],
+                "assets": [],
+                "zooms": [],
+                "brolls": [],
+                "graphics": [],
+                "titles": [{"start": 0.0, "end": 2.4, "text": "Mở đầu thực tế"}],
+                "captions": [{"start": 0.2, "end": 3.0, "text": "Video tự quay sáng rõ tự nhiên"}],
+            }
+            spans, frames = ren.edit_map(base_project)
+
+            # 1) Self-recorded real video: MUST NOT include dark scrim-top / scrim-bottom overlays
+            real_proj = {**base_project, "naturalVideoBrightness": True}
+            html_real = ren.composition(real_proj, spans, frames)
+            self.assertIn('data-natural-video="1"', html_real)
+            self.assertNotIn('<div class="scrim-top"></div>', html_real)
+            self.assertNotIn('<div class="scrim-bottom"></div>', html_real)
+
+            # 2) Directory without Nguoi-Dan.png (raw self-recorded import) also defaults to preserving natural brightness
+            with tempfile.TemporaryDirectory(prefix="mc-bright-check-") as td:
+                proj_dir = Path(td)
+                self.assertTrue(ren._should_preserve_natural_brightness(base_project, proj_dir))
+                (proj_dir / "Nguoi-Dan.png").write_bytes(b"png")
+                self.assertFalse(ren._should_preserve_natural_brightness(base_project, proj_dir))
+
+            # 3) Pure synthetic AI presenter without user video keeps standard studio scrims
+            synth_proj = {**base_project, "naturalVideoBrightness": False}
+            html_synth = ren.composition(synth_proj, spans, frames)
+            self.assertNotIn('data-natural-video="1"', html_synth)
+            self.assertIn('<div class="scrim-top"></div>', html_synth)
+            self.assertIn('<div class="scrim-bottom"></div>', html_synth)
+        finally:
+            for name, orig in saved.items():
+                if orig is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = orig
+
 
 if __name__ == "__main__":
     unittest.main()

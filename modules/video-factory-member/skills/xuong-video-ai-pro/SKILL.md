@@ -34,7 +34,7 @@ Mọi kịch bản xuất ra `{{VIDEO_FACTORY_DIR}}/scripts_in/<job_id>-<version
    - **Cảnh 4 (~12–16s)**: Lợi ích #3 + thẻ KPI `stat` góc trên phải (ví dụ `{"value": "80%", "label": "Giảm việc lặp lại"}`); `transition: "fade"`, `motion: "pan_left"`.
    - **Cảnh 5 (~16–20s)**: Kêu gọi hành động + thẻ `lower_third` góc dưới trái; `transition: "zoom_cut"`, `motion: "zoom_in"`.
 2. **Ưu tiên số 1 Video tự quay & Đồng nhất nhân vật AI (`Character & Lighting Continuity`)**:
-   - Nếu người dùng gửi kèm hoặc vừa gửi video tự quay trên Telegram: **bắt buộc ưu tiên số 1 dùng `source_videos`** (hậu kỳ màu sắc, lọc ồn `-16 LUFS` và phụ đề Karaoke từng từ).
+   - Nếu người dùng gửi kèm hoặc vừa gửi video tự quay trên Telegram: **bắt buộc ưu tiên số 1 dùng `source_videos`**, **giữ nguyên 100% độ sáng tự nhiên của video thật như bình thường (tuyệt đối KHÔNG làm tối màu video tự quay)**, lọc ồn `-16 LUFS` và phụ đề Karaoke từng từ.
    - Khi tạo hình minh họa AI (cả 5 `image_prompt` tiếng Anh cho `cx/gpt-image-2`): giữ **cùng 1 nhân vật Việt Nam cụ thể + cùng trang phục + cùng bảng màu ánh sáng** xuyên suốt mọi cảnh.
    - Thay đổi cỡ cảnh giữa các cảnh liên tiếp: `Medium close-up` → `Over-the-shoulder` → `Wide medium shot` → `Medium two-shot` → `Hero portrait golden hour`.
    - Không bao giờ yêu cầu vẽ chữ, biển hiệu hay watermark trong `image_prompt`.

@@ -25,6 +25,7 @@ import {
   StudioCaptions,
   StudioTheme,
   hexAlpha,
+  isUserRealVideoFile,
   useStudioFonts,
 } from "./StudioShared";
 
@@ -59,6 +60,7 @@ export interface StudioSceneSpec {
   subtext?: string;
   narration?: string;
   videoFile?: string;
+  isUserVideo?: boolean;
   imageFile?: string;
   imageDataUrl?: string;
   badgeText?: string;
@@ -164,7 +166,14 @@ export const DEFAULT_STUDIO_PRO_PROPS: StudioProReelProps = {
   captions: [],
 };
 
-const EyebrowPill: React.FC<{ text?: string; color: string }> = ({ text, color }) => {
+const BRIGHT_VIDEO_TEXT_SHADOW =
+  "0 3px 18px rgba(0, 0, 0, 0.92), 0 1px 4px rgba(0, 0, 0, 0.96)";
+
+const EyebrowPill: React.FC<{ text?: string; color: string; solidBackdrop?: boolean }> = ({
+  text,
+  color,
+  solidBackdrop = false,
+}) => {
   if (!text) return null;
   return (
     <div
@@ -175,8 +184,9 @@ const EyebrowPill: React.FC<{ text?: string; color: string }> = ({ text, color }
         gap: 10,
         padding: "8px 18px",
         borderRadius: 999,
-        background: hexAlpha(color, 0.14),
-        border: `1.5px solid ${hexAlpha(color, 0.42)}`,
+        background: solidBackdrop ? "rgba(6, 11, 22, 0.80)" : hexAlpha(color, 0.14),
+        border: `1.5px solid ${hexAlpha(color, solidBackdrop ? 0.58 : 0.42)}`,
+        backdropFilter: solidBackdrop ? "blur(8px)" : undefined,
         marginBottom: 20,
       }}
     >
@@ -214,6 +224,7 @@ const HeroCinematicScene: React.FC<{
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const hasFullBg = Boolean(scene.videoFile);
+  const isBrightUserVideo = isUserRealVideoFile(scene.videoFile, scene.isUserVideo);
 
   const titleEnter = spring({ frame: frame - 2, fps, config: { damping: 15, stiffness: 120 } });
   const hiSweep = spring({ frame: frame - 10, fps, config: { damping: 18, stiffness: 110 } });
@@ -225,6 +236,7 @@ const HeroCinematicScene: React.FC<{
       {hasFullBg ? (
         <MediaBackdrop
           videoFile={scene.videoFile}
+          isUserVideo={scene.isUserVideo}
           theme={theme}
           scrimStrength={theme.isLight ? 0.78 : 0.66}
         />
@@ -257,7 +269,11 @@ const HeroCinematicScene: React.FC<{
             transform: `translateY(${interpolate(titleEnter, [0, 1], [34, 0])}px)`,
           }}
         >
-          <EyebrowPill text={scene.eyebrow} color={theme.primary} />
+          <EyebrowPill
+            text={scene.eyebrow}
+            color={theme.primary}
+            solidBackdrop={isBrightUserVideo}
+          />
 
           <div
             style={{
@@ -266,7 +282,8 @@ const HeroCinematicScene: React.FC<{
               fontWeight: 800,
               lineHeight: 1.12,
               letterSpacing: -1.2,
-              color: theme.text,
+              color: isBrightUserVideo ? "#FFFFFF" : theme.text,
+              textShadow: isBrightUserVideo ? BRIGHT_VIDEO_TEXT_SHADOW : "none",
             }}
           >
             {scene.headline}{" "}
@@ -278,6 +295,7 @@ const HeroCinematicScene: React.FC<{
                   padding: "0 12px 4px",
                   marginTop: 4,
                   color: theme.isLight ? "#FFFFFF" : "#070D19",
+                  textShadow: "none",
                   zIndex: 1,
                 }}
               >
@@ -304,9 +322,10 @@ const HeroCinematicScene: React.FC<{
                 marginTop: 26,
                 fontFamily: FONT_SANS,
                 fontSize: portrait ? 30 : 27,
-                fontWeight: 500,
+                fontWeight: isBrightUserVideo ? 600 : 500,
                 lineHeight: 1.46,
-                color: theme.muted,
+                color: isBrightUserVideo ? "#F8FAFC" : theme.muted,
+                textShadow: isBrightUserVideo ? BRIGHT_VIDEO_TEXT_SHADOW : "none",
                 maxWidth: portrait ? 920 : 760,
                 opacity: subEnter,
                 transform: `translateY(${interpolate(subEnter, [0, 1], [18, 0])}px)`,
@@ -322,6 +341,7 @@ const HeroCinematicScene: React.FC<{
           <div style={{ flex: 0.95, display: "flex", justifyContent: "center" }}>
             <FramedShowcaseVisual
               videoFile={scene.videoFile}
+              isUserVideo={scene.isUserVideo}
               imageFile={scene.imageFile}
               imageDataUrl={scene.imageDataUrl}
               badgeText={scene.badgeText || scene.eyebrow}
@@ -345,6 +365,7 @@ const SplitShowcaseScene: React.FC<{
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const headIn = spring({ frame: frame - 2, fps, config: { damping: 16, stiffness: 125 } });
+  const isBrightUserVideo = isUserRealVideoFile(scene.videoFile, scene.isUserVideo);
   const bullets =
     scene.bullets && scene.bullets.length > 0
       ? scene.bullets
@@ -357,6 +378,7 @@ const SplitShowcaseScene: React.FC<{
       <StudioAtmosphere theme={theme} />
       <MediaBackdrop
         videoFile={scene.videoFile}
+        isUserVideo={scene.isUserVideo}
         imageFile={scene.imageFile}
         imageDataUrl={scene.imageDataUrl}
         theme={theme}
@@ -383,14 +405,19 @@ const SplitShowcaseScene: React.FC<{
             transform: `translateX(${interpolate(headIn, [0, 1], [32, 0])}px)`,
           }}
         >
-          <EyebrowPill text={scene.eyebrow || "TRỌNG TÂM"} color={theme.accent} />
+          <EyebrowPill
+            text={scene.eyebrow || "TRỌNG TÂM"}
+            color={theme.accent}
+            solidBackdrop={isBrightUserVideo}
+          />
           <div
             style={{
               fontFamily: FONT_SANS,
               fontSize: portrait ? 54 : 52,
               fontWeight: 800,
               lineHeight: 1.16,
-              color: theme.text,
+              color: isBrightUserVideo ? "#FFFFFF" : theme.text,
+              textShadow: isBrightUserVideo ? BRIGHT_VIDEO_TEXT_SHADOW : "none",
               marginBottom: 26,
             }}
           >
@@ -460,6 +487,7 @@ const SplitShowcaseScene: React.FC<{
         <div style={{ flex: 0.95, display: "flex", justifyContent: "center" }}>
           <FramedShowcaseVisual
             videoFile={scene.videoFile}
+            isUserVideo={scene.isUserVideo}
             imageFile={scene.imageFile}
             imageDataUrl={scene.imageDataUrl}
             badgeText={scene.badgeText || scene.eyebrow}
@@ -492,12 +520,14 @@ const WorkflowStepsScene: React.FC<{
     extrapolateRight: "clamp",
   });
   const accents = [theme.primary, theme.accent, theme.secondary, theme.danger];
+  const isBrightUserVideo = isUserRealVideoFile(scene.videoFile, scene.isUserVideo);
 
   return (
     <AbsoluteFill>
       <StudioAtmosphere theme={theme} />
       <MediaBackdrop
         videoFile={scene.videoFile}
+        isUserVideo={scene.isUserVideo}
         imageFile={scene.imageFile}
         imageDataUrl={scene.imageDataUrl}
         theme={theme}
@@ -512,13 +542,18 @@ const WorkflowStepsScene: React.FC<{
         }}
       >
         <div style={{ marginBottom: portrait ? 34 : 40 }}>
-          <EyebrowPill text={scene.eyebrow || "QUY TRÌNH THỰC THI"} color={theme.primary} />
+          <EyebrowPill
+            text={scene.eyebrow || "QUY TRÌNH THỰC THI"}
+            color={theme.primary}
+            solidBackdrop={isBrightUserVideo}
+          />
           <div
             style={{
               fontFamily: FONT_SANS,
               fontSize: portrait ? 54 : 52,
               fontWeight: 800,
-              color: theme.text,
+              color: isBrightUserVideo ? "#FFFFFF" : theme.text,
+              textShadow: isBrightUserVideo ? BRIGHT_VIDEO_TEXT_SHADOW : "none",
               lineHeight: 1.15,
             }}
           >
@@ -680,6 +715,7 @@ const MetricChartScene: React.FC<{
       <StudioAtmosphere theme={theme} />
       <MediaBackdrop
         videoFile={scene.videoFile}
+        isUserVideo={scene.isUserVideo}
         imageFile={scene.imageFile}
         imageDataUrl={scene.imageDataUrl}
         theme={theme}
@@ -847,11 +883,14 @@ const TerminalUiScene: React.FC<{
           "★ Xuất kết quả hoàn chỉnh 100% không lỗi!",
         ];
 
+  const isBrightUserVideo = isUserRealVideoFile(scene.videoFile, scene.isUserVideo);
+
   return (
     <AbsoluteFill>
       <StudioAtmosphere theme={theme} />
       <MediaBackdrop
         videoFile={scene.videoFile}
+        isUserVideo={scene.isUserVideo}
         imageFile={scene.imageFile}
         imageDataUrl={scene.imageDataUrl}
         theme={theme}
@@ -868,13 +907,18 @@ const TerminalUiScene: React.FC<{
         }}
       >
         <div style={{ flex: 0.9, width: "100%" }}>
-          <EyebrowPill text={scene.eyebrow || "HỆ THỐNG THỰC THI"} color={theme.secondary} />
+          <EyebrowPill
+            text={scene.eyebrow || "HỆ THỐNG THỰC THI"}
+            color={theme.secondary}
+            solidBackdrop={isBrightUserVideo}
+          />
           <div
             style={{
               fontFamily: FONT_SANS,
               fontSize: portrait ? 54 : 52,
               fontWeight: 800,
-              color: theme.text,
+              color: isBrightUserVideo ? "#FFFFFF" : theme.text,
+              textShadow: isBrightUserVideo ? BRIGHT_VIDEO_TEXT_SHADOW : "none",
               lineHeight: 1.15,
               marginBottom: 20,
             }}
@@ -883,7 +927,15 @@ const TerminalUiScene: React.FC<{
             {scene.highlight && <span style={{ color: theme.secondary }}>{scene.highlight}</span>}
           </div>
           {scene.subtext && (
-            <p style={{ fontSize: portrait ? 28 : 25, color: theme.muted, lineHeight: 1.45 }}>
+            <p
+              style={{
+                fontSize: portrait ? 28 : 25,
+                fontWeight: isBrightUserVideo ? 600 : 400,
+                color: isBrightUserVideo ? "#F8FAFC" : theme.muted,
+                textShadow: isBrightUserVideo ? BRIGHT_VIDEO_TEXT_SHADOW : "none",
+                lineHeight: 1.45,
+              }}
+            >
               {scene.subtext}
             </p>
           )}
@@ -975,12 +1027,14 @@ const BeforeAfterScene: React.FC<{
   const { fps } = useVideoConfig();
   const leftIn = spring({ frame: frame - 3, fps, config: { damping: 16, stiffness: 120 } });
   const rightIn = spring({ frame: frame - 10, fps, config: { damping: 15, stiffness: 125 } });
+  const isBrightUserVideo = isUserRealVideoFile(scene.videoFile, scene.isUserVideo);
 
   return (
     <AbsoluteFill>
       <StudioAtmosphere theme={theme} />
       <MediaBackdrop
         videoFile={scene.videoFile}
+        isUserVideo={scene.isUserVideo}
         imageFile={scene.imageFile}
         imageDataUrl={scene.imageDataUrl}
         theme={theme}
@@ -995,13 +1049,18 @@ const BeforeAfterScene: React.FC<{
         }}
       >
         <div style={{ marginBottom: 34 }}>
-          <EyebrowPill text={scene.eyebrow || "ĐỐI CHIẾU THỰC TẾ"} color={theme.accent} />
+          <EyebrowPill
+            text={scene.eyebrow || "ĐỐI CHIẾU THỰC TẾ"}
+            color={theme.accent}
+            solidBackdrop={isBrightUserVideo}
+          />
           <div
             style={{
               fontFamily: FONT_SANS,
               fontSize: portrait ? 54 : 52,
               fontWeight: 800,
-              color: theme.text,
+              color: isBrightUserVideo ? "#FFFFFF" : theme.text,
+              textShadow: isBrightUserVideo ? BRIGHT_VIDEO_TEXT_SHADOW : "none",
             }}
           >
             {scene.headline}
@@ -1124,6 +1183,7 @@ const BrollQuoteFocusScene: React.FC<{
       <StudioAtmosphere theme={theme} />
       <MediaBackdrop
         videoFile={scene.videoFile}
+        isUserVideo={scene.isUserVideo}
         imageFile={scene.imageFile}
         imageDataUrl={scene.imageDataUrl}
         theme={theme}
@@ -1211,12 +1271,14 @@ const CtaOutroScene: React.FC<{
   const brandName = (brand?.brandName || "").trim();
   const handle = (brand?.channelHandle || "").trim();
   const ctaText = scene.ctaButton || brand?.defaultCta || "Áp dụng ngay hôm nay";
+  const isBrightUserVideo = isUserRealVideoFile(scene.videoFile, scene.isUserVideo);
 
   return (
     <AbsoluteFill>
       <StudioAtmosphere theme={theme} intensity={1.25} />
       <MediaBackdrop
         videoFile={scene.videoFile}
+        isUserVideo={scene.isUserVideo}
         imageFile={scene.imageFile}
         imageDataUrl={scene.imageDataUrl}
         theme={theme}
@@ -1246,8 +1308,9 @@ const CtaOutroScene: React.FC<{
               style={{
                 padding: "10px 18px",
                 borderRadius: (brand.logoCornerRadius ?? 12) + 6,
-                background: "rgba(255,255,255,0.06)",
+                background: isBrightUserVideo ? "rgba(6, 11, 22, 0.72)" : "rgba(255,255,255,0.06)",
                 border: `1px solid ${hexAlpha(theme.primary, 0.3)}`,
+                backdropFilter: isBrightUserVideo ? "blur(8px)" : undefined,
                 marginBottom: 28,
               }}
             >
@@ -1264,7 +1327,11 @@ const CtaOutroScene: React.FC<{
               />
             </div>
           ) : (
-            <EyebrowPill text={scene.eyebrow || brandName || "TỔNG KẾT & HÀNH ĐỘNG"} color={theme.accent} />
+            <EyebrowPill
+              text={scene.eyebrow || brandName || "TỔNG KẾT & HÀNH ĐỘNG"}
+              color={theme.accent}
+              solidBackdrop={isBrightUserVideo}
+            />
           )}
 
           <div
@@ -1274,7 +1341,8 @@ const CtaOutroScene: React.FC<{
               fontWeight: 800,
               lineHeight: 1.12,
               letterSpacing: -1.2,
-              color: theme.text,
+              color: isBrightUserVideo ? "#FFFFFF" : theme.text,
+              textShadow: isBrightUserVideo ? BRIGHT_VIDEO_TEXT_SHADOW : "none",
             }}
           >
             {scene.headline}
@@ -1283,9 +1351,16 @@ const CtaOutroScene: React.FC<{
                 style={{
                   display: "inline-block",
                   marginLeft: 12,
-                  background: `linear-gradient(95deg, ${theme.primary} 0%, ${theme.accent} 100%)`,
-                  WebkitBackgroundClip: "text",
-                  WebkitTextFillColor: "transparent",
+                  ...(isBrightUserVideo
+                    ? {
+                        color: theme.accent,
+                        textShadow: BRIGHT_VIDEO_TEXT_SHADOW,
+                      }
+                    : {
+                        background: `linear-gradient(95deg, ${theme.primary} 0%, ${theme.accent} 100%)`,
+                        WebkitBackgroundClip: "text",
+                        WebkitTextFillColor: "transparent",
+                      }),
                 }}
               >
                 {scene.highlight}
@@ -1299,8 +1374,9 @@ const CtaOutroScene: React.FC<{
                 marginTop: 22,
                 fontFamily: FONT_SANS,
                 fontSize: portrait ? 30 : 27,
-                fontWeight: 500,
-                color: theme.muted,
+                fontWeight: isBrightUserVideo ? 600 : 500,
+                color: isBrightUserVideo ? "#F8FAFC" : theme.muted,
+                textShadow: isBrightUserVideo ? BRIGHT_VIDEO_TEXT_SHADOW : "none",
                 maxWidth: 920,
                 lineHeight: 1.44,
               }}
@@ -1338,7 +1414,8 @@ const CtaOutroScene: React.FC<{
                 fontFamily: FONT_SANS,
                 fontSize: 19,
                 fontWeight: 700,
-                color: theme.muted,
+                color: isBrightUserVideo ? "#F8FAFC" : theme.muted,
+                textShadow: isBrightUserVideo ? BRIGHT_VIDEO_TEXT_SHADOW : "none",
                 letterSpacing: 0.6,
               }}
             >

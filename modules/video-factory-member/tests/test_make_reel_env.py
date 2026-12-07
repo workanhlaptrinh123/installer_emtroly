@@ -497,6 +497,80 @@ class MakeReelEnvTests(unittest.TestCase):
                 self.assertEqual(env_out["DO_NOT_TRACK"], "1")
                 self.assertNotIn("TOKEN_CODEX_API_KEY", env_out)
 
+    def test_self_recorded_video_preserves_natural_brightness_in_pro_and_fast_engines(self):
+        make_reel_src = (VIDEO_FACTORY_DIR / "make_reel.py").read_text(encoding="utf-8")
+        self.assertNotIn("eq=contrast=1.04", make_reel_src)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ws = tmp_path / "ws"
+            (ws / "input").mkdir(parents=True)
+            (ws / "assets").mkdir(parents=True)
+            (ws / "input" / "voice.mp3").write_bytes(b"mp3")
+            for idx in (1, 2):
+                (ws / "input" / f"scene-{idx}.mp4").write_bytes(b"mp4")
+
+            cues = [(0.1, 1.8, "Video tự quay giữ nguyên độ sáng."), (1.9, 3.6, "Không bao giờ làm tối màu.")]
+            words = make_reel._derive_word_cues_from_phrases(cues)
+            tl_user = [
+                {"index": 1, "scene": {"video": str(tmp_path / "user_clip.mp4"), "text": "Video Thật"}, "start": 0.0, "duration": 1.9},
+                {"index": 2, "scene": {"video": str(tmp_path / "user_clip.mp4")}, "start": 1.9, "duration": 1.9},
+            ]
+            make_reel._build_pro_composition(
+                ws=ws,
+                script={"tag": "THỰC TẾ"},
+                timeline=tl_user,
+                total_duration=3.8,
+                audio_dur=3.6,
+                cues=cues,
+                word_cues=words,
+                credits={1: "", 2: ""},
+                aspect="9:16",
+                w=1080,
+                h=1920,
+                title="Video tự quay",
+                brand_logo=None,
+                bgm_wav=None,
+                sfx_assets={},
+            )
+            html_user = (ws / "index.html").read_text(encoding="utf-8")
+            css_user = (ws / "styles.css").read_text(encoding="utf-8")
+            self.assertIn('data-natural-video="1"', html_user)
+            self.assertNotIn('<div class="scrim-top"></div>', html_user)
+            self.assertNotIn('<div class="scrim-bottom"></div>', html_user)
+            self.assertNotIn('<div class="vignette-layer"></div>', html_user)
+            self.assertIn('#root[data-natural-video="1"] .scrim-top', css_user)
+
+            # Fast renderer must also omit scrim.png overlay on self-recorded video scenes
+            final_mp4 = tmp_path / "fast_user.mp4"
+            captured = {}
+
+            def fake_run(cmd, **_kwargs):
+                if "-filter_complex" in cmd:
+                    captured["cmd"] = cmd
+                    final_mp4.write_bytes(b"ok")
+                return mock.Mock(returncode=0, stdout="", stderr="")
+
+            with (
+                mock.patch.object(fast_renderer, "_detect_best_h264_encoder", return_value=["-c:v", "libx264"]),
+                mock.patch.object(fast_renderer.subprocess, "run", side_effect=fake_run),
+            ):
+                fast_renderer.render_fast_reel(
+                    ffmpeg="ffmpeg",
+                    ws=ws,
+                    timeline=tl_user,
+                    total_duration=3.8,
+                    w=1080,
+                    h=1920,
+                    title="Video tự quay",
+                    font_bold=VIDEO_FACTORY_DIR / "assets" / "fonts" / "BeVietnamPro-Bold.ttf",
+                    final_mp4=final_mp4,
+                    cues=cues,
+                    word_cues=words,
+                )
+            self.assertFalse((ws / "overlays" / "scrim.png").exists())
+            self.assertNotIn("scrim.png", " ".join(captured["cmd"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1285,8 +1285,7 @@ def _prepare_synced_original_video_and_voice(
         vf = (
             f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
             f"crop={w}:{h}:(iw-{w})/2:{crop_y},"
-            "eq=contrast=1.04:saturation=1.06:brightness=0.01,"
-            "unsharp=3:3:0.32:3:3:0.0,fps=30,format=yuv420p,setsar=1"
+            "unsharp=3:3:0.25:3:3:0.0,fps=30,format=yuv420p,setsar=1"
         )
         audio_in = [] if meta["has_audio"] else ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
         a_map = "0:a:0" if meta["has_audio"] else "1:a:0"
@@ -1459,7 +1458,7 @@ def prepare_local_video(
     if src_dur > 0.5 and seek_s >= src_dur - 0.35:
         seek_s = max(0.0, src_dur - min(src_dur, target_len))
 
-    grade = ",eq=contrast=1.04:saturation=1.06:brightness=0.01,unsharp=3:3:0.32:3:3:0.0" if polish else ""
+    grade = ",unsharp=3:3:0.25:3:3:0.0" if polish else ""
     is_landscape_to_portrait = meta["width"] > meta["height"] * 1.15 and h > w
 
     input_args = ["-nostdin", "-hide_banner", "-v", "error", "-y"]
@@ -1657,6 +1656,22 @@ def _build_voice_ducking_automation(cues: list, total_duration: float) -> dict:
             clean_pts.append({"t": t, "v": round(float(pt["v"]), 3)})
             last_t = t
     return {"version": 1, "lanes": [{"target": "volume", "points": clean_pts[:500]}]}
+
+
+def _timeline_has_user_video(script: dict, timeline: list, priority_user_videos: list | None = None) -> bool:
+    """Mandatory rule: detect self-recorded / real user videos so they are NEVER darkened by scrims or vignettes."""
+    if isinstance(script, dict):
+        if script.get("preserve_video_brightness") is True:
+            return True
+        if script.get("preserve_video_brightness") is False:
+            return False
+    if priority_user_videos:
+        return True
+    return any(
+        bool(str((it.get("scene") or {}).get("video") or (it.get("scene") or {}).get("local_video") or "").strip())
+        for it in (timeline or [])
+        if isinstance(it, dict)
+    )
 
 
 def _build_pro_composition(
@@ -1881,11 +1896,22 @@ def _build_pro_composition(
             f'<div class="caption-pill">{spans}</div></div>'
         )
 
+    preserve_brightness = _timeline_has_user_video(script, timeline)
+    backdrop_scrims = (
+        ""
+        if preserve_brightness
+        else (
+            '<div class="vignette-layer"></div>\n'
+            '    <div class="scrim-top"></div>\n'
+            '    <div class="scrim-bottom"></div>'
+        )
+    )
     motion_spec = {
         "hook": hook_spec,
         "scenes": scene_specs,
         "cards": card_specs,
         "captions": cap_groups,
+        "preserve_video_brightness": preserve_brightness,
     }
     tpl = (ROOT / "templates" / "pro-reel" / "index.template.html").read_text(encoding="utf-8")
     rendered = (
@@ -1893,6 +1919,8 @@ def _build_pro_composition(
         .replace("__HEIGHT__", str(h))
         .replace("__TITLE__", html.escape(title))
         .replace("__DURATION__", str(total_duration))
+        .replace("__NATURAL_VIDEO_ATTR__", ' data-natural-video="1"' if preserve_brightness else "")
+        .replace("__BACKDROP_SCRIMS__", backdrop_scrims)
         .replace("__MEDIA_CLIPS__", "\n    ".join(media_clips))
         .replace("__OVERLAY_CLIPS__", "\n    ".join(overlay_clips))
         .replace("__CAPTION_GROUPS__", "\n      ".join(cap_html_parts))
@@ -2382,14 +2410,17 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
                     f'data-track-index="4">{html.escape(ctext)}</div>'
                 )
 
+            preserve_brightness = _timeline_has_user_video(script, timeline, priority_user_videos)
             tpl = (ROOT / "templates" / "fast-reel" / "index.template.html").read_text(encoding="utf-8")
             rendered_html = (
                 tpl.replace('width=1080, height=1920', f'width={w}, height={h}')
-                .replace('data-width="1080" data-height="1920"', f'data-width="{w}" data-height="{h}"')
+                .replace('data-width="1080" data-height="1920"', f'data-width="{w}" data-height="{h}"' + (' data-natural-video="1"' if preserve_brightness else ""))
                 .replace("__TITLE__", html.escape(title))
                 .replace("__DURATION__", str(total_duration))
                 .replace("__CLIPS__", "\n    ".join(parts))
             )
+            if preserve_brightness:
+                rendered_html = rendered_html.replace('    <div class="scrim-top"></div>\n', "").replace('    <div class="scrim-bottom"></div>\n', "")
             (ws / "index.html").write_text(rendered_html, encoding="utf-8")
 
     if review_only:
@@ -2503,6 +2534,10 @@ def build_reel(script_path: Path, *, review_only: bool = False) -> dict:
                 call_kwargs["sfx_events"] = sfx_events
             if "tag_text" in sig_params:
                 call_kwargs["tag_text"] = str(script.get("tag") or "TIÊU ĐIỂM").strip()
+            if "preserve_video_brightness" in sig_params:
+                call_kwargs["preserve_video_brightness"] = _timeline_has_user_video(
+                    script, timeline, priority_user_videos
+                )
         except Exception:
             pass
         render_fast_reel(**call_kwargs)

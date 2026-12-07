@@ -334,6 +334,7 @@ def render_fast_reel(
     bgm_path: Path = None,
     sfx_events: list = None,
     tag_text: str = "",
+    preserve_video_brightness: bool = False,
 ):
     """Compose scenes with smooth transitions, single continuous audio mix + BGM ducking, lower-thirds, hook, and highlighted subtitles."""
     ov_dir = ws / "overlays"
@@ -425,11 +426,17 @@ def render_fast_reel(
         a_filters.append("".join(f"[a{idx}]" for idx in range(n)) + f"concat=n={n}:v=0:a=1[amaster]")
         base_input_idx = n * 2
 
-    # 2. Generate crisp 2x supersampled overlay PNGs
+    # 2. Generate crisp 2x supersampled overlay PNGs (never darken self-recorded / real user videos with scrim.png)
     overlay_specs = []
-    scrim_png = ov_dir / "scrim.png"
-    _build_scrim_png(w, h, scrim_png)
-    overlay_specs.append((scrim_png, 0, 0, None))
+    keep_natural_brightness = bool(preserve_video_brightness) or any(
+        bool(str((it.get("scene") or {}).get("video") or (it.get("scene") or {}).get("local_video") or "").strip())
+        for it in (timeline or [])
+        if isinstance(it, dict)
+    )
+    if not keep_natural_brightness:
+        scrim_png = ov_dir / "scrim.png"
+        _build_scrim_png(w, h, scrim_png)
+        overlay_specs.append((scrim_png, 0, 0, None))
 
     # Optional customer brand logo (top-left, throughout video)
     if logo_path and Path(logo_path).is_file():

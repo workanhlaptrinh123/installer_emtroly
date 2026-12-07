@@ -1030,9 +1030,10 @@ def build_original(destination, clip, brief, progress, *, extra_clips=None, stor
                     item["text"] = shortened
         p["audioClean"] = not social_video.opted_out(plain(brief or ""), "loc on|khu on")
         p["socialBgm"] = not social_video.opted_out(plain(brief or ""), "nhac nen|bgm")
+        p["naturalVideoBrightness"] = True
         p["revision"] = p.get("revision", 1) + 1
         validated = edit.validate(p, p)
-        for extra_k in ("generated", "style", "theme", "scenePlan", "visualObjects", "socialSound", "socialBgm", "audioClean"):
+        for extra_k in ("generated", "naturalVideoBrightness", "style", "theme", "scenePlan", "visualObjects", "socialSound", "socialBgm", "audioClean"):
             if extra_k in p:
                 validated[extra_k] = p[extra_k]
         edit.write_json(project / "project.json", validated)
@@ -1170,6 +1171,10 @@ def build(destination, config, clip, progress, *, storyboard=None, extra_clips=N
             raise ValueError("Không nhận được video người dẫn có tiếng đúng thời lượng.")
         progress("render")
         p = edit.import_video(project, raw, title)
+        has_user_clips = bool(clip and Path(clip).is_file()) or any(
+            c and Path(c).is_file() for c in (extra_clips or [])
+        )
+        p["naturalVideoBrightness"] = has_user_clips
         duration = p["source"]["duration"]
         cues = [(i, dict(text=line, start=a, end=min(b, duration))) for i, (line, (a,b)) in enumerate(zip(lines, cuts))
                 if min(b,duration)-a >= .031]

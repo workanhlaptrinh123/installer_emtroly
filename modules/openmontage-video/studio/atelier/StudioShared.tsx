@@ -246,17 +246,34 @@ export const StudioAtmosphere: React.FC<{ theme: StudioTheme; intensity?: number
   );
 };
 
+export function isUserRealVideoFile(videoFile?: string, isUserVideo?: boolean): boolean {
+  return Boolean(
+    isUserVideo ||
+      (videoFile && /^(?:user_broll_|user_clip|user_video|aroll|screen|source)/i.test(videoFile))
+  );
+}
+
 export const MediaBackdrop: React.FC<{
   videoFile?: string;
   imageFile?: string;
   imageDataUrl?: string;
+  isUserVideo?: boolean;
   theme: StudioTheme;
   scrimStrength?: number;
   zoomDirection?: "in" | "out";
-}> = ({ videoFile, imageFile, imageDataUrl, theme, scrimStrength = 0.68, zoomDirection = "in" }) => {
+}> = ({
+  videoFile,
+  imageFile,
+  imageDataUrl,
+  isUserVideo,
+  theme,
+  scrimStrength = 0.68,
+  zoomDirection = "in",
+}) => {
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
   const hasVideo = Boolean(videoFile);
+  const preserveNaturalVideo = hasVideo && isUserRealVideoFile(videoFile, isUserVideo);
   const imgSrc = (imageFile ? staticFile(imageFile) : "") || imageDataUrl || "";
 
   if (!hasVideo && !imgSrc) {
@@ -286,7 +303,9 @@ export const MediaBackdrop: React.FC<{
             height: "100%",
             objectFit: "cover",
             transform: `scale(${scale})`,
-            filter: theme.isLight
+            filter: preserveNaturalVideo
+              ? "none"
+              : theme.isLight
               ? "contrast(1.04) saturate(1.05) brightness(0.96)"
               : "contrast(1.08) saturate(1.08) brightness(0.84)",
           }}
@@ -306,25 +325,29 @@ export const MediaBackdrop: React.FC<{
         />
       )}
 
-      {/* Editorial directional & radial scrim for guaranteed text contrast */}
-      <AbsoluteFill
-        style={{
-          background: `linear-gradient(95deg, rgba(${baseBg}, ${Math.min(
-            0.94,
-            scrimStrength + 0.18
-          )}) 0%, rgba(${baseBg}, ${scrimStrength}) 52%, rgba(${baseBg}, ${Math.max(
-            0.32,
-            scrimStrength - 0.18
-          )}) 100%)`,
-        }}
-      />
-      <AbsoluteFill
-        style={{
-          background: `radial-gradient(circle at center, transparent 40%, rgba(${baseBg}, ${
-            scrimStrength * 0.78
-          }) 100%)`,
-        }}
-      />
+      {/* Keep user self-recorded videos at 100% natural brightness with zero dark scrims */}
+      {!preserveNaturalVideo && (
+        <>
+          <AbsoluteFill
+            style={{
+              background: `linear-gradient(95deg, rgba(${baseBg}, ${Math.min(
+                0.94,
+                scrimStrength + 0.18
+              )}) 0%, rgba(${baseBg}, ${scrimStrength}) 52%, rgba(${baseBg}, ${Math.max(
+                0.32,
+                scrimStrength - 0.18
+              )}) 100%)`,
+            }}
+          />
+          <AbsoluteFill
+            style={{
+              background: `radial-gradient(circle at center, transparent 40%, rgba(${baseBg}, ${
+                scrimStrength * 0.78
+              }) 100%)`,
+            }}
+          />
+        </>
+      )}
     </AbsoluteFill>
   );
 };
@@ -333,17 +356,28 @@ export const FramedShowcaseVisual: React.FC<{
   videoFile?: string;
   imageFile?: string;
   imageDataUrl?: string;
+  isUserVideo?: boolean;
   badgeText?: string;
   theme: StudioTheme;
   portrait?: boolean;
   tiltDeg?: number;
-}> = ({ videoFile, imageFile, imageDataUrl, badgeText, theme, portrait = false, tiltDeg = -3.5 }) => {
+}> = ({
+  videoFile,
+  imageFile,
+  imageDataUrl,
+  isUserVideo,
+  badgeText,
+  theme,
+  portrait = false,
+  tiltDeg = -3.5,
+}) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const enter = spring({ frame: frame - 3, fps, config: { damping: 16, stiffness: 110 } });
   const zoom = interpolate(frame, [0, 150], [1.01, 1.09], { extrapolateRight: "clamp" });
   const imgSrc = (imageFile ? staticFile(imageFile) : "") || imageDataUrl || "";
   const hasMedia = Boolean(videoFile || imgSrc);
+  const preserveNaturalVideo = Boolean(videoFile && isUserRealVideoFile(videoFile, isUserVideo));
 
   const w = portrait ? 880 : 720;
   const h = portrait ? 470 : 480;
@@ -466,7 +500,7 @@ export const FramedShowcaseVisual: React.FC<{
         </AbsoluteFill>
       )}
 
-      {hasMedia && (
+      {hasMedia && !preserveNaturalVideo && (
         <AbsoluteFill
           style={{
             background: "linear-gradient(180deg, rgba(0,0,0,0) 62%, rgba(4,9,20,0.72) 100%)",

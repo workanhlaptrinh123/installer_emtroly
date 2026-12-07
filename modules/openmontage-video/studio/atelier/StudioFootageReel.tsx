@@ -20,6 +20,7 @@ import {
   StudioCaptions,
   StudioTheme,
   hexAlpha,
+  isUserRealVideoFile,
   useStudioFonts,
 } from "./StudioShared";
 
@@ -36,6 +37,7 @@ export interface CutawayOverlaySpec {
   startSec: number;
   endSec: number;
   videoFile?: string;
+  isUserVideo?: boolean;
   imageFile?: string;
   imageDataUrl?: string;
   label?: string;
@@ -100,6 +102,7 @@ const CutawayClipLayer: React.FC<{
   const opacity = Math.min(fadeIn, fadeOut);
   const scale = interpolate(frame, [0, durFrames], [1.02, 1.09], { extrapolateRight: "clamp" });
   const imgSrc = (item.imageFile ? staticFile(item.imageFile) : "") || item.imageDataUrl || "";
+  const preserveNaturalVideo = isUserRealVideoFile(item.videoFile, item.isUserVideo);
 
   if (!item.videoFile && !imgSrc) return null;
 
@@ -128,12 +131,13 @@ const CutawayClipLayer: React.FC<{
         />
       )}
 
-      {/* Subtle bottom vignette so subtitles remain crystal clear */}
-      <AbsoluteFill
-        style={{
-          background: "linear-gradient(180deg, rgba(0,0,0,0.12) 0%, transparent 45%, rgba(6,11,22,0.72) 100%)",
-        }}
-      />
+      {!preserveNaturalVideo && (
+        <AbsoluteFill
+          style={{
+            background: "linear-gradient(180deg, rgba(0,0,0,0.12) 0%, transparent 45%, rgba(6,11,22,0.72) 100%)",
+          }}
+        />
+      )}
 
       {item.label && (
         <div
@@ -284,7 +288,7 @@ export const StudioFootageReel: React.FC<StudioFootageReelProps> = (rawProps) =>
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#060B16", fontFamily: FONT_SANS, overflow: "hidden" }}>
-      {/* LAYOUT 1: FULL-SCREEN SPEAKER + J/L-CUT B-ROLL CUTAWAYS */}
+      {/* LAYOUT 1: FULL-SCREEN SPEAKER + J/L-CUT B-ROLL CUTAWAYS (100% natural brightness, zero dark scrim) */}
       {effectiveLayout === "cutaway" && props.arollFile && (
         <AbsoluteFill>
           <OffthreadVideo
@@ -295,12 +299,6 @@ export const StudioFootageReel: React.FC<StudioFootageReelProps> = (rawProps) =>
               height: "100%",
               objectFit: "cover",
               transform: `scale(${punchZoom})`,
-            }}
-          />
-          <AbsoluteFill
-            style={{
-              background:
-                "linear-gradient(180deg, rgba(6,11,22,0.22) 0%, transparent 32%, transparent 68%, rgba(6,11,22,0.74) 100%)",
             }}
           />
         </AbsoluteFill>

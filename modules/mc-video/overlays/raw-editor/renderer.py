@@ -229,24 +229,41 @@ def visual_object_markup(row):
     return f'<span>{text or title}</span>'
 
 
-def composition(p, spans, frames):
+def _should_preserve_natural_brightness(p, project_dir=None):
+    """Mandatory rule: NEVER darken self-recorded / real user videos with top/bottom dark scrims."""
+    if isinstance(p.get("naturalVideoBrightness"), bool):
+        return p["naturalVideoBrightness"]
+    if project_dir is not None and not (Path(project_dir) / "Nguoi-Dan.png").is_file():
+        return True
+    return False
+
+
+def composition(p, spans, frames, *, natural_video=None):
     dur = frames / FPS
     social = p.get("style") == STYLE
+    preserve_brightness = (
+        _should_preserve_natural_brightness(p)
+        if natural_video is None
+        else bool(natural_video)
+    )
     theme = visual_plan(visual=p["theme"]) if social and p.get("theme") else None
     visual_attrs = ""
     if theme:
         vars_ = ";".join(f"--social-{css}:{theme[key]}" for css, key in
                          (("accent", "accent"), ("ink", "ink"), ("paper", "paper"), ("bg", "bg")))
         visual_attrs = f' style="{escape(vars_, quote=True)}" data-caption="{theme["caption"]}" data-theme="{theme["id"]}"'
+    if preserve_brightness:
+        visual_attrs += ' data-natural-video="1"'
     parts = [f'<video id="speaker" class="clip" muted playsinline src="video.mp4" data-start="0" data-duration="{dur:.6f}" data-track-index="0"></video>',
              f'<audio id="voice" class="clip" src="voice.wav" data-start="0" data-duration="{dur:.6f}" data-track-index="1"></audio>']
     moves = [f'tl.to({{}},{{duration:{dur:.6f}}},0);']
     if social:
-        parts.extend([
-            '<div class="scrim-top"></div>',
-            '<div class="scrim-bottom"></div>',
-            '<div class="progress-track"><div id="progress-bar" class="progress-bar"></div></div>',
-        ])
+        if not preserve_brightness:
+            parts.extend([
+                '<div class="scrim-top"></div>',
+                '<div class="scrim-bottom"></div>',
+            ])
+        parts.append('<div class="progress-track"><div id="progress-bar" class="progress-bar"></div></div>')
         moves.append(f'tl.fromTo("#progress-bar",{{scaleX:0}},{{scaleX:1,duration:{dur:.6f},ease:"none"}},0);')
     assets = {x["id"]: x for x in p["assets"]}
     for row, start, duration, _ in map_rows(p["zooms"], spans):
@@ -422,7 +439,11 @@ def render(d, quality="looks"):
                 except OSError:
                     shutil.copyfile(d/file, target)
         shutil.copyfile(gsap, out/"gsap.min.js")
-        (out/"index.html").write_text(composition(p, spans, frames), encoding="utf-8")
+        preserve_brightness = _should_preserve_natural_brightness(p, d)
+        (out/"index.html").write_text(
+            composition(p, spans, frames, natural_video=preserve_brightness),
+            encoding="utf-8",
+        )
         run([*cli, "render", ".", "--fps", str(FPS), "--quality", quality, "--workers", "2",
              "--output", "export.mp4"], cwd=out, env=env)
         v, duration, voice = probe(out/"export.mp4")
