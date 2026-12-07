@@ -3712,8 +3712,18 @@ function Get-StoreVideoInstallConfig {
   if ($badGroups.Count -gt 0) { throw "Telegram Group ID không hợp lệ (phải bắt đầu bằng dấu trừ, VD -1001234567890): $($badGroups -join ', ')" }
   $groupValues = @($groupValues | Select-Object -Unique)
 
-  if (-not $ocReady -and -not [string]::IsNullOrWhiteSpace($token) -and $ownerValues.Count -eq 0 -and $groupValues.Count -eq 0) {
-    throw 'Máy chưa cài Em Trợ Lý: vui lòng nhập ít nhất 1 Telegram Owner ID hoặc Group ID khi tạo Bot mới.'
+  if (-not $ocReady -and ($ownerValues.Count -eq 0 -or $groupValues.Count -eq 0)) {
+    try {
+      $draftFallback = if (Get-Command Get-EmTroLySavedSetupDraft -ErrorAction SilentlyContinue) { Get-EmTroLySavedSetupDraft } else { $null }
+      if ($draftFallback) {
+        if ($ownerValues.Count -eq 0 -and $draftFallback.PSObject.Properties['owner_ids'] -and $draftFallback.owner_ids) {
+          $ownerValues = @(([string]$draftFallback.owner_ids -split '[,;\s]+') | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^[1-9][0-9]*$' } | Select-Object -Unique)
+        }
+        if ($groupValues.Count -eq 0 -and $draftFallback.PSObject.Properties['group_id'] -and $draftFallback.group_id) {
+          $groupValues = @(([string]$draftFallback.group_id -split '[,;\s]+') | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^-[1-9][0-9]*$' } | Select-Object -Unique)
+        }
+      }
+    } catch { }
   }
 
   $targetStateDir = [string]$vfLoc.TargetStateDir

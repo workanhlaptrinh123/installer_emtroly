@@ -558,9 +558,20 @@ def register_openclaw_plugin(target: Path, tg_opts: dict | None = None) -> dict 
     if configured:
         candidates.append(Path(configured).expanduser())
     else:
-        home = Path.home()
-        candidates.extend([home / "openclaw" / "openclaw.json", home / ".openclaw" / "openclaw.json"])
-        candidates.extend(sorted(home.glob(".openclaw-member-*/openclaw.json")))
+        raw_home = os.environ.get("USERPROFILE" if os.name == "nt" else "HOME", "").strip()
+        home = Path(raw_home) if raw_home else Path.home()
+        ordered_roots = [
+            home / "openclaw" / "openclaw.json",
+            home / ".openclaw-member-emtroly" / "openclaw.json",
+            home / ".openclaw" / "openclaw.json",
+            *sorted(home.glob(".openclaw-member-*/openclaw.json")),
+        ]
+        for cand in ordered_roots:
+            if cand.is_file():
+                candidates.append(cand)
+                # Only bind a dedicated separate_bot token to the primary OpenClaw instance to prevent HTTP 409 duplicate polling
+                if str((tg_opts or {}).get("mode") or "").strip().lower() == "separate_bot" or str((tg_opts or {}).get("bot_token") or "").strip():
+                    break
 
     vta = _load_video_telegram_access()
     opts = tg_opts or {"explicit": False}

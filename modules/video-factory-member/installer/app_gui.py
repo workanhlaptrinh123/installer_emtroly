@@ -997,10 +997,6 @@ class InstallerApp(tk.Tk):
             if not (sep_tok and sep_tok.is_file()):
                 mode = "existing_bot"
                 self.mode_var.set("existing_bot")
-        if not self.env.found and self.token_var.get().strip() and not (self.owner_var.get().strip() or self.group_var.get().strip()):
-            messagebox.showwarning("Thiếu ID", "Vui lòng nhập Telegram Owner ID hoặc Group ID để kích hoạt Bot Video.")
-            self._show_page("video")
-            return
         if self.mod_video_var.get() and not (self.api_var.get().strip() or self.env.existing_api_key.strip()):
             messagebox.showwarning("Thiếu API Key", "Vui lòng nhập API Key cá nhân (hoặc bấm 'Lấy key sẵn từ OpenClaw').")
             self._show_page("video")
