@@ -115,6 +115,30 @@ class GuiDiagnosticsTests(unittest.TestCase):
         self.assertIn("--- Yêu cầu gợi ý gửi cho Codex CLI ---", report)
         self.assertNotIn("sk-secret1234567890", report)
 
+    def test_antigravity_download_urls_and_vsix_unpack(self):
+        import json
+        import tempfile
+        import zipfile
+        import codex_setup
+
+        for key in (("Linux", "x64"), ("Linux", "arm64"), ("Darwin", "x64"), ("Darwin", "arm64")):
+            url = codex_setup.ANTIGRAVITY_IDE_DOWNLOAD_URLS.get(key, "")
+            self.assertTrue(url.startswith("https://edgedl.me.gvt1.com/"), msg=f"Missing URL for {key}")
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td).resolve()
+            vsix = base / "openai.chatgpt.vsix"
+            with zipfile.ZipFile(vsix, "w") as zf:
+                zf.writestr("extension/package.json", json.dumps({"publisher": "openai", "name": "chatgpt", "version": "26.1201.41126"}))
+                zf.writestr("extension/bin/linux-x86_64/codex", "#!/bin/sh\nexit 0\n")
+            ext_dir = base / ".antigravity-ide/extensions"
+            unpacked = codex_setup._unpack_vsix_to_extensions_dir(vsix, ext_dir, "26.1201.41126", "linux-x64")
+            self.assertTrue((unpacked / "package.json").is_file())
+            self.assertTrue((ext_dir / "extensions.json").is_file())
+            info = codex_setup.get_installed_codex_extension_info(base)
+            self.assertTrue(info["installed"])
+            self.assertEqual(info["version"], "26.1201.41126")
+
 
 if __name__ == "__main__":
     unittest.main()

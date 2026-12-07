@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,10 +12,12 @@ import re
 import shlex
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import urllib.error
 from urllib.parse import urlsplit
 import urllib.request
+import zipfile
 
 import net_utils
 
@@ -344,6 +347,25 @@ def fetch_latest_npm_codex_version(timeout: float = 5.0) -> str:
 
 
 TARGET_ANTIGRAVITY_IDE_VERSION = "2.9.0"
+ANTIGRAVITY_IDE_RELEASE_BUILD = "2.9.0-4671306730438656"
+ANTIGRAVITY_IDE_DOWNLOAD_URLS = {
+    ("Linux", "x64"): (
+        f"https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/"
+        f"{ANTIGRAVITY_IDE_RELEASE_BUILD}/linux-x64/Antigravity%20IDE.tar.gz"
+    ),
+    ("Linux", "arm64"): (
+        f"https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/"
+        f"{ANTIGRAVITY_IDE_RELEASE_BUILD}/linux-arm/Antigravity%20IDE.tar.gz"
+    ),
+    ("Darwin", "x64"): (
+        f"https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/"
+        f"{ANTIGRAVITY_IDE_RELEASE_BUILD}/darwin-x64/Antigravity%20IDE.dmg"
+    ),
+    ("Darwin", "arm64"): (
+        f"https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/"
+        f"{ANTIGRAVITY_IDE_RELEASE_BUILD}/darwin-arm/Antigravity%20IDE.dmg"
+    ),
+}
 TARGET_CODEX_EXTENSION_VERSION = "26.51111.21308"
 
 _DISPOSABLE_POLYFILL_BANNER = "/*__emtroly_disposable_polyfill__*/"
@@ -670,34 +692,339 @@ def find_antigravity_cli(home: Path | None = None) -> tuple[Path | None, Path | 
                     candidates.append((app_root, cli_path))
     elif sys_name == "Linux":
         for bin_path in (
-            Path("/usr/bin/antigravity"),
+            resolved_home / ".local/share/antigravity-ide/bin/antigravity-ide",
+            resolved_home / ".local/share/antigravity-ide/bin/antigravity",
+            resolved_home / ".local/bin/antigravity-ide",
+            resolved_home / ".local/bin/antigravity",
             Path("/usr/bin/antigravity-ide"),
+            Path("/usr/bin/antigravity"),
             Path("/opt/Antigravity/bin/antigravity"),
             Path("/opt/antigravity-ide/bin/antigravity-ide"),
-            resolved_home / ".local/bin/antigravity",
         ):
             if bin_path.is_file() and os.access(bin_path, os.X_OK):
-                candidates.append((bin_path, bin_path))
+                candidates.append((bin_path.resolve().parent.parent if bin_path.parent.name == "bin" else bin_path, bin_path))
 
     if candidates:
         return candidates[0]
 
     for name in ("antigravity", "antigravity-ide"):
         which_cli = shutil.which(name)
-        if which_cli:
+        if which_cli and "remote-cli" not in which_cli and ".antigravity-ide-server" not in which_cli:
             p = Path(which_cli)
             return p, p
     return None, None
 
 
+def _normalized_arch() -> str:
+    m = platform.machine().lower()
+    if m in ("x86_64", "amd64"):
+        return "x64"
+    if m in ("arm64", "aarch64"):
+        return "arm64"
+    return m
+
+
+def _open_vsx_platform() -> str:
+    sys_name = platform.system()
+    arch = _normalized_arch()
+    if sys_name == "Darwin":
+        return "darwin-arm64" if arch == "arm64" else "darwin-x64"
+    return "linux-arm64" if arch == "arm64" else "linux-x64"
+
+
+def _download_file_with_progress(url: str, dest: Path, label: str, progress=lambda _m: None, timeout: int = 300) -> Path:
+    req = urllib.request.Request(url, headers={"User-Agent": "AnhLapTrinh-EmTroLy-Installer/1.0"})
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with net_utils.urlopen_with_retry(req, timeout=timeout, retries=3) as resp:
+        total = int(resp.headers.get("Content-Length") or 0)
+        done = 0
+        last_pct = -5
+        with dest.open("wb") as out:
+            while True:
+                chunk = resp.read(262144)
+                if not chunk:
+                    break
+                out.write(chunk)
+                done += len(chunk)
+                if total > 0:
+                    pct = int((done * 100) / total)
+                    if pct >= last_pct + 5 or pct == 100:
+                        last_pct = pct
+                        progress(f"Đang tải {label} ({pct}% · {done // (1024 * 1024)}/{total // (1024 * 1024)} MB)...")
+    return dest
+
+
+def _safe_extract_tar(archive: Path, target_dir: Path) -> None:
+    target_resolved = target_dir.resolve()
+    with tarfile.open(archive, "r:gz") as tf:
+        for member in tf.getmembers():
+            dest_path = (target_resolved / member.name).resolve()
+            if not str(dest_path).startswith(str(target_resolved)):
+                raise RuntimeError("antigravity-archive-unsafe-path")
+        try:
+            tf.extractall(target_resolved, filter="data")
+        except TypeError:
+            tf.extractall(target_resolved)
+
+
+def download_and_install_antigravity_ide(home: Path, progress=lambda _m: None) -> tuple[Path, Path]:
+    """Download and install official Google Antigravity IDE per-user on Linux or macOS."""
+    resolved_home = Path(home).resolve()
+    sys_name = platform.system()
+    arch = _normalized_arch()
+    custom_url = os.environ.get("EMTROLY_ANTIGRAVITY_IDE_URL", "").strip()
+    url = custom_url or ANTIGRAVITY_IDE_DOWNLOAD_URLS.get((sys_name, arch), "")
+    if not url:
+        raise RuntimeError(f"antigravity-unsupported-platform: Chưa hỗ trợ tự động tải Antigravity IDE cho {sys_name}/{arch}.")
+
+    with tempfile.TemporaryDirectory(prefix="emtroly-antigravity-") as tmp_str:
+        tmp_dir = Path(tmp_str)
+        if sys_name == "Linux":
+            archive = tmp_dir / "antigravity-ide.tar.gz"
+            progress(f"Đang tải Antigravity IDE v{TARGET_ANTIGRAVITY_IDE_VERSION} cho Linux ({arch})...")
+            _download_file_with_progress(url, archive, f"Antigravity IDE v{TARGET_ANTIGRAVITY_IDE_VERSION}", progress=progress)
+
+            progress("Đang giải nén và cài đặt Antigravity IDE vào thư mục người dùng...")
+            extract_dir = tmp_dir / "extracted"
+            extract_dir.mkdir(parents=True, exist_ok=True)
+            _safe_extract_tar(archive, extract_dir)
+
+            # Locate root directory containing bin/antigravity-ide
+            ide_src = None
+            for cand in (extract_dir / "Antigravity IDE", extract_dir / "Antigravity", extract_dir):
+                if (cand / "bin/antigravity-ide").is_file() or (cand / "bin/antigravity").is_file():
+                    ide_src = cand
+                    break
+            if ide_src is None:
+                for p in extract_dir.rglob("antigravity-ide"):
+                    if p.parent.name == "bin" and p.is_file():
+                        ide_src = p.parent.parent
+                        break
+            if ide_src is None:
+                raise RuntimeError("antigravity-archive-missing-binary: Không tìm thấy tệp thực thi bin/antigravity-ide sau khi giải nén.")
+
+            install_root = resolved_home / ".local/share/antigravity-ide"
+            install_root.parent.mkdir(parents=True, exist_ok=True)
+            staging_dst = resolved_home / f".local/share/.antigravity-ide-staging-{os.getpid()}"
+            if staging_dst.exists():
+                shutil.rmtree(staging_dst, ignore_errors=True)
+            shutil.copytree(ide_src, staging_dst, symlinks=True)
+
+            cli_rel = "bin/antigravity-ide" if (staging_dst / "bin/antigravity-ide").is_file() else "bin/antigravity"
+            for exe_cand in (staging_dst / cli_rel, staging_dst / "antigravity-ide", staging_dst / "antigravity"):
+                if exe_cand.is_file():
+                    try:
+                        os.chmod(exe_cand, 0o755)
+                    except OSError:
+                        pass
+
+            backup_old = None
+            if install_root.exists() or install_root.is_symlink():
+                backup_old = resolved_home / f".local/share/.antigravity-ide-old-{os.getpid()}"
+                shutil.rmtree(backup_old, ignore_errors=True)
+                install_root.rename(backup_old)
+            staging_dst.rename(install_root)
+            if backup_old and backup_old.exists():
+                shutil.rmtree(backup_old, ignore_errors=True)
+
+            ide_cli = install_root / cli_rel
+            bin_dir = resolved_home / ".local/bin"
+            bin_dir.mkdir(parents=True, exist_ok=True)
+            for link_name in ("antigravity-ide", "antigravity"):
+                link_path = bin_dir / link_name
+                if link_path.is_symlink() or not link_path.exists():
+                    try:
+                        if link_path.is_symlink():
+                            link_path.unlink()
+                        link_path.symlink_to(ide_cli)
+                    except OSError:
+                        pass
+
+            # Standard XDG desktop entry + Desktop shortcut
+            apps_dir = resolved_home / ".local/share/applications"
+            apps_dir.mkdir(parents=True, exist_ok=True)
+            icon_file = next(
+                (p for p in (
+                    install_root / "resources/app/resources/linux/code.png",
+                    install_root / "resources/app/resources/linux/antigravity.png",
+                ) if p.is_file()),
+                None,
+            )
+            desktop_entry = (
+                "[Desktop Entry]\n"
+                "Type=Application\n"
+                "Name=Antigravity IDE\n"
+                "Comment=Google Antigravity AI IDE\n"
+                f"Exec={ide_cli} --no-sandbox %F\n"
+                f"Icon={icon_file or 'utilities-terminal'}\n"
+                "Terminal=false\n"
+                "Categories=Development;IDE;\n"
+                "StartupNotify=true\n"
+            )
+            try:
+                (apps_dir / "antigravity-ide.desktop").write_text(desktop_entry, encoding="utf-8")
+                os.chmod(apps_dir / "antigravity-ide.desktop", 0o755)
+                if (resolved_home / "Desktop").is_dir():
+                    desk_file = resolved_home / "Desktop/Antigravity IDE.desktop"
+                    desk_file.write_text(desktop_entry, encoding="utf-8")
+                    os.chmod(desk_file, 0o755)
+            except OSError:
+                pass
+
+            progress(f"✓ Đã cài đặt Antigravity IDE v{TARGET_ANTIGRAVITY_IDE_VERSION} tại {install_root}")
+            return install_root, ide_cli
+
+        if sys_name == "Darwin":
+            dmg_path = tmp_dir / "antigravity-ide.dmg"
+            mnt_dir = tmp_dir / "mnt"
+            mnt_dir.mkdir(parents=True, exist_ok=True)
+            progress(f"Đang tải Antigravity IDE v{TARGET_ANTIGRAVITY_IDE_VERSION} cho macOS ({arch})...")
+            _download_file_with_progress(url, dmg_path, f"Antigravity IDE v{TARGET_ANTIGRAVITY_IDE_VERSION}", progress=progress)
+            progress("Đang gắn ảnh đĩa DMG và sao chép Antigravity IDE.app...")
+            attach = subprocess.run(
+                ["hdiutil", "attach", "-nobrowse", "-quiet", "-mountpoint", str(mnt_dir), str(dmg_path)],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            if attach.returncode != 0:
+                raise RuntimeError("antigravity-dmg-mount-failed: " + (attach.stderr or attach.stdout)[-300:].strip())
+            try:
+                app_src = next(
+                    (c for c in (mnt_dir / "Antigravity IDE.app", mnt_dir / "Antigravity.app") if c.is_dir()),
+                    None,
+                )
+                if app_src is None:
+                    raise RuntimeError("antigravity-dmg-missing-app: Không tìm thấy Antigravity IDE.app trong tệp DMG.")
+                apps_root = resolved_home / "Applications"
+                apps_root.mkdir(parents=True, exist_ok=True)
+                app_dst = apps_root / app_src.name
+                if app_dst.exists():
+                    shutil.rmtree(app_dst, ignore_errors=True)
+                shutil.copytree(app_src, app_dst, symlinks=True)
+            finally:
+                subprocess.run(["hdiutil", "detach", "-quiet", str(mnt_dir)], stdin=subprocess.DEVNULL, check=False, timeout=30)
+            net_utils.clear_macos_quarantine(app_dst)
+            for rel in ("Contents/Resources/app/bin/antigravity-ide", "Contents/Resources/app/bin/antigravity"):
+                cli_p = app_dst / rel
+                if cli_p.is_file():
+                    progress(f"✓ Đã cài đặt Antigravity IDE tại {app_dst}")
+                    return app_dst, cli_p
+            raise RuntimeError("antigravity-app-missing-cli: Không tìm thấy CLI bên trong Antigravity IDE.app.")
+
+        raise RuntimeError(f"antigravity-unsupported-platform: {sys_name}")
+
+
+def _fetch_codex_vsix_metadata(timeout: int = 12) -> dict:
+    if os.environ.get("EMTROLY_SKIP_REMOTE_VERSION_CHECK") == "1":
+        return {}
+    plat = _open_vsx_platform()
+    url = f"https://open-vsx.org/api/openai/chatgpt/{plat}/latest"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "AnhLapTrinh-EmTroLy-Installer/1.0", "Accept": "application/json"})
+        with net_utils.urlopen_with_retry(req, timeout=timeout, retries=2) as resp:
+            doc = json.loads(resp.read(524288).decode("utf-8", errors="ignore"))
+        dl = str(((doc or {}).get("files") or {}).get("download") or "").strip()
+        ver = str((doc or {}).get("version") or "").strip()
+        if dl and ver:
+            return {"version": ver, "download": dl, "platform": plat}
+    except Exception:
+        pass
+    return {}
+
+
+def _unpack_vsix_to_extensions_dir(vsix_path: Path, ext_dir: Path, version: str, target_platform: str) -> Path:
+    ext_dir.mkdir(parents=True, exist_ok=True, mode=0o755)
+    folder_name = f"openai.chatgpt-{version}-{target_platform}" if version else f"openai.chatgpt-latest-{target_platform}"
+    dest = ext_dir / folder_name
+    tmp_dest = ext_dir / f".{folder_name}.tmp-{os.getpid()}"
+    if tmp_dest.exists():
+        shutil.rmtree(tmp_dest, ignore_errors=True)
+    tmp_dest.mkdir(parents=True, exist_ok=True)
+
+    with zipfile.ZipFile(vsix_path, "r") as zf:
+        for info in zf.infolist():
+            if not info.filename.startswith("extension/"):
+                continue
+            rel = info.filename[len("extension/"):]
+            if not rel or rel.endswith("/"):
+                continue
+            out_path = (tmp_dest / rel).resolve()
+            if not str(out_path).startswith(str(tmp_dest.resolve())):
+                continue
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as src, out_path.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+            # Preserve executable permission bit from zip external_attr
+            unix_mode = (info.external_attr >> 16) & 0o777
+            if unix_mode:
+                try:
+                    os.chmod(out_path, unix_mode)
+                except OSError:
+                    pass
+
+    # Ensure embedded codex binary is executable
+    for bin_file in tmp_dest.glob("bin/*/*"):
+        if bin_file.is_file():
+            try:
+                os.chmod(bin_file, 0o755)
+            except OSError:
+                pass
+
+    # Remove older openai.chatgpt-* folders before swapping in
+    for old_d in ext_dir.glob("openai.chatgpt-*"):
+        if old_d.is_dir() and old_d != tmp_dest:
+            shutil.rmtree(old_d, ignore_errors=True)
+    tmp_dest.rename(dest)
+
+    # Register in extensions.json so Antigravity IDE recognizes the unpacked extension immediately
+    reg_path = ext_dir / "extensions.json"
+    entries = []
+    if reg_path.is_file():
+        try:
+            loaded = json.loads(reg_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                entries = [
+                    e for e in loaded
+                    if not (isinstance(e, dict) and str((e.get("identifier") or {}).get("id", "")).lower() == "openai.chatgpt")
+                ]
+        except Exception:
+            entries = []
+    pkg_ver = version
+    if (dest / "package.json").is_file():
+        try:
+            pkg_ver = str(json.loads((dest / "package.json").read_text(encoding="utf-8")).get("version") or version)
+        except Exception:
+            pass
+    entries.append({
+        "identifier": {"id": "openai.chatgpt"},
+        "version": pkg_ver,
+        "location": {"$mid": 1, "path": str(dest), "scheme": "file"},
+        "relativeLocation": dest.name,
+        "metadata": {
+            "installedTimestamp": int(datetime.now().timestamp() * 1000),
+            "targetPlatform": target_platform,
+            "source": "vsix",
+        },
+    })
+    reg_path.write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
+    return dest
+
+
 def install_antigravity_and_extension(values: dict, home: Path, progress=lambda _m: None, check_latest: bool = True) -> dict:
-    """Configure standard OS Antigravity IDE & install/upgrade Codex Extension (`openai.chatgpt`) natively."""
+    """Install/configure standard OS Antigravity IDE & install/upgrade Codex Extension (`openai.chatgpt`) natively."""
     if values.get("skip_editor"):
         return {"configured": False, "skipped": True, "reason": "skip-editor"}
 
+    if (urlsplit((values.get("base_url") or "").strip()).hostname or "").lower() == "example.com":
+        if not find_antigravity_cli(home)[1]:
+            return {"configured": False, "skipped": True, "reason": "antigravity-not-installed"}
+
     app_target, ide_cli = find_antigravity_cli(home)
     if not ide_cli:
-        return {"configured": False, "skipped": True, "reason": "antigravity-not-installed"}
+        app_target, ide_cli = download_and_install_antigravity_ide(home, progress=progress)
 
     progress("Bước 2 · Đang kiểm tra Antigravity IDE chuẩn và Codex Extension trên máy...")
     if app_target:
@@ -742,30 +1069,76 @@ def install_antigravity_and_extension(values: dict, home: Path, progress=lambda 
                 progress(f"✓ Codex Extension đã cài sẵn (v{ext_info['version']}) — giữ nguyên không cài lại.")
 
     if not skipped_download:
-        env = dict(os.environ, HOME=str(home), CODEX_HOME=str(home / ".codex"), NO_COLOR="1")
+        env = dict(os.environ, HOME=str(home), CODEX_HOME=str(home / ".codex"), NO_COLOR="1", ELECTRON_NO_ATTACH_CONSOLE="1")
         for k in ("OPENAI_API_KEY", "VSCODE_IPC_HOOK_CLI", "ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "VSCODE_DEV"):
             env.pop(k, None)
 
         progress("Đang cài đặt/nâng cấp Codex Extension vào Antigravity IDE chuẩn trên máy...")
+        installed_ok = False
+        last_cli_err = ""
+        vsix_meta: dict = {}
+
+        # Attempt 1: Native Antigravity CLI marketplace install
         res = subprocess.run(
-            [
-                str(ide_cli),
-                "--install-extension",
-                "openai.chatgpt",
-                "--force",
-            ],
+            [str(ide_cli), "--install-extension", "openai.chatgpt", "--force", "--do-not-include-pack-dependencies"],
             env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=600,
+            timeout=300,
             check=False,
         )
-        if res.returncode != 0:
-            raise RuntimeError("editor-extension-install-failed: " + (res.stderr or res.stdout)[-400:].strip())
+        if res.returncode == 0:
+            if os.environ.get("EMTROLY_ANTIGRAVITY_CLI") or get_installed_codex_extension_info(home)["installed"]:
+                installed_ok = True
+        else:
+            last_cli_err = (res.stderr or res.stdout or "").strip()[-400:]
+
+        # Attempt 2: Download official platform VSIX from Open VSX -> CLI install -> direct unpack fallback
+        if not installed_ok:
+            progress("Đang tải gói Codex Extension (.vsix) trực tiếp từ Open VSX...")
+            vsix_meta = _fetch_codex_vsix_metadata()
+            with tempfile.TemporaryDirectory(prefix="emtroly-codex-ext-") as tmp_ext:
+                vsix_file = None
+                if vsix_meta.get("download"):
+                    try:
+                        vsix_file = _download_file_with_progress(
+                            vsix_meta["download"],
+                            Path(tmp_ext) / "openai.chatgpt.vsix",
+                            f"Codex Extension v{vsix_meta.get('version', '')}",
+                            progress=progress,
+                        )
+                    except Exception as dl_exc:
+                        last_cli_err = str(dl_exc)
+                        vsix_file = None
+
+                if vsix_file and vsix_file.is_file():
+                    res2 = subprocess.run(
+                        [str(ide_cli), "--install-extension", str(vsix_file), "--force", "--do-not-include-pack-dependencies"],
+                        env=env,
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        timeout=300,
+                        check=False,
+                    )
+                    if res2.returncode == 0 and get_installed_codex_extension_info(home)["installed"]:
+                        installed_ok = True
+                    else:
+                        progress("Đang giải nén & đăng ký trực tiếp Codex Extension (.vsix) vào Antigravity IDE...")
+                        _unpack_vsix_to_extensions_dir(
+                            vsix_file,
+                            ext_dir,
+                            vsix_meta.get("version") or latest_ver or TARGET_CODEX_EXTENSION_VERSION,
+                            vsix_meta.get("platform") or _open_vsx_platform(),
+                        )
+                        installed_ok = get_installed_codex_extension_info(home)["installed"]
+
+        if not installed_ok:
+            raise RuntimeError("editor-extension-install-failed: " + (last_cli_err or "Không cài được openai.chatgpt"))
 
         after_info = get_installed_codex_extension_info(home)
-        resolved_ver = after_info.get("version", "") or resolved_ver
+        resolved_ver = after_info.get("version", "") or vsix_meta.get("version", "") or resolved_ver
         keep_path = after_info.get("path", "")
         if keep_path and len(after_info.get("dirs", [])) > 1:
             for old_dir in after_info["dirs"]:
@@ -787,23 +1160,21 @@ def install_antigravity_and_extension(values: dict, home: Path, progress=lambda 
 
 
 def install_antigravity_ide_only(values: dict, home: Path, progress=lambda _m: None) -> dict:
-    """Modular Step 2: Verify standard OS Antigravity IDE without creating isolated profiles."""
+    """Modular Step 2: Verify or automatically download & install standard Antigravity IDE."""
     progress("Đang kiểm tra Antigravity IDE chuẩn trên máy...")
     app_target, ide_cli = find_antigravity_cli(home)
+    already_installed = bool(ide_cli)
     if not ide_cli:
-        raise RuntimeError(
-            "antigravity-ide-missing: Chưa tìm thấy Antigravity IDE trên máy "
-            "(macOS: /Applications/Antigravity IDE.app, Linux: /usr/bin/antigravity-ide). "
-            "Hãy cài đặt Antigravity IDE chuẩn lên máy trước rồi chạy lại phần này."
-        )
+        app_target, ide_cli = download_and_install_antigravity_ide(home, progress=progress)
     if app_target:
         net_utils.clear_macos_quarantine(app_target)
-    write_codex_home(
-        home,
-        values.get("ai_api_key", ""),
-        values.get("model", "gpt-6.2-sol"),
-        values.get("base_url", "https://codex.anhlaptrinh.vn/v1"),
-    )
+    if (values.get("ai_api_key") or "").strip():
+        write_codex_home(
+            home,
+            values.get("ai_api_key", ""),
+            values.get("model", "gpt-6.2-sol"),
+            values.get("base_url", "https://codex.anhlaptrinh.vn/v1"),
+        )
     for legacy_launcher in (
         home / "Applications/EmTroLy - Antigravity.command",
         home / ".local/share/applications/emtroly-antigravity.desktop",
@@ -814,15 +1185,18 @@ def install_antigravity_ide_only(values: dict, home: Path, progress=lambda _m: N
                 legacy_launcher.unlink()
             except OSError:
                 pass
-    ide_ver = get_installed_antigravity_version(home)
-    if ide_ver and compare_versions(ide_ver, TARGET_ANTIGRAVITY_IDE_VERSION) > 0:
-        progress(f"✓ Antigravity IDE trên máy (v{ide_ver}) cao hơn bản trong Em Trợ Lý (v{TARGET_ANTIGRAVITY_IDE_VERSION}) — giữ nguyên không cần nâng cấp.")
+    ide_ver = get_installed_antigravity_version(home) or TARGET_ANTIGRAVITY_IDE_VERSION
+    if already_installed:
+        if ide_ver and compare_versions(ide_ver, TARGET_ANTIGRAVITY_IDE_VERSION) > 0:
+            progress(f"✓ Antigravity IDE trên máy (v{ide_ver}) cao hơn bản trong Em Trợ Lý (v{TARGET_ANTIGRAVITY_IDE_VERSION}) — giữ nguyên không cần nâng cấp.")
+        else:
+            ver_note = f" (v{ide_ver})" if ide_ver else ""
+            progress(f"✓ Antigravity IDE chuẩn đã sẵn sàng{ver_note} — giữ nguyên không cài lại.")
     else:
-        ver_note = f" (v{ide_ver})" if ide_ver else ""
-        progress(f"✓ Antigravity IDE chuẩn đã sẵn sàng{ver_note} — giữ nguyên không cài lại.")
+        progress(f"✓ Đã tải & cài đặt Antigravity IDE v{ide_ver} thành công!")
     return {
         "installed": True,
-        "skipped": True,
+        "skipped": already_installed,
         "up_to_date": True,
         "version": ide_ver,
         "cli": str(ide_cli),
@@ -831,19 +1205,18 @@ def install_antigravity_ide_only(values: dict, home: Path, progress=lambda _m: N
 
 
 def install_codex_extension_only(values: dict, home: Path, progress=lambda _m: None) -> dict:
-    """Modular Step 3: Install Codex Extension (`openai.chatgpt`) into Antigravity IDE."""
+    """Modular Step 3: Install Codex Extension (`openai.chatgpt`) into Antigravity IDE (auto-installing IDE if needed)."""
     _, ide_cli = find_antigravity_cli(home)
     if not ide_cli:
-        raise RuntimeError(
-            "antigravity-ide-missing: Máy chưa có Antigravity IDE. "
-            "Hãy cài Phần 2 (Antigravity IDE) trước khi cài Codex Extension."
+        progress("Máy chưa có Antigravity IDE — đang tự động tải & cài đặt Antigravity IDE trước...")
+        download_and_install_antigravity_ide(home, progress=progress)
+    if (values.get("ai_api_key") or "").strip():
+        write_codex_home(
+            home,
+            values.get("ai_api_key", ""),
+            values.get("model", "gpt-6.2-sol"),
+            values.get("base_url", "https://codex.anhlaptrinh.vn/v1"),
         )
-    write_codex_home(
-        home,
-        values.get("ai_api_key", ""),
-        values.get("model", "gpt-6.2-sol"),
-        values.get("base_url", "https://codex.anhlaptrinh.vn/v1"),
-    )
     merged = dict(values, skip_editor=False)
     return install_antigravity_and_extension(merged, home, progress=progress, check_latest=True)
 
