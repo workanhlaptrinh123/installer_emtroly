@@ -959,31 +959,61 @@ def _discover_codex_cli() -> str:
     return ""
 
 
+def _clean_api_key(raw: str) -> str:
+    s = str(raw or "").replace("\ufeff", "").strip().strip("\"'").strip()
+    if s.lower().startswith("bearer "):
+        s = s[7:].strip().strip("\"'").strip()
+    if not s or any(ch in s for ch in ("\r", "\n", " ", "\t")):
+        return ""
+    low = s.lower()
+    if low in ("your_key_here", "none", "null") or low.startswith(("sk-your", "${", "{", "<")):
+        return ""
+    return s
+
+
 def _discover_codex_api_key(raw_editor: Path) -> str:
-    for env_key in ("TOKEN_CODEX_API_KEY", "PBAI_CODEX_API_KEY", "OPENAI_API_KEY"):
-        val = os.environ.get(env_key, "").strip()
-        if val:
-            return val
-    env_file = raw_editor / ".env"
-    if env_file.is_file():
-        for line in env_file.read_text(encoding="utf-8-sig", errors="replace").splitlines():
-            s = line.strip()
-            if s and not s.startswith("#") and "=" in s:
-                k, v = s.split("=", 1)
-                if k.strip() in ("TOKEN_CODEX_API_KEY", "PBAI_CODEX_API_KEY", "OPENAI_API_KEY") and v.strip():
-                    return v.strip().strip("\"'")
+    for env_file in (raw_editor / ".env", raw_editor.parent / ".env"):
+        if env_file.is_file():
+            for line in env_file.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+                s = line.strip()
+                if s and not s.startswith("#") and "=" in s:
+                    k, v = s.split("=", 1)
+                    if k.strip() in ("PBAI_CODEX_API_KEY", "TOKEN_CODEX_API_KEY", "OPENAI_API_KEY"):
+                        cleaned = _clean_api_key(v)
+                        if cleaned:
+                            return cleaned
+    home = Path.home()
     for sec in (
-        Path.home() / "openclaw" / "member-provider.secret",
-        *sorted(Path.home().glob(".openclaw-member-*/member-provider.secret")),
-        Path.home() / ".openclaw" / "member-provider.secret",
+        home / "openclaw" / "member-provider.secret",
+        *sorted(home.glob(".openclaw-member-*/member-provider.secret")),
+        home / ".openclaw" / "member-provider.secret",
     ):
         try:
             if sec.is_file():
-                val = sec.read_text(encoding="utf-8-sig").strip()
+                val = _clean_api_key(sec.read_text(encoding="utf-8-sig"))
                 if val:
                     return val
         except OSError:
             continue
+    auth_files = []
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app:
+        auth_files.append(Path(local_app) / "EmTroLy" / "Codex" / "auth.json")
+    auth_files.extend([home / ".emtroly" / "Codex" / "auth.json", home / ".codex" / "auth.json"])
+    for af in auth_files:
+        try:
+            if af.is_file():
+                ad = json.loads(af.read_text(encoding="utf-8-sig"))
+                if isinstance(ad, dict):
+                    val = _clean_api_key(str(ad.get("OPENAI_API_KEY") or ""))
+                    if val:
+                        return val
+        except (OSError, ValueError, TypeError):
+            continue
+    for env_key in ("TOKEN_CODEX_API_KEY", "PBAI_CODEX_API_KEY", "OPENAI_API_KEY"):
+        val = _clean_api_key(os.environ.get(env_key, ""))
+        if val:
+            return val
     return ""
 
 
@@ -1017,8 +1047,8 @@ def _attempt_codex_self_heal(runtime: Path, raw_editor: Path, error_detail: str)
         )
         env = dict(os.environ)
         if api_key:
-            env.setdefault("OPENAI_API_KEY", api_key)
-            env.setdefault("TOKEN_CODEX_API_KEY", api_key)
+            env["OPENAI_API_KEY"] = api_key
+            env["TOKEN_CODEX_API_KEY"] = api_key
         try:
             res = subprocess.run(
                 [codex_bin, "exec", "--full-auto", prompt],

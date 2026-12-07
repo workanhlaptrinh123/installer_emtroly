@@ -460,6 +460,17 @@ if ($hasTelegram) {
 }
 $secretPath = Join-Path $root 'member-provider.secret'
 [IO.File]::WriteAllText($secretPath, "$key`n", [Text.UTF8Encoding]::new($false))
+try {
+  $realHostProfile = [Environment]::GetFolderPath('UserProfile')
+  if ($env:EMTROLY_SKIP_USER_ENV_SYNC -ne '1' -and $realHostProfile -and $env:USERPROFILE -and
+      ([IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\') -ieq [IO.Path]::GetFullPath($realHostProfile).TrimEnd('\'))) {
+    $oldUserCodexKey = [Environment]::GetEnvironmentVariable('TOKEN_CODEX_API_KEY', 'User')
+    if (-not [string]::IsNullOrWhiteSpace($oldUserCodexKey) -and $oldUserCodexKey.Trim() -cne $key) {
+      [Environment]::SetEnvironmentVariable('TOKEN_CODEX_API_KEY', $key, 'User')
+      $env:TOKEN_CODEX_API_KEY = $key
+    }
+  }
+} catch { }
 $privateFilesToProtect = if ($hasTelegram) { @($tokenPath, $secretPath) } else { @($secretPath) }
 foreach ($privateFile in $privateFilesToProtect) {
   $prevFileAclEap = $ErrorActionPreference

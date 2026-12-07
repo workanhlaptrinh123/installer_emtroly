@@ -1448,7 +1448,10 @@ function Set-EmTroLyPrivateFileAcl([string]$FilePath) {
 }
 
 function Save-EmTroLyLicenseKey {
-  param([Parameter(Mandatory=$true)][string]$ApiKey)
+  param(
+    [Parameter(Mandatory=$true)][string]$ApiKey,
+    [string]$PreviousApiKey = ''
+  )
   $cleanKey = Normalize-EmTroLyApiKey $ApiKey
   if ([string]::IsNullOrWhiteSpace($cleanKey)) { return }
   $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -1495,14 +1498,64 @@ function Save-EmTroLyLicenseKey {
     }
   }
 
+  $prevSecretKey = ($PreviousApiKey | Out-String).Trim()
   if ($env:USERPROFILE) {
     $secFile = Join-Path $env:USERPROFILE 'openclaw\member-provider.secret'
     if (Test-Path -LiteralPath $secFile -PathType Leaf) {
       try {
+        $onDiskPrev = ([IO.File]::ReadAllText($secFile, $utf8NoBom)).Trim()
+        if (-not $prevSecretKey) { $prevSecretKey = $onDiskPrev }
         [IO.File]::WriteAllText($secFile, "$cleanKey`n", $utf8NoBom)
         Set-EmTroLyPrivateFileAcl $secFile
       } catch { }
     }
+  }
+
+  # Sync video app .env keys that were tracking the previous EmTroLy key (never clobber unrelated custom keys)
+  $syncEnvTargets = @()
+  if ($env:LOCALAPPDATA) {
+    $syncEnvTargets += @{ Path = (Join-Path $env:LOCALAPPDATA 'EmTroLy\Apps\mc-video\raw-editor\.env'); Key = 'PBAI_CODEX_API_KEY' }
+  }
+  if ($env:USERPROFILE) {
+    $syncEnvTargets += @{ Path = (Join-Path $env:USERPROFILE 'openclaw\video-factory\.env'); Key = 'TOKEN_CODEX_API_KEY' }
+  }
+  foreach ($item in $syncEnvTargets) {
+    if ($item.Path -and (Test-Path -LiteralPath $item.Path -PathType Leaf)) {
+      try {
+        $rawLines = @([IO.File]::ReadAllLines($item.Path, $utf8NoBom))
+        $changedEnv = $false
+        for ($li = 0; $li -lt $rawLines.Count; $li++) {
+          $ln = $rawLines[$li]
+          if ($ln -match "^\s*$([regex]::Escape($item.Key))\s*=\s*(.*)$") {
+            $curVal = $Matches[1].Trim().Trim('"', "'")
+            if ([string]::IsNullOrWhiteSpace($curVal) -or $curVal -like 'sk-your*' -or ($prevSecretKey -and $curVal -ceq $prevSecretKey)) {
+              if ($curVal -cne $cleanKey) {
+                $rawLines[$li] = "$($item.Key)=$cleanKey"
+                $changedEnv = $true
+              }
+            }
+          }
+        }
+        if ($changedEnv) {
+          [IO.File]::WriteAllText($item.Path, (($rawLines -join "`n").TrimEnd() + "`n"), $utf8NoBom)
+          Set-EmTroLyPrivateFileAcl $item.Path
+        }
+      } catch { }
+    }
+  }
+
+  # Update stale legacy User-level TOKEN_CODEX_API_KEY in HKCU\Environment only on real host profile when already present
+  if ($env:EMTROLY_SKIP_USER_ENV_SYNC -ne '1' -and $env:USERPROFILE) {
+    try {
+      $realProfile = [Environment]::GetFolderPath('UserProfile')
+      if ($realProfile -and ([IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\') -ieq [IO.Path]::GetFullPath($realProfile).TrimEnd('\'))) {
+        $existingUserTokenKey = [Environment]::GetEnvironmentVariable('TOKEN_CODEX_API_KEY', 'User')
+        if (-not [string]::IsNullOrWhiteSpace($existingUserTokenKey) -and $existingUserTokenKey.Trim() -cne $cleanKey) {
+          [Environment]::SetEnvironmentVariable('TOKEN_CODEX_API_KEY', $cleanKey, 'User')
+          $env:TOKEN_CODEX_API_KEY = $cleanKey
+        }
+      }
+    } catch { }
   }
 }
 

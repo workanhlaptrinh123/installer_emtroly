@@ -846,7 +846,131 @@ def _restart_openclaw_gateway_soft(oc_root: Path) -> None:
         pass
 
 
-def start_editor(raw_editor: Path) -> None:
+def _clean_api_key(raw: str) -> str:
+    s = str(raw or "").replace("\ufeff", "").strip().strip("\"'").strip()
+    if s.lower().startswith("bearer "):
+        s = s[7:].strip().strip("\"'").strip()
+    if not s or any(ch in s for ch in ("\r", "\n", " ", "\t")):
+        return ""
+    low = s.lower()
+    if low in ("your_key_here", "none", "null") or low.startswith(("sk-your", "${", "{", "<")):
+        return ""
+    return s
+
+
+def sync_raw_editor_env(target: Path, oc_cfg_path: Path | None = None, explicit_api_key: str = "") -> None:
+    """Seed or repair raw-editor/.env with the active OpenClaw/EmTroLy Codex API key when missing or placeholder."""
+    raw_editor = target / "raw-editor"
+    if not raw_editor.is_dir():
+        return
+    active_key = _clean_api_key(explicit_api_key)
+    home = Path.home()
+    if not active_key:
+        sec_candidates: list[Path] = []
+        if oc_cfg_path is not None:
+            sec_candidates.append(oc_cfg_path.parent / "member-provider.secret")
+        sec_candidates.extend([
+            home / "openclaw" / "member-provider.secret",
+            *sorted(home.glob(".openclaw-member-*/member-provider.secret")),
+            home / ".openclaw" / "member-provider.secret",
+        ])
+        for sec in sec_candidates:
+            try:
+                if sec.is_file():
+                    cand = _clean_api_key(sec.read_text(encoding="utf-8-sig"))
+                    if cand:
+                        active_key = cand
+                        break
+            except OSError:
+                continue
+    if not active_key:
+        local_app = os.environ.get("LOCALAPPDATA", "").strip()
+        auth_candidates = ([Path(local_app) / "EmTroLy" / "Codex" / "auth.json"] if local_app else []) + [
+            home / ".emtroly" / "Codex" / "auth.json",
+            home / ".codex" / "auth.json",
+        ]
+        for af in auth_candidates:
+            try:
+                if af.is_file():
+                    ad = json.loads(af.read_text(encoding="utf-8-sig"))
+                    if isinstance(ad, dict):
+                        cand = _clean_api_key(str(ad.get("OPENAI_API_KEY") or ""))
+                        if cand:
+                            active_key = cand
+                            break
+            except (OSError, ValueError, TypeError):
+                continue
+    if not active_key:
+        return
+
+    env_file = raw_editor / ".env"
+    if not env_file.is_file():
+        env_file.write_text(
+            f"PBAI_CODEX_API_KEY={active_key}\nPBAI_CODEX_BASE_URL=https://codex.anhlaptrinh.vn/v1\n",
+            encoding="utf-8",
+        )
+        return
+
+    try:
+        lines = env_file.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    except OSError:
+        return
+    has_valid_key = False
+    pbai_idx = -1
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        k, v = stripped.split("=", 1)
+        k_clean = k.strip()
+        if k_clean == "PBAI_CODEX_API_KEY":
+            pbai_idx = idx
+            if _clean_api_key(v) and not explicit_api_key:
+                has_valid_key = True
+        elif k_clean in ("TOKEN_CODEX_API_KEY", "OPENAI_API_KEY") and _clean_api_key(v) and not explicit_api_key:
+            has_valid_key = True
+
+    if not has_valid_key:
+        new_line = f"PBAI_CODEX_API_KEY={active_key}"
+        if pbai_idx >= 0:
+            lines[pbai_idx] = new_line
+        else:
+            lines.append(new_line)
+        if not any(ln.strip().startswith(("PBAI_CODEX_BASE_URL=", "OPENAI_BASE_URL=")) for ln in lines):
+            lines.append("PBAI_CODEX_BASE_URL=https://codex.anhlaptrinh.vn/v1")
+        env_file.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+
+
+def stop_idle_editor(raw_editor: Path) -> bool:
+    """Gracefully stop an idle local raw-editor server on 127.0.0.1:8183 so updated overlays & credentials load fresh."""
+    if os.environ.get("MC_VIDEO_SKIP_DEPENDENCIES", "").strip() == "1":
+        return False
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8183/api/health", timeout=1) as resp:
+            info = json.load(resp)
+    except (OSError, ValueError):
+        return True
+    if info.get("service") != "phongbanai-raw-editor" or info.get("busy") is True:
+        return False
+    try:
+        req = urllib.request.Request(
+            "http://127.0.0.1:8183/api/shutdown",
+            data=b"{}",
+            headers={"Content-Type": "application/json", "Host": "127.0.0.1:8183", "X-PBAI-Editor": "1"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=2) as resp:
+            if resp.status == 200:
+                __import__("time").sleep(0.35)
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def start_editor(raw_editor: Path, *, restart_if_idle: bool = False) -> None:
+    if restart_if_idle:
+        stop_idle_editor(raw_editor)
     try:
         with urllib.request.urlopen("http://127.0.0.1:8183/api/health", timeout=1) as response:
             running = json.load(response).get("service") == "phongbanai-raw-editor"
@@ -857,7 +981,14 @@ def start_editor(raw_editor: Path) -> None:
         return
     python = raw_editor / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     command = [str(python), str(raw_editor / "server.py"), "serve", "--open"]
-    kwargs = {"cwd": str(raw_editor), "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    clean_env = {k: v for k, v in os.environ.items() if k != "TOKEN_CODEX_API_KEY"}
+    kwargs: dict = {
+        "cwd": str(raw_editor),
+        "env": clean_env,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
     if os.name == "nt":
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
     else:
@@ -897,12 +1028,15 @@ def main() -> int:
     already_ready = (target / "raw-editor" / "server.py").is_file() and _is_ditto_ready_on_target(target)
     if args.open_only and already_ready:
         apply_module_overlays(target, str(lock.get("version") or ""), prefer_remote=False)
-        start_editor(target / "raw-editor")
+        sync_raw_editor_env(target, find_openclaw_config_optional())
+        start_editor(target / "raw-editor", restart_if_idle=True)
         return 0
 
     if (args.configure_only or (not args.update and not args.reinstall and bool(tg_opts.get("explicit")))) and already_ready:
         apply_module_overlays(target, str(lock.get("version") or ""), prefer_remote=False)
         oc_cfg_path = find_openclaw_config_optional()
+        sync_raw_editor_env(target, oc_cfg_path, str(tg_opts.get("api_key") or ""))
+        stop_idle_editor(target / "raw-editor")
         tg_res = None
         if oc_cfg_path:
             tg_res = merge_plugin_config(oc_cfg_path, target, lock, tg_opts=tg_opts)
@@ -948,6 +1082,8 @@ def main() -> int:
         if _version_key(latest["version"]) <= _version_key(str(current.get("version") or "")) and _is_ditto_ready_on_target(target):
             apply_module_overlays(target, str(current.get("version") or latest["version"]), prefer_remote=False)
             oc_cfg_path = find_openclaw_config_optional()
+            sync_raw_editor_env(target, oc_cfg_path, str(tg_opts.get("api_key") or ""))
+            stop_idle_editor(target / "raw-editor")
             if oc_cfg_path:
                 merge_plugin_config(oc_cfg_path, target, lock, tg_opts=tg_opts)
             print(f"MC Video & bộ khẩu hình Ditto đang ở bản mới nhất {current.get('version') or latest['version']}.", flush=True)
@@ -967,8 +1103,10 @@ def main() -> int:
     resolved_ver = str(source_manifest.get("version") or lock.get("version") or "")
     apply_module_overlays(target, resolved_ver, prefer_remote=bool(args.update))
     raw_editor = target / "raw-editor"
-    install_dependencies(raw_editor)
     oc_cfg_path = find_openclaw_config_optional()
+    sync_raw_editor_env(target, oc_cfg_path, str(tg_opts.get("api_key") or ""))
+    install_dependencies(raw_editor)
+    stop_idle_editor(raw_editor)
     tg_res = None
     if oc_cfg_path:
         tg_res = merge_plugin_config(oc_cfg_path, target, lock, tg_opts=tg_opts)

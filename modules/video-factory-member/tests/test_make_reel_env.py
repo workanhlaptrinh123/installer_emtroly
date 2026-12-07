@@ -66,6 +66,69 @@ class MakeReelEnvTests(unittest.TestCase):
             ):
                 self.assertEqual(make_reel.load_codex_api_key(), "sk-test-member-secret")
 
+    def test_generate_ai_image_fails_over_when_stale_env_key_returns_http_401(self):
+        import base64
+        import io
+        import urllib.error
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            secret = home / "openclaw" / "member-provider.secret"
+            secret.parent.mkdir(parents=True)
+            secret.write_text("sk-valid-member-key-999\n", encoding="utf-8")
+
+            seen_auth = []
+            fake_png = b"\x89PNG\r\n\x1a\n" + (b"X" * 12000)
+
+            class _Resp:
+                def __init__(self, payload: bytes):
+                    self._buf = io.BytesIO(payload)
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def read(self):
+                    return self._buf.read()
+
+            def fake_urlopen(req, timeout=300):
+                auth = req.get_header("Authorization") or ""
+                seen_auth.append(auth)
+                if auth == "Bearer sk-stale-hkcu-key-000":
+                    raise urllib.error.HTTPError(
+                        req.full_url, 401, "Unauthorized", hdrs=None, fp=io.BytesIO(b'{"error":"Unauthorized"}')
+                    )
+                if auth == "Bearer sk-valid-member-key-999":
+                    body = json.dumps({"data": [{"b64_json": base64.b64encode(fake_png).decode("ascii")}]}).encode("utf-8")
+                    return _Resp(body)
+                raise AssertionError(f"Unexpected Authorization header: {auth}")
+
+            make_reel._WORKING_CODEX_KEY = ""
+            out_png = home / "out.png"
+            with (
+                mock.patch.dict(
+                    os.environ,
+                    {"TOKEN_CODEX_API_KEY": "sk-stale-hkcu-key-000", "LOCALAPPDATA": str(home / "local")},
+                    clear=True,
+                ),
+                mock.patch.object(make_reel, "OPENCLAW_DIR", home / "openclaw"),
+                mock.patch.object(make_reel, "ROOT", home / "vf"),
+                mock.patch.object(make_reel, "CACHE_DIR", home / "cache"),
+                mock.patch.object(make_reel.Path, "home", return_value=home),
+                mock.patch.object(make_reel.urllib.request, "urlopen", side_effect=fake_urlopen),
+            ):
+                res_path = make_reel.generate_ai_image(
+                    "Studio portrait",
+                    out_png,
+                    "sk-stale-hkcu-key-000",
+                    {"img_size": "1024x1536", "comp_desc": "vertical 9:16 composition"},
+                )
+                self.assertEqual(res_path, out_png)
+                self.assertTrue(out_png.is_file())
+                self.assertEqual(seen_auth, ["Bearer sk-stale-hkcu-key-000", "Bearer sk-valid-member-key-999"])
+
     def test_fast_renderer_hook_and_subtitle_png_render_cleanly(self):
         font = VIDEO_FACTORY_DIR / "assets" / "fonts" / "BeVietnamPro-Bold.ttf"
         with tempfile.TemporaryDirectory() as tmp:

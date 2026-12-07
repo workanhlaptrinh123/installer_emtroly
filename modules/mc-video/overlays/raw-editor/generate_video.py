@@ -343,31 +343,133 @@ def settings(brief, script="", image=None):
     return Settings(key, brief, script, photo, seconds, runtime, python)
 
 
-def configured_key():
-    names = ("TOKEN_CODEX_API_KEY", "PBAI_CODEX_API_KEY", "OPENAI_API_KEY")
-    local = speech.tts.load_env(edit.HERE / ".env")
-    found = next((value for settings in (os.environ, local) for name in names
-                  if (value := settings.get(name, "").strip())), "")
-    if found:
-        return found
+_WORKING_CODEX_KEY = ""
+
+
+def _clean_api_key(raw) -> str:
+    s = str(raw or "").replace("\ufeff", "").strip().strip("\"'").strip()
+    if s.lower().startswith("bearer "):
+        s = s[7:].strip().strip("\"'").strip()
+    if not s or any(ch in s for ch in ("\r", "\n", " ", "\t")):
+        return ""
+    low = s.lower()
+    if low in ("your_key_here", "none", "null") or low.startswith(("sk-your", "${", "{", "<")):
+        return ""
+    return s
+
+
+def _iter_credential_sources():
+    names = ("PBAI_CODEX_API_KEY", "TOKEN_CODEX_API_KEY", "OPENAI_API_KEY")
+    for env_path in (edit.HERE / ".env", edit.HERE.parent / ".env"):
+        try:
+            local = speech.tts.load_env(env_path)
+        except Exception:
+            local = {}
+        for name in names:
+            val = _clean_api_key(local.get(name, ""))
+            if val:
+                yield ("local_env", val)
+
+    home = Path.home()
     for secret_file in (
-        Path.home() / "openclaw" / "member-provider.secret",
-        *[p / "member-provider.secret" for p in sorted(Path.home().glob(".openclaw-member-*"))],
-        Path.home() / ".openclaw" / "member-provider.secret",
+        home / "openclaw" / "member-provider.secret",
+        *[p / "member-provider.secret" for p in sorted(home.glob(".openclaw-member-*"))],
+        home / ".openclaw" / "member-provider.secret",
     ):
         try:
             if secret_file.is_file():
-                val = secret_file.read_text(encoding="utf-8-sig").strip()
+                val = _clean_api_key(secret_file.read_text(encoding="utf-8-sig"))
                 if val:
-                    return val
+                    yield ("member_secret", val)
         except OSError:
             continue
-    return ""
+
+    for oc_json in (
+        home / "openclaw" / "openclaw.json",
+        *[p / "openclaw.json" for p in sorted(home.glob(".openclaw-member-*"))],
+        home / ".openclaw" / "openclaw.json",
+    ):
+        try:
+            if oc_json.is_file():
+                cfg = json.loads(oc_json.read_text(encoding="utf-8-sig"))
+                providers = (cfg.get("models") or {}).get("providers") or {}
+                for pname in ("customer", "9router", "codex", "openai"):
+                    prov = providers.get(pname)
+                    if isinstance(prov, dict) and isinstance(prov.get("apiKey"), str):
+                        val = _clean_api_key(prov["apiKey"])
+                        if val:
+                            yield ("openclaw_json", val)
+        except (OSError, ValueError, TypeError):
+            continue
+
+    auth_files = []
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app:
+        auth_files.append(Path(local_app) / "EmTroLy" / "Codex" / "auth.json")
+    auth_files.extend([
+        home / ".emtroly" / "Codex" / "auth.json",
+        home / ".codex" / "auth.json",
+    ])
+    for auth_file in auth_files:
+        try:
+            if auth_file.is_file():
+                ad = json.loads(auth_file.read_text(encoding="utf-8-sig"))
+                if isinstance(ad, dict):
+                    val = _clean_api_key(ad.get("OPENAI_API_KEY", ""))
+                    if val:
+                        yield ("codex_auth", val)
+        except (OSError, ValueError, TypeError):
+            continue
+
+    for name in ("TOKEN_CODEX_API_KEY", "PBAI_CODEX_API_KEY", "OPENAI_API_KEY"):
+        val = _clean_api_key(os.environ.get(name, ""))
+        if val:
+            yield ("os_env", val)
+
+
+def configured_keys(preferred="") -> list[str]:
+    discovered = [val for _, val in _iter_credential_sources()]
+    ordered: list[str] = []
+
+    def _add(raw_val):
+        cleaned = _clean_api_key(raw_val)
+        if cleaned and cleaned not in ordered:
+            ordered.append(cleaned)
+
+    if _WORKING_CODEX_KEY and (_WORKING_CODEX_KEY in discovered or _WORKING_CODEX_KEY == _clean_api_key(preferred)):
+        _add(_WORKING_CODEX_KEY)
+    _add(preferred)
+    for val in discovered:
+        _add(val)
+    return ordered
+
+
+def configured_key():
+    names = ("TOKEN_CODEX_API_KEY", "PBAI_CODEX_API_KEY", "OPENAI_API_KEY")
+    local = speech.tts.load_env(edit.HERE / ".env")
+    if _WORKING_CODEX_KEY:
+        active_pool = {val for _, val in _iter_credential_sources()}
+        if _WORKING_CODEX_KEY in active_pool:
+            return _WORKING_CODEX_KEY
+    found = next(
+        (
+            cleaned
+            for settings in (os.environ, local)
+            for name in names
+            if (cleaned := _clean_api_key(settings.get(name, "")))
+        ),
+        "",
+    )
+    if found:
+        return found
+    pool = configured_keys()
+    return pool[0] if pool else ""
 
 
 def configured_base_url():
     local = speech.tts.load_env(edit.HERE / ".env")
-    value = speech.tts.env_value(local, "PBAI_CODEX_BASE_URL") or ROOT
+    raw_val = (local.get("PBAI_CODEX_BASE_URL") or os.environ.get("PBAI_CODEX_BASE_URL") or "").strip().strip("\"'")
+    value = raw_val or ROOT
     url = urlsplit(value)
     localhost = url.hostname in ("localhost", "127.0.0.1", "::1")
     if (not url.hostname or url.username is not None or url.query or url.fragment
@@ -404,38 +506,68 @@ def _retry_sleep_seconds(err_body, headers, attempt):
 
 
 def gateway(key, endpoint, data, label, maximum):
+    global _WORKING_CODEX_KEY
     url = configured_base_url() + endpoint
     payload_bytes = json.dumps(data).encode("utf-8")
+    candidates = configured_keys(key)
+    if not candidates:
+        raise ValueError("Chưa có khóa API Codex hợp lệ trên máy. Kiểm tra khóa trong Em Trợ Lý rồi thử lại.")
+
     last_http = None
-    for attempt in range(4):
-        req = Request(url, data=payload_bytes,
-                      headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
-                               "User-Agent": "EmTroLy-MCVideo/2.0"})
-        try:
-            with build_opener(NoRedirect()).open(req, timeout=300) as response:
-                blob = response.read(maximum+1)
-            if len(blob) > maximum:
-                raise ValueError(f"Kết quả {label} quá lớn.")
-            result = json.loads(blob)
-            if not isinstance(result, dict) or "error" in result:
-                raise ValueError(f"Codex chưa trả về kết quả {label}.")
-            return result
-        except HTTPError as e:
-            err_body = ""
+    for cand_idx, cand_key in enumerate(candidates):
+        has_more_keys = cand_idx + 1 < len(candidates)
+        for attempt in range(4):
+            req = Request(
+                url,
+                data=payload_bytes,
+                headers={
+                    "Authorization": "Bearer " + cand_key,
+                    "Content-Type": "application/json",
+                    "User-Agent": "EmTroLy-MCVideo/2.0",
+                },
+            )
             try:
-                err_body = e.read().decode("utf-8", errors="replace")[:400]
-            except Exception:
-                pass
-            last_http = e.code
-            if e.code in (408, 429, 500, 502, 503, 504) and attempt < 3:
-                time.sleep(_retry_sleep_seconds(err_body, getattr(e, "headers", None), attempt))
-                continue
-            raise ValueError(f"Codex không tạo được {label} (HTTP {e.code}). Kiểm tra khóa hoặc hạn mức rồi thử lại.") from None
-        except (URLError, TimeoutError, UnicodeError, json.JSONDecodeError):
-            if attempt < 3:
-                time.sleep(4.0 + 4.0 * attempt)
-                continue
-            raise ValueError(f"Không nhận được kết quả {label} từ Codex. Thử lại sau.") from None
+                with build_opener(NoRedirect()).open(req, timeout=300) as response:
+                    blob = response.read(maximum + 1)
+                if len(blob) > maximum:
+                    raise ValueError(f"Kết quả {label} quá lớn.")
+                result = json.loads(blob)
+                if not isinstance(result, dict) or "error" in result:
+                    err_obj = result.get("error") if isinstance(result, dict) else None
+                    err_str = json.dumps(err_obj, ensure_ascii=False).lower() if err_obj is not None else ""
+                    if has_more_keys and any(t in err_str for t in ("401", "unauthorized", "invalid_api_key", "api key")):
+                        if _WORKING_CODEX_KEY == cand_key:
+                            _WORKING_CODEX_KEY = ""
+                        break
+                    raise ValueError(f"Codex chưa trả về kết quả {label}.")
+                _WORKING_CODEX_KEY = cand_key
+                return result
+            except HTTPError as e:
+                err_body = ""
+                try:
+                    err_body = e.read().decode("utf-8", errors="replace")[:400]
+                except Exception:
+                    pass
+                last_http = e.code
+                if e.code in (401, 403):
+                    if _WORKING_CODEX_KEY == cand_key:
+                        _WORKING_CODEX_KEY = ""
+                    if has_more_keys:
+                        break
+                    raise ValueError(
+                        f"Codex không tạo được {label} (HTTP {e.code}). Kiểm tra khóa hoặc hạn mức rồi thử lại."
+                    ) from None
+                if e.code in (408, 429, 500, 502, 503, 504) and attempt < 3:
+                    time.sleep(_retry_sleep_seconds(err_body, getattr(e, "headers", None), attempt))
+                    continue
+                raise ValueError(
+                    f"Codex không tạo được {label} (HTTP {e.code}). Kiểm tra khóa hoặc hạn mức rồi thử lại."
+                ) from None
+            except (URLError, TimeoutError, UnicodeError, json.JSONDecodeError):
+                if attempt < 3:
+                    time.sleep(4.0 + 4.0 * attempt)
+                    continue
+                raise ValueError(f"Không nhận được kết quả {label} từ Codex. Thử lại sau.") from None
     raise ValueError(f"Codex không tạo được {label} (HTTP {last_http or 502}). Kiểm tra khóa hoặc hạn mức rồi thử lại.")
 
 

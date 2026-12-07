@@ -1241,10 +1241,14 @@ print(account_name)
       }
 
       if (-not [string]::IsNullOrWhiteSpace($newApiKey)) {
+        $prevSecretBeforeUpdate = ''
+        if (Test-Path -LiteralPath $secretPath -PathType Leaf) {
+          try { $prevSecretBeforeUpdate = ([IO.File]::ReadAllText($secretPath, $utf8NoBom)).Trim() } catch { }
+        }
         [IO.File]::WriteAllText($secretPath, "$newApiKey`n", $utf8NoBom)
         Protect-EmTroLySecretFile $secretPath
         if (Get-Command Save-EmTroLyLicenseKey -ErrorAction SilentlyContinue) {
-          try { Save-EmTroLyLicenseKey -ApiKey $newApiKey } catch { }
+          try { Save-EmTroLyLicenseKey -ApiKey $newApiKey -PreviousApiKey $prevSecretBeforeUpdate } catch { }
         }
       }
 

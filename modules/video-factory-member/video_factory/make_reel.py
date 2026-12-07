@@ -173,27 +173,89 @@ def media_duration(path: Path) -> float:
     return float(ffprobe_info(path)["format"]["duration"])
 
 
-def load_codex_api_key() -> str:
-    key = os.environ.get("TOKEN_CODEX_API_KEY", "").strip()
-    if key:
-        return key
-    secret_candidates = [
-        OPENCLAW_DIR / "member-provider.secret",
-        Path.home() / "openclaw" / "member-provider.secret",
-        *[p / "member-provider.secret" for p in sorted(Path.home().glob(".openclaw-member-*"))],
-        Path.home() / ".openclaw" / "member-provider.secret",
-    ]
-    for secret_file in secret_candidates:
-        if secret_file.is_file():
-            key = secret_file.read_text(encoding="utf-8-sig").strip()
-            if key:
-                return key
+_WORKING_CODEX_KEY = ""
+
+
+def _clean_codex_key(raw: str) -> str:
+    s = str(raw or "").replace("\ufeff", "").strip().strip("\"'").strip()
+    if s.lower().startswith("bearer "):
+        s = s[7:].strip().strip("\"'").strip()
+    if not s or any(ch in s for ch in ("\r", "\n", " ", "\t")):
+        return ""
+    low = s.lower()
+    if low in ("your_key_here", "none", "null") or low.startswith(("sk-your", "${", "{", "<")):
+        return ""
+    return s
+
+
+def load_codex_api_keys(preferred: str = "") -> list[str]:
+    ordered: list[str] = []
+
+    def _add(raw_val: str) -> None:
+        cleaned = _clean_codex_key(raw_val)
+        if cleaned and cleaned not in ordered:
+            ordered.append(cleaned)
+
+    discovered: list[str] = []
     env_file = ROOT / ".env"
     if env_file.is_file():
-        for line in env_file.read_text(encoding="utf-8-sig").splitlines():
-            line = line.strip()
-            if line.startswith("TOKEN_CODEX_API_KEY="):
-                return line.split("=", 1)[1].strip().strip('"').strip("'")
+        for line in env_file.read_text(encoding="utf-8-sig", errors="ignore").splitlines():
+            s = line.strip()
+            if s and not s.startswith("#") and "=" in s:
+                k, v = s.split("=", 1)
+                if k.strip() in ("TOKEN_CODEX_API_KEY", "PBAI_CODEX_API_KEY", "OPENAI_API_KEY"):
+                    cleaned = _clean_codex_key(v)
+                    if cleaned:
+                        discovered.append(cleaned)
+
+    home = Path.home()
+    for secret_file in (
+        OPENCLAW_DIR / "member-provider.secret",
+        home / "openclaw" / "member-provider.secret",
+        *[p / "member-provider.secret" for p in sorted(home.glob(".openclaw-member-*"))],
+        home / ".openclaw" / "member-provider.secret",
+    ):
+        try:
+            if secret_file.is_file():
+                cleaned = _clean_codex_key(secret_file.read_text(encoding="utf-8-sig"))
+                if cleaned:
+                    discovered.append(cleaned)
+        except OSError:
+            continue
+
+    auth_files = []
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_app:
+        auth_files.append(Path(local_app) / "EmTroLy" / "Codex" / "auth.json")
+    auth_files.extend([home / ".emtroly" / "Codex" / "auth.json", home / ".codex" / "auth.json"])
+    for af in auth_files:
+        try:
+            if af.is_file():
+                ad = json.loads(af.read_text(encoding="utf-8-sig"))
+                if isinstance(ad, dict):
+                    cleaned = _clean_codex_key(str(ad.get("OPENAI_API_KEY") or ""))
+                    if cleaned:
+                        discovered.append(cleaned)
+        except (OSError, ValueError, TypeError):
+            continue
+
+    for env_name in ("TOKEN_CODEX_API_KEY", "PBAI_CODEX_API_KEY", "OPENAI_API_KEY"):
+        cleaned = _clean_codex_key(os.environ.get(env_name, ""))
+        if cleaned:
+            discovered.append(cleaned)
+
+    if _WORKING_CODEX_KEY and (_WORKING_CODEX_KEY in discovered or _WORKING_CODEX_KEY == _clean_codex_key(preferred)):
+        _add(_WORKING_CODEX_KEY)
+    _add(preferred)
+    for val in discovered:
+        _add(val)
+    return ordered
+
+
+def load_codex_api_key() -> str:
+    keys = load_codex_api_keys()
+    if keys:
+        return keys[0]
     raise RuntimeError("TOKEN_CODEX_API_KEY not found in env or member-provider.secret")
 
 
@@ -599,55 +661,69 @@ def generate_ai_image(prompt: str, dest_png: Path, api_key: str, preset: dict) -
         "n": 1,
     }).encode("utf-8")
 
+    global _WORKING_CODEX_KEY
+    candidate_keys = load_codex_api_keys(api_key)
+    if not candidate_keys:
+        raise RuntimeError("TOKEN_CODEX_API_KEY not found in env or member-provider.secret")
     last_err = None
-    for attempt in range(5):
-        wait_override = 0.0
-        try:
-            with _AI_IMAGE_SEM:
-                with _AI_IMAGE_RATE_LOCK:
-                    now = time.monotonic()
-                    gap = 1.25 - (now - _AI_IMAGE_LAST_REQ[0])
-                    if gap > 0:
-                        time.sleep(gap)
-                    _AI_IMAGE_LAST_REQ[0] = time.monotonic()
-                req = urllib.request.Request(
-                    IMAGE_URL,
-                    data=body,
-                    headers={
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json",
-                        "User-Agent": "OpenClawVideoFactory/1.0",
-                    },
-                )
-                with urllib.request.urlopen(req, timeout=300) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                item = data["data"][0]
-                if item.get("b64_json"):
-                    raw = base64.b64decode(item["b64_json"])
-                else:
-                    img_req = urllib.request.Request(item["url"], headers={"User-Agent": "OpenClawVideoFactory/1.0"})
-                    with urllib.request.urlopen(img_req, timeout=120) as img_resp:
-                        raw = img_resp.read()
-            if len(raw) < 10000:
-                raise ValueError("Generated image too small")
-            cached.write_bytes(raw)
-            shutil.copy2(cached, dest_png)
-            return dest_png
-        except urllib.error.HTTPError as exc:
-            err_body = ""
+    for key_idx, cand_key in enumerate(candidate_keys):
+        has_more_keys = key_idx + 1 < len(candidate_keys)
+        for attempt in range(5):
+            wait_override = 0.0
             try:
-                err_body = exc.read().decode("utf-8", errors="replace")[:400]
-            except Exception:
-                pass
-            last_err = RuntimeError(f"HTTP {exc.code}: {err_body or exc.reason}")
-            if exc.code in (400, 401, 403):
-                break
-            wait_override = _parse_retry_wait_seconds(err_body, getattr(exc, "headers", None), attempt)
-        except Exception as exc:
-            last_err = exc
-            wait_override = min(35.0, 4.0 + 4.0 * attempt)
-        if attempt < 4:
-            time.sleep(wait_override)
+                with _AI_IMAGE_SEM:
+                    with _AI_IMAGE_RATE_LOCK:
+                        now = time.monotonic()
+                        gap = 1.25 - (now - _AI_IMAGE_LAST_REQ[0])
+                        if gap > 0:
+                            time.sleep(gap)
+                        _AI_IMAGE_LAST_REQ[0] = time.monotonic()
+                    req = urllib.request.Request(
+                        IMAGE_URL,
+                        data=body,
+                        headers={
+                            "Authorization": f"Bearer {cand_key}",
+                            "Content-Type": "application/json",
+                            "User-Agent": "OpenClawVideoFactory/1.0",
+                        },
+                    )
+                    with urllib.request.urlopen(req, timeout=300) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                    item = data["data"][0]
+                    if item.get("b64_json"):
+                        raw = base64.b64decode(item["b64_json"])
+                    else:
+                        img_req = urllib.request.Request(item["url"], headers={"User-Agent": "OpenClawVideoFactory/1.0"})
+                        with urllib.request.urlopen(img_req, timeout=120) as img_resp:
+                            raw = img_resp.read()
+                if len(raw) < 10000:
+                    raise ValueError("Generated image too small")
+                _WORKING_CODEX_KEY = cand_key
+                cached.write_bytes(raw)
+                shutil.copy2(cached, dest_png)
+                return dest_png
+            except urllib.error.HTTPError as exc:
+                err_body = ""
+                try:
+                    err_body = exc.read().decode("utf-8", errors="replace")[:400]
+                except Exception:
+                    pass
+                last_err = RuntimeError(f"HTTP {exc.code}: {err_body or exc.reason}")
+                if exc.code in (401, 403):
+                    if _WORKING_CODEX_KEY == cand_key:
+                        _WORKING_CODEX_KEY = ""
+                    break
+                if exc.code == 400:
+                    has_more_keys = False
+                    break
+                wait_override = _parse_retry_wait_seconds(err_body, getattr(exc, "headers", None), attempt)
+            except Exception as exc:
+                last_err = exc
+                wait_override = min(35.0, 4.0 + 4.0 * attempt)
+            if attempt < 4:
+                time.sleep(wait_override)
+        if not has_more_keys:
+            break
 
     # Graceful studio backdrop fallback on prolonged upstream outage (not written to cache so next run retries AI)
     if last_err is not None and not str(last_err).startswith(("HTTP 401", "HTTP 403")):
@@ -1059,29 +1135,36 @@ def _proofread_word_cues_with_codex(word_cues: list, hint_text: str) -> list:
             {"role": "user", "content": json.dumps({"reference": hint_text[:700], "tokens": " ".join(indexed)}, ensure_ascii=False)},
         ],
     }).encode("utf-8")
-    try:
-        req = urllib.request.Request(
-            "https://codex.anhlaptrinh.vn/v1/chat/completions",
-            data=body,
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "User-Agent": "OpenClawVideoFactory/2.0"},
-        )
-        with urllib.request.urlopen(req, timeout=25) as resp:
-            res_json = json.loads(resp.read().decode("utf-8"))
-        txt = str(((res_json.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-        txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.I)
-        bs, be = txt.find("{"), txt.rfind("}")
-        if bs >= 0 and be > bs:
-            fixes = ( _repair_mojibake_tree(json.loads(txt[bs : be + 1])) or {} ).get("fixes")
-            if isinstance(fixes, dict) and fixes:
-                out = list(word_cues)
-                for k_idx, new_tok in fixes.items():
-                    idx = int(k_idx) if str(k_idx).isdigit() else -1
-                    clean_tok = _polish_vietnamese_sub_text(str(new_tok or "").strip())
-                    if 0 <= idx < len(out) and clean_tok and len(clean_tok.split()) <= 2:
-                        out[idx] = (out[idx][0], out[idx][1], clean_tok)
-                return out
-    except Exception:
-        pass
+    candidate_keys = load_codex_api_keys(api_key)
+    for cand_key in candidate_keys:
+        try:
+            req = urllib.request.Request(
+                "https://codex.anhlaptrinh.vn/v1/chat/completions",
+                data=body,
+                headers={"Authorization": f"Bearer {cand_key}", "Content-Type": "application/json", "User-Agent": "OpenClawVideoFactory/2.0"},
+            )
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                res_json = json.loads(resp.read().decode("utf-8"))
+            txt = str(((res_json.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.I)
+            bs, be = txt.find("{"), txt.rfind("}")
+            if bs >= 0 and be > bs:
+                fixes = ( _repair_mojibake_tree(json.loads(txt[bs : be + 1])) or {} ).get("fixes")
+                if isinstance(fixes, dict) and fixes:
+                    out = list(word_cues)
+                    for k_idx, new_tok in fixes.items():
+                        idx = int(k_idx) if str(k_idx).isdigit() else -1
+                        clean_tok = _polish_vietnamese_sub_text(str(new_tok or "").strip())
+                        if 0 <= idx < len(out) and clean_tok and len(clean_tok.split()) <= 2:
+                            out[idx] = (out[idx][0], out[idx][1], clean_tok)
+                    return out
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                continue
+            break
+        except Exception:
+            break
     return word_cues
 
 

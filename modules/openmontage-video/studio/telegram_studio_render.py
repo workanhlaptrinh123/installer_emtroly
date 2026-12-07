@@ -139,26 +139,46 @@ def load_studio_env(om_root: Path) -> dict[str, str]:
     return merged
 
 
-def resolve_ai_provider(om_root: Path, env_vars: dict[str, str] | None = None) -> dict[str, str] | None:
+def _clean_studio_api_key(raw: str) -> str:
+    s = str(raw or "").replace("\ufeff", "").strip().strip("\"'").strip()
+    if s.lower().startswith("bearer "):
+        s = s[7:].strip().strip("\"'").strip()
+    if not s or any(ch in s for ch in ("\r", "\n", " ", "\t")):
+        return ""
+    low = s.lower()
+    if low in ("your_key_here", "none", "null") or low.startswith(("sk-your", "${", "{", "<")):
+        return ""
+    return s
+
+
+def resolve_ai_provider(om_root: Path, env_vars: dict[str, str] | None = None) -> dict[str, Any] | None:
     env = env_vars if env_vars is not None else load_studio_env(om_root)
-    env_key = (
-        env.get("OPENAI_API_KEY")
-        or env.get("TOKEN_CODEX_API_KEY")
-        or env.get("PBAI_CODEX_API_KEY")
-        or ""
-    ).strip()
     env_base = (
         env.get("OPENAI_BASE_URL")
         or env.get("PBAI_CODEX_BASE_URL")
         or ""
-    ).strip()
-    if env_key and not env_key.startswith(("sk-your", "${")):
-        return {
-            "base_url": (env_base or DEFAULT_CODEX_BASE_URL).rstrip("/"),
-            "api_key": env_key,
-            "chat_model": env.get("OPENAI_CHAT_MODEL") or CHAT_MODEL_CANDIDATES[0],
-            "image_model": env.get("OPENAI_IMAGE_MODEL") or IMAGE_MODEL,
-        }
+    ).strip().strip("\"'")
+
+    candidates: list[dict[str, str]] = []
+
+    def _add_candidate(base_url: str, key_val: str, chat_model: str, image_model: str) -> None:
+        cleaned = _clean_studio_api_key(key_val)
+        if not cleaned or any(c["api_key"] == cleaned for c in candidates):
+            return
+        candidates.append({
+            "base_url": (base_url or DEFAULT_CODEX_BASE_URL).rstrip("/"),
+            "api_key": cleaned,
+            "chat_model": chat_model or CHAT_MODEL_CANDIDATES[0],
+            "image_model": image_model or IMAGE_MODEL,
+        })
+
+    for k_name in ("OPENAI_API_KEY", "TOKEN_CODEX_API_KEY", "PBAI_CODEX_API_KEY"):
+        _add_candidate(
+            env_base or DEFAULT_CODEX_BASE_URL,
+            env.get(k_name) or "",
+            env.get("OPENAI_CHAT_MODEL") or CHAT_MODEL_CANDIDATES[0],
+            env.get("OPENAI_IMAGE_MODEL") or IMAGE_MODEL,
+        )
 
     home = Path.home()
     secret_key = ""
@@ -169,8 +189,8 @@ def resolve_ai_provider(om_root: Path, env_vars: dict[str, str] | None = None) -
     ):
         if secret_file.is_file():
             try:
-                val = secret_file.read_text(encoding="utf-8-sig").strip()
-                if val and not val.startswith("${"):
+                val = _clean_studio_api_key(secret_file.read_text(encoding="utf-8-sig"))
+                if val:
                     secret_key = val
                     break
             except OSError:
@@ -202,59 +222,79 @@ def resolve_ai_provider(om_root: Path, env_vars: dict[str, str] | None = None) -
                     if isinstance(m, dict) and m.get("id") and "image" not in str(m.get("id")).lower()
                 ]
                 chat_m = models[0] if models else CHAT_MODEL_CANDIDATES[0]
-                return {
-                    "base_url": str(prov["baseUrl"]).rstrip("/"),
-                    "api_key": eff_k,
-                    "chat_model": chat_m,
-                    "image_model": IMAGE_MODEL,
-                }
+                _add_candidate(str(prov["baseUrl"]), eff_k, chat_m, IMAGE_MODEL)
         except Exception:
             continue
 
     if secret_key:
-        return {
-            "base_url": (env_base or DEFAULT_CODEX_BASE_URL).rstrip("/"),
-            "api_key": secret_key,
-            "chat_model": CHAT_MODEL_CANDIDATES[0],
-            "image_model": IMAGE_MODEL,
-        }
-    return None
+        _add_candidate(env_base or DEFAULT_CODEX_BASE_URL, secret_key, CHAT_MODEL_CANDIDATES[0], IMAGE_MODEL)
 
-
-def _call_chat_json(ai_cfg: dict[str, str], system_prompt: str, user_prompt: str, timeout: int = 50) -> dict[str, Any] | None:
-    models_to_try = [ai_cfg["chat_model"], *[m for m in CHAT_MODEL_CANDIDATES if m != ai_cfg["chat_model"]]]
-    for chat_model in models_to_try[:3]:
-        payload = {
-            "model": chat_model,
-            "temperature": 0.45,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        }
-        req = urllib.request.Request(
-            f"{ai_cfg['base_url']}/chat/completions",
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {ai_cfg['api_key']}",
-                "Content-Type": "application/json",
-                "User-Agent": "EmTroLy-OpenMontageStudio/2.0",
-            },
-            method="POST",
-        )
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    auth_files = ([Path(local_app) / "EmTroLy" / "Codex" / "auth.json"] if local_app else []) + [
+        home / ".emtroly" / "Codex" / "auth.json",
+        home / ".codex" / "auth.json",
+    ]
+    for af in auth_files:
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                body = json.loads(resp.read().decode("utf-8"))
-            content = (((body.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
-            raw = content.strip()
-            if raw.startswith("```"):
-                raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE | re.DOTALL).strip()
-            start = raw.find("{")
-            end = raw.rfind("}")
-            if start >= 0 and end > start:
-                return repair_mojibake_tree(json.loads(raw[start : end + 1]))
+            if af.is_file():
+                ad = json.loads(af.read_text(encoding="utf-8-sig"))
+                if isinstance(ad, dict):
+                    _add_candidate(env_base or DEFAULT_CODEX_BASE_URL, str(ad.get("OPENAI_API_KEY") or ""), CHAT_MODEL_CANDIDATES[0], IMAGE_MODEL)
         except Exception:
             continue
+
+    if not candidates:
+        return None
+    primary = dict(candidates[0])
+    primary["fallback_keys"] = [c["api_key"] for c in candidates[1:]]
+    return primary
+
+
+def _call_chat_json(ai_cfg: dict[str, Any], system_prompt: str, user_prompt: str, timeout: int = 50) -> dict[str, Any] | None:
+    models_to_try = [ai_cfg["chat_model"], *[m for m in CHAT_MODEL_CANDIDATES if m != ai_cfg["chat_model"]]]
+    keys_to_try = [ai_cfg["api_key"], *[k for k in (ai_cfg.get("fallback_keys") or []) if k and k != ai_cfg["api_key"]]]
+    for cand_key in keys_to_try:
+        auth_rejected = False
+        for chat_model in models_to_try[:3]:
+            payload = {
+                "model": chat_model,
+                "temperature": 0.45,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            }
+            req = urllib.request.Request(
+                f"{ai_cfg['base_url']}/chat/completions",
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {cand_key}",
+                    "Content-Type": "application/json",
+                    "User-Agent": "EmTroLy-OpenMontageStudio/2.0",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                content = (((body.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
+                raw = content.strip()
+                if raw.startswith("```"):
+                    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE | re.DOTALL).strip()
+                start = raw.find("{")
+                end = raw.rfind("}")
+                if start >= 0 and end > start:
+                    ai_cfg["api_key"] = cand_key
+                    return repair_mojibake_tree(json.loads(raw[start : end + 1]))
+            except urllib.error.HTTPError as exc:
+                if exc.code in (401, 403):
+                    auth_rejected = True
+                    break
+                continue
+            except Exception:
+                continue
+        if not auth_rejected:
+            break
     return None
 
 
