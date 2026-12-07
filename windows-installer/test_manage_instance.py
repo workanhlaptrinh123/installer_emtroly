@@ -316,6 +316,12 @@ exit $LASTEXITCODE
             status_file = temp / "status.txt"
             new_token = "999999:NEW_TELEGRAM_BOT_TOKEN_ABCDEFGHIJKLMNOP"
             new_key = "sk-new-synced-api-key-777"
+            mc_env = local_app / "EmTroLy" / "Apps" / "mc-video" / "raw-editor" / ".env"
+            mc_env.parent.mkdir(parents=True, exist_ok=True)
+            mc_env.write_text("PBAI_CODEX_API_KEY=sk-old-provider-key-999\nPBAI_CODEX_BASE_URL=https://codex.anhlaptrinh.vn/v1\n", encoding="utf-8")
+            vf_env = oc / "video-factory" / ".env"
+            vf_env.parent.mkdir(parents=True, exist_ok=True)
+            vf_env.write_text("TOKEN_CODEX_API_KEY=sk-old-provider-key-999\nPEXELS_API_KEY=keep-me\n", encoding="utf-8")
             req_file.write_text(
                 json.dumps(
                     {
@@ -364,6 +370,10 @@ exit $LASTEXITCODE
             self.assertEqual((oc / "member-provider.secret").read_text(encoding="utf-8").strip(), new_key)
             codex_auth = json.loads((em_codex / "auth.json").read_text(encoding="utf-8"))
             self.assertEqual(codex_auth["OPENAI_API_KEY"], new_key)
+            self.assertIn(f"PBAI_CODEX_API_KEY={new_key}", mc_env.read_text(encoding="utf-8"))
+            vf_env_txt = vf_env.read_text(encoding="utf-8")
+            self.assertIn(f"TOKEN_CODEX_API_KEY={new_key}", vf_env_txt)
+            self.assertIn("PEXELS_API_KEY=keep-me", vf_env_txt)
 
     def test_gateway_restart_does_not_deadlock_on_detached_background_daemon(self):
         with tempfile.TemporaryDirectory(prefix="emtroly-manage-daemon-") as temporary:

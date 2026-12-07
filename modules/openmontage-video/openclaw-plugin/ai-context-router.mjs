@@ -511,25 +511,47 @@ async function parseDotEnv(envFile) {
   return out;
 }
 
+function cleanApiKey(raw) {
+  let s = String(raw ?? "")
+    .replace(/^\uFEFF/, "")
+    .trim()
+    .replace(/^['"]+|['"]+$/g, "")
+    .trim();
+  if (/^bearer\s+/i.test(s)) {
+    s = s.replace(/^bearer\s+/i, "").trim().replace(/^['"]+|['"]+$/g, "").trim();
+  }
+  if (!s || /[\r\n\s]/.test(s)) return "";
+  const low = s.toLowerCase();
+  if (low === "your_key_here" || low === "none" || low === "null") return "";
+  if (low.startsWith("sk-your") || low.startsWith("${") || low.startsWith("{") || low.startsWith("<")) return "";
+  return s;
+}
+
 export async function resolveAiEndpoint(stateRoot, appEnvDir = "") {
+  const candidates = [];
+  const addCandidate = (baseUrl, apiKey, model) => {
+    const cleanKey = cleanApiKey(apiKey);
+    if (!cleanKey) return;
+    if (candidates.some((c) => c.apiKey === cleanKey)) return;
+    candidates.push({
+      baseUrl: String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, ""),
+      apiKey: cleanKey,
+      model: model || FAST_MODELS[0],
+    });
+  };
+
   if (appEnvDir) {
     const envVars = await parseDotEnv(path.join(appEnvDir, ".env"));
-    const envKey = envVars.OPENAI_API_KEY || envVars.PBAI_CODEX_API_KEY || envVars.TOKEN_CODEX_API_KEY || "";
-    const envBase = envVars.OPENAI_BASE_URL || envVars.PBAI_CODEX_BASE_URL || "";
-    if (envKey && !envKey.startsWith("sk-your") && !envKey.startsWith("${")) {
-      return {
-        baseUrl: (envBase || DEFAULT_BASE_URL).replace(/\/+$/, ""),
-        apiKey: envKey,
-        model: envVars.OPENAI_CHAT_MODEL || FAST_MODELS[0],
-      };
+    const envBase = envVars.OPENAI_BASE_URL || envVars.PBAI_CODEX_BASE_URL || DEFAULT_BASE_URL;
+    const envModel = envVars.OPENAI_CHAT_MODEL || FAST_MODELS[0];
+    for (const k of [envVars.OPENAI_API_KEY, envVars.PBAI_CODEX_API_KEY, envVars.TOKEN_CODEX_API_KEY]) {
+      addCandidate(envBase, k, envModel);
     }
   }
 
   let secretKey = "";
   try {
-    secretKey = (await readFile(path.join(stateRoot, "member-provider.secret"), "utf8"))
-      .replace(/^\uFEFF/, "")
-      .trim();
+    secretKey = cleanApiKey(await readFile(path.join(stateRoot, "member-provider.secret"), "utf8"));
   } catch {
     secretKey = "";
   }
@@ -541,23 +563,23 @@ export async function resolveAiEndpoint(stateRoot, appEnvDir = "") {
     if (!prov || typeof prov !== "object" || !prov.baseUrl) continue;
     const rawKey = typeof prov.apiKey === "string" ? prov.apiKey.trim() : "";
     const apiKey = !rawKey || rawKey.startsWith("${") || rawKey.startsWith("{") ? secretKey : rawKey;
-    if (!apiKey) continue;
     const models = Array.isArray(prov.models)
       ? prov.models
           .map((m) => String(m?.id || ""))
           .filter((id) => id && !id.toLowerCase().includes("image"))
       : [];
-    return {
-      baseUrl: String(prov.baseUrl).replace(/\/+$/, ""),
-      apiKey,
-      model: models[0] || FAST_MODELS[0],
-    };
+    addCandidate(prov.baseUrl, apiKey, models[0] || FAST_MODELS[0]);
   }
 
   if (secretKey) {
-    return { baseUrl: DEFAULT_BASE_URL, apiKey: secretKey, model: FAST_MODELS[0] };
+    addCandidate(DEFAULT_BASE_URL, secretKey, FAST_MODELS[0]);
   }
-  return null;
+
+  if (!candidates.length) return null;
+  return {
+    ...candidates[0],
+    fallbackEndpoints: candidates.slice(1),
+  };
 }
 
 export function shouldConsultAiRouter(rawText, unifiedSession) {
@@ -885,31 +907,38 @@ export async function classifyContextualIntent({
       `[TIN NHẮN MỚI CỦA NGƯỜI DÙNG]\n"${clean}"`;
 
     const fetchFn = globalThis.__EMTROLY_AI_FETCH || globalThis.fetch;
-    const modelsToTry = [endpoint.model, ...FAST_MODELS.filter((m) => m !== endpoint.model)].slice(0, 2);
+    const endpointsToTry = [endpoint, ...(endpoint.fallbackEndpoints || [])];
 
-    for (const model of modelsToTry) {
-      try {
-        const res = await fetchFn(`${endpoint.baseUrl}/chat/completions`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${endpoint.apiKey}`,
-            "Content-Type": "application/json",
-            "User-Agent": "EmTroLy-AIContextRouter/2.0",
-          },
-          body: JSON.stringify({
-            model,
-            temperature: 0,
-            max_tokens: 280,
-            reasoning_effort: "low",
-            messages: [
-              { role: "system", content: systemPrompt },
-              { role: "user", content: userContextPayload },
-            ],
-          }),
-          signal: AbortSignal.timeout(16_000),
-        });
-        if (!res.ok) continue;
-        const body = await res.json();
+    for (const ep of endpointsToTry) {
+      const modelsToTry = [ep.model, ...FAST_MODELS.filter((m) => m !== ep.model)].slice(0, 2);
+      let authRejected = false;
+      for (const model of modelsToTry) {
+        try {
+          const res = await fetchFn(`${ep.baseUrl}/chat/completions`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${ep.apiKey}`,
+              "Content-Type": "application/json",
+              "User-Agent": "EmTroLy-AIContextRouter/2.0",
+            },
+            body: JSON.stringify({
+              model,
+              temperature: 0,
+              max_tokens: 280,
+              reasoning_effort: "low",
+              messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: userContextPayload },
+              ],
+            }),
+            signal: AbortSignal.timeout(16_000),
+          });
+          if (res.status === 401 || res.status === 403) {
+            authRejected = true;
+            break;
+          }
+          if (!res.ok) continue;
+          const body = await res.json();
         let content = String(body?.choices?.[0]?.message?.content ?? "").trim();
         if (content.startsWith("```")) {
           content = content.replace(/^```(?:json)?\s*|\s*```$/gi, "").trim();
@@ -948,9 +977,11 @@ export async function classifyContextualIntent({
             return { ...parsed, source: "ai" };
           }
         }
-      } catch {
-        // try next model or fallback
+        } catch {
+          // try next model or fallback
+        }
       }
+      if (!authRejected) break;
     }
 
     return { ...heuristicFallbackClassify(clean, unifiedSession), source: "fallback" };

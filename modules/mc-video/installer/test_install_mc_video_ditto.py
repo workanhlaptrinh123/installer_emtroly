@@ -129,6 +129,177 @@ class McVideoDittoInstallerTests(unittest.TestCase):
             self.assertIn("***REDACTED***", joined)
             self.assertIn("***TG_TOKEN***", joined)
 
+    def test_gateway_fails_over_when_stale_os_env_key_returns_http_401(self) -> None:
+        import io
+        from urllib.error import HTTPError
+
+        # Load generate_video with lightweight stubs for editor-only sibling modules not stored in overlays
+        stub_names = ("commands", "illustration", "pexels", "renderer", "social_video", "cache", "voice_ai_tts", "typography")
+        saved_mods = {k: sys.modules.get(k) for k in (*stub_names, "generate_voice", "multi_cutaway", "generate_video")}
+        try:
+            import types
+
+            typo_mod = types.ModuleType("typography")
+            typo_mod.FONT_CSS = Path("be-vietnam-pro.css")
+            typo_mod.FONT_FILE = Path("be-vietnam-pro.woff2")
+            sys.modules["typography"] = typo_mod
+
+            cmd_mod = types.ModuleType("commands")
+            cmd_mod.plain = lambda s: str(s or "").lower()
+            sys.modules["commands"] = cmd_mod
+
+            ill_mod = types.ModuleType("illustration")
+            ill_mod.add_illustration = lambda *a, **kw: {}
+            sys.modules["illustration"] = ill_mod
+
+            pex_mod = types.ModuleType("pexels")
+            pex_mod.download_cutaway = lambda *a, **kw: None
+            sys.modules["pexels"] = pex_mod
+
+            ren_mod = types.ModuleType("renderer")
+            ren_mod.render = lambda *a, **kw: None
+            sys.modules["renderer"] = ren_mod
+
+            soc_mod = types.ModuleType("social_video")
+            sys.modules["social_video"] = soc_mod
+
+            cache_mod = types.ModuleType("cache")
+            sys.modules["cache"] = cache_mod
+
+            tts_mod = types.ModuleType("voice_ai_tts")
+
+            def _load_env(path: Path) -> dict[str, str]:
+                out: dict[str, str] = {}
+                if Path(path).is_file():
+                    for ln in Path(path).read_text(encoding="utf-8").splitlines():
+                        if "=" in ln and not ln.strip().startswith("#"):
+                            k, v = ln.split("=", 1)
+                            out[k.strip()] = v.strip()
+                return out
+
+            tts_mod.load_env = _load_env
+            tts_mod.env_value = lambda d, k, default="": d.get(k) or os.environ.get(k, default)
+            sys.modules["voice_ai_tts"] = tts_mod
+
+            gv_voice = types.ModuleType("generate_voice")
+            gv_voice.tts = tts_mod
+            gv_voice.presenter_runtime = lambda: Path(tempfile.gettempdir())
+            sys.modules["generate_voice"] = gv_voice
+
+            sys.modules.pop("generate_video", None)
+            import importlib
+            gv = importlib.import_module("generate_video")
+
+            with tempfile.TemporaryDirectory(prefix="mc-401-failover-") as tmp:
+                fake_home = Path(tmp) / "home"
+                fake_editor = Path(tmp) / "raw-editor"
+                (fake_home / "openclaw").mkdir(parents=True)
+                fake_editor.mkdir(parents=True)
+
+                (fake_editor / ".env").write_text(
+                    'PBAI_CODEX_API_KEY="Bearer sk-valid-active-key-999"\n'
+                    "PBAI_CODEX_BASE_URL=https://codex.anhlaptrinh.vn/v1\n",
+                    encoding="utf-8",
+                )
+                (fake_home / "openclaw" / "member-provider.secret").write_text(
+                    "sk-backup-member-secret-888\n",
+                    encoding="utf-8",
+                )
+
+                seen_auth_headers: list[str] = []
+
+                class _FakeResp:
+                    def __init__(self, body_bytes: bytes):
+                        self._buf = io.BytesIO(body_bytes)
+
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *exc):
+                        return False
+
+                    def read(self, n: int = -1) -> bytes:
+                        return self._buf.read(n)
+
+                class _FakeOpener:
+                    def open(self, req, timeout=300):
+                        auth = req.get_header("Authorization") or ""
+                        seen_auth_headers.append(auth)
+                        if auth == "Bearer sk-stale-revoked-hkcu-000":
+                            raise HTTPError(
+                                req.full_url,
+                                401,
+                                "Unauthorized",
+                                hdrs=None,
+                                fp=io.BytesIO(b'{"error":"API key required for remote API access"}'),
+                            )
+                        if auth == "Bearer sk-valid-active-key-999":
+                            return _FakeResp(b'{"choices":[{"message":{"content":"{\\"ok\\":true}"}}]}')
+                        raise AssertionError(f"Unexpected Authorization header: {auth}")
+
+                gv._WORKING_CODEX_KEY = ""
+                with (
+                    mock.patch.object(gv.edit, "HERE", fake_editor),
+                    mock.patch.object(gv.Path, "home", return_value=fake_home),
+                    mock.patch.dict(
+                        os.environ,
+                        {"TOKEN_CODEX_API_KEY": "sk-stale-revoked-hkcu-000", "LOCALAPPDATA": str(Path(tmp) / "local")},
+                        clear=True,
+                    ),
+                    mock.patch.object(gv, "build_opener", return_value=_FakeOpener()),
+                ):
+                    initial_key = gv.configured_key()
+                    self.assertEqual(initial_key, "sk-stale-revoked-hkcu-000")
+
+                    res1 = gv.gateway(initial_key, "chat/completions", {"model": "gpt-6.2-astra"}, "kịch bản", 65536)
+                    self.assertIn("choices", res1)
+                    self.assertEqual(
+                        seen_auth_headers,
+                        ["Bearer sk-stale-revoked-hkcu-000", "Bearer sk-valid-active-key-999"],
+                    )
+                    # Subsequent calls must immediately use the cached verified working key without hitting 401 again!
+                    self.assertEqual(gv.configured_key(), "sk-valid-active-key-999")
+                    seen_auth_headers.clear()
+                    res2 = gv.gateway(gv.configured_key(), "chat/completions", {"model": "gpt-6.2-astra"}, "kịch bản", 65536)
+                    self.assertIn("choices", res2)
+                    self.assertEqual(seen_auth_headers, ["Bearer sk-valid-active-key-999"])
+        finally:
+            for k, orig in saved_mods.items():
+                if orig is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = orig
+
+    def test_sync_raw_editor_env_seeds_and_repairs_placeholder_keys(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mc-env-sync-") as tmp:
+            target = Path(tmp) / "mc-video"
+            raw_editor = target / "raw-editor"
+            raw_editor.mkdir(parents=True)
+            oc_dir = Path(tmp) / "openclaw"
+            oc_dir.mkdir()
+            oc_cfg = oc_dir / "openclaw.json"
+            oc_cfg.write_text("{}\n", encoding="utf-8")
+            (oc_dir / "member-provider.secret").write_text("sk-fresh-openclaw-key-777\n", encoding="utf-8")
+
+            # 1. Seeds missing .env
+            install_mc_video.sync_raw_editor_env(target, oc_cfg)
+            env_txt = (raw_editor / ".env").read_text(encoding="utf-8")
+            self.assertIn("PBAI_CODEX_API_KEY=sk-fresh-openclaw-key-777", env_txt)
+
+            # 2. Repairs placeholder key
+            (raw_editor / ".env").write_text("PBAI_CODEX_API_KEY=sk-your-key-here\nCUSTOM_FLAG=1\n", encoding="utf-8")
+            install_mc_video.sync_raw_editor_env(target, oc_cfg)
+            env_txt2 = (raw_editor / ".env").read_text(encoding="utf-8")
+            self.assertIn("PBAI_CODEX_API_KEY=sk-fresh-openclaw-key-777", env_txt2)
+            self.assertIn("CUSTOM_FLAG=1", env_txt2)
+
+            # 3. Preserves custom non-placeholder key unless explicit_api_key is passed
+            (raw_editor / ".env").write_text("PBAI_CODEX_API_KEY=sk-custom-user-override\n", encoding="utf-8")
+            install_mc_video.sync_raw_editor_env(target, oc_cfg)
+            self.assertIn("PBAI_CODEX_API_KEY=sk-custom-user-override", (raw_editor / ".env").read_text(encoding="utf-8"))
+            install_mc_video.sync_raw_editor_env(target, oc_cfg, explicit_api_key="sk-rotated-explicit-999")
+            self.assertIn("PBAI_CODEX_API_KEY=sk-rotated-explicit-999", (raw_editor / ".env").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

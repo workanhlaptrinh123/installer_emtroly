@@ -188,47 +188,57 @@ def generate_scene_image(
             shutil.copy2(cached_jpg, out_jpg)
             return True
 
-        for model in (ai_cfg.get("image_model") or "cx/gpt-image-2", "gpt-image-1"):
-            payload = {"model": model, "prompt": full_prompt, "n": 1, "size": size}
-            req = urllib.request.Request(
-                f"{base_url}/images/generations",
-                data=json.dumps(payload).encode("utf-8"),
-                headers={
-                    "Authorization": f"Bearer {ai_cfg['api_key']}",
-                    "Content-Type": "application/json",
-                    "User-Agent": "EmTroLy-OpenMontageStudio/2.0",
-                },
-                method="POST",
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=180) as resp:
-                    body = json.loads(resp.read().decode("utf-8", errors="replace"))
-                item = ((body.get("data") or [{}])[0]) or {}
-                raw: bytes | None = None
-                if item.get("b64_json"):
-                    raw = base64.b64decode(item["b64_json"])
-                elif item.get("url"):
-                    img_req = urllib.request.Request(str(item["url"]), headers={"User-Agent": "EmTroLy-OpenMontageStudio/2.0"})
-                    with urllib.request.urlopen(img_req, timeout=60) as img_resp:
-                        raw = img_resp.read()
-                if raw and len(raw) > 2000:
-                    tmp_img = out_jpg.with_suffix(".rawimg")
-                    tmp_img.write_bytes(raw)
-                    scale_expr = "scale=960:-2" if aspect in ("9:16", "1:1") else "scale=1280:-2"
-                    subprocess.run(
-                        [find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(tmp_img), "-vf", scale_expr, "-q:v", "3", str(out_jpg)],
-                        check=False,
-                        timeout=30,
-                        stdin=subprocess.DEVNULL,
-                    )
-                    if not (out_jpg.is_file() and out_jpg.stat().st_size > 2000):
-                        shutil.copy2(tmp_img, out_jpg)
-                    tmp_img.unlink(missing_ok=True)
-                    if out_jpg.is_file() and out_jpg.stat().st_size > 2000:
-                        shutil.copy2(out_jpg, cached_jpg)
-                        return True
-            except Exception:
-                continue
+        keys_to_try = [ai_cfg["api_key"], *[k for k in (ai_cfg.get("fallback_keys") or []) if k and k != ai_cfg["api_key"]]]
+        for cand_key in keys_to_try:
+            auth_rejected = False
+            for model in (ai_cfg.get("image_model") or "cx/gpt-image-2", "gpt-image-1"):
+                payload = {"model": model, "prompt": full_prompt, "n": 1, "size": size}
+                req = urllib.request.Request(
+                    f"{base_url}/images/generations",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={
+                        "Authorization": f"Bearer {cand_key}",
+                        "Content-Type": "application/json",
+                        "User-Agent": "EmTroLy-OpenMontageStudio/2.0",
+                    },
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=180) as resp:
+                        body = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    item = ((body.get("data") or [{}])[0]) or {}
+                    raw: bytes | None = None
+                    if item.get("b64_json"):
+                        raw = base64.b64decode(item["b64_json"])
+                    elif item.get("url"):
+                        img_req = urllib.request.Request(str(item["url"]), headers={"User-Agent": "EmTroLy-OpenMontageStudio/2.0"})
+                        with urllib.request.urlopen(img_req, timeout=60) as img_resp:
+                            raw = img_resp.read()
+                    if raw and len(raw) > 2000:
+                        tmp_img = out_jpg.with_suffix(".rawimg")
+                        tmp_img.write_bytes(raw)
+                        scale_expr = "scale=960:-2" if aspect in ("9:16", "1:1") else "scale=1280:-2"
+                        subprocess.run(
+                            [find_media_bin("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(tmp_img), "-vf", scale_expr, "-q:v", "3", str(out_jpg)],
+                            check=False,
+                            timeout=30,
+                            stdin=subprocess.DEVNULL,
+                        )
+                        if not (out_jpg.is_file() and out_jpg.stat().st_size > 2000):
+                            shutil.copy2(tmp_img, out_jpg)
+                        tmp_img.unlink(missing_ok=True)
+                        if out_jpg.is_file() and out_jpg.stat().st_size > 2000:
+                            shutil.copy2(out_jpg, cached_jpg)
+                            return True
+                except urllib.error.HTTPError as exc:
+                    if exc.code in (401, 403):
+                        auth_rejected = True
+                        break
+                    continue
+                except Exception:
+                    continue
+            if not auth_rejected:
+                break
 
     # 2. Fallback to Pexels high-res photography if configured
     pexels_key = (env_vars.get("PEXELS_API_KEY") or "").strip()

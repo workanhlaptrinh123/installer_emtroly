@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
-from threading import RLock
+from threading import RLock, Thread
 from urllib.parse import parse_qs, unquote, urlsplit
 import uuid
 import webbrowser
@@ -278,7 +278,15 @@ class Handler(BaseHTTPRequestHandler):
         if not write and path in STATIC:
             return self.serve(edit.HERE / STATIC[path])
         if not write and path == "api/health":
-            return self.json({"service": "phongbanai-raw-editor", "generation": True, "editFlow": True, "socialTemplate": True, "storyboards": True, "selfRecordedPriority": True})
+            with LOCK:
+                busy = any(t.get("state") in ("queued", "running") for t in TASKS.values())
+            return self.json({"service": "phongbanai-raw-editor", "generation": True, "editFlow": True, "socialTemplate": True, "storyboards": True, "selfRecordedPriority": True, "busy": busy})
+        if write and path == "api/shutdown":
+            with LOCK:
+                if any(t.get("state") in ("queued", "running") for t in TASKS.values()):
+                    return self.json({"ok": False, "busy": True}, 409)
+            Thread(target=self.server.shutdown, daemon=True).start()
+            return self.json({"ok": True, "stopping": True})
         if write and path == "api/storyboards":
             payload = self.read_json(64*1024)
             sources = _resolve_project_sources(payload)

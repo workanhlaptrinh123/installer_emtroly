@@ -168,8 +168,11 @@ function editorStarter(dir, port, logger) {
         await Promise.all([access(python), access(entry)]).catch(() => {
           throw new Error("Chưa tìm thấy bản cài Video Người Dẫn AI trong Kho ứng dụng.");
         });
+        const childEnv = { ...process.env };
+        delete childEnv.TOKEN_CODEX_API_KEY;
         const proc = spawn(python, [entry, "serve", "--port", String(port)], {
           cwd: dir,
+          env: childEnv,
           stdio: "ignore",
           windowsHide: true,
           detached: true,
