@@ -600,6 +600,13 @@ def register_openclaw_plugin(target: Path, tg_opts: dict | None = None) -> dict 
                 preserve_saved_when_unspecified=not bool(opts.get("explicit")),
             )
             last_res = res
+            skipped_sk = res.get("skipped_workspace_skills") or []
+            if skipped_sk:
+                preview = ", ".join(skipped_sk[:5]) + ("..." if len(skipped_sk) > 5 else "")
+                print(
+                    f"[Lưu ý] Đã bỏ qua {len(skipped_sk)} thư mục skill cũ bị khóa quyền đọc ({preview}) khi đồng bộ workspace riêng.",
+                    flush=True,
+                )
             print(
                 f"Đã đăng ký plugin Telegram openmontage-video (account={res['account_id']}, mode={res['mode']}) trong {resolved_cfg} (backup: {res['backup_path'].name})",
                 flush=True,

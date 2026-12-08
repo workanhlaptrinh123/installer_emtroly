@@ -26,6 +26,7 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import tempfile
 import time
@@ -428,17 +429,176 @@ def resolve_effective_video_telegram_settings(
     }
 
 
-def _sync_agent_workspace_from_main(main_ws: Path, agent_ws: Path) -> None:
-    """Seed dedicated bot agent workspace with AGENTS.md and skills from main workspace."""
+_SKILL_SYNC_IGNORE_DIRS: frozenset[str] = frozenset({
+    ".git",
+    ".hg",
+    ".svn",
+    "__pycache__",
+    "node_modules",
+    ".venv",
+    "venv",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".tox",
+})
+_SKILL_SYNC_IGNORE_SUFFIXES: tuple[str, ...] = (".pyc", ".pyo")
+
+
+def _clear_readonly_or_symlink(path: Path) -> None:
+    try:
+        if path.is_symlink():
+            path.unlink(missing_ok=True)
+        elif path.exists():
+            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    except OSError:
+        pass
+
+
+def _copy_file_resilient(src_file: Path, dst_file: Path) -> bool:
+    try:
+        dst_file.parent.mkdir(parents=True, exist_ok=True)
+        _clear_readonly_or_symlink(dst_file)
+        shutil.copyfile(src_file, dst_file)
+        try:
+            shutil.copystat(src_file, dst_file)
+        except OSError:
+            pass
+        try:
+            cur_mode = dst_file.stat().st_mode
+            if not (cur_mode & stat.S_IWRITE):
+                os.chmod(dst_file, cur_mode | stat.S_IWRITE | stat.S_IREAD)
+        except OSError:
+            pass
+        return True
+    except OSError:
+        return False
+
+
+def _copy_skill_dir_resilient(
+    src_dir: Path,
+    dst_dir: Path,
+    *,
+    _seen_real: set[Path] | None = None,
+) -> bool:
+    seen = set(_seen_real) if _seen_real is not None else set()
+    try:
+        real_src = src_dir.resolve()
+    except OSError:
+        real_src = src_dir
+    if real_src in seen:
+        return False
+    seen.add(real_src)
+
+    try:
+        with os.scandir(src_dir) as itr:
+            entries = list(itr)
+    except OSError:
+        return False
+
+    try:
+        if dst_dir.is_symlink():
+            dst_dir.unlink(missing_ok=True)
+        dst_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return False
+
+    copied_any = False
+    for entry in entries:
+        name = entry.name
+        if name in _SKILL_SYNC_IGNORE_DIRS or name.lower().endswith(_SKILL_SYNC_IGNORE_SUFFIXES):
+            continue
+        src_item = Path(entry.path)
+        dst_item = dst_dir / name
+        try:
+            is_dir = entry.is_dir(follow_symlinks=True)
+            is_file = False if is_dir else entry.is_file(follow_symlinks=True)
+        except OSError:
+            continue
+        if is_dir:
+            if _copy_skill_dir_resilient(src_item, dst_item, _seen_real=seen):
+                copied_any = True
+        elif is_file:
+            if _copy_file_resilient(src_item, dst_item):
+                copied_any = True
+    return copied_any
+
+
+def _sync_agent_workspace_from_main(
+    main_ws: Path,
+    agent_ws: Path,
+    *,
+    extra_source_ws: Path | None = None,
+) -> list[str]:
+    """Seed dedicated bot agent workspace with AGENTS.md and readable skills from main workspace.
+
+    Skips individual legacy skill directories that fail with PermissionError / WinError 5
+    (e.g. elevated/sandboxed ACLs or inaccessible junctions) so dedicated bot setup never crashes.
+    """
     agent_ws.mkdir(parents=True, exist_ok=True)
-    if not main_ws.is_dir() or main_ws.resolve() == agent_ws.resolve():
-        return
-    main_agents_md = main_ws / "AGENTS.md"
-    if main_agents_md.is_file():
-        shutil.copy2(main_agents_md, agent_ws / "AGENTS.md")
-    main_skills = main_ws / "skills"
-    if main_skills.is_dir():
-        shutil.copytree(main_skills, agent_ws / "skills", dirs_exist_ok=True)
+    try:
+        agent_real = agent_ws.resolve()
+    except OSError:
+        agent_real = agent_ws
+
+    sources: list[Path] = []
+    seen_ws: set[Path] = set()
+    for cand in (main_ws, extra_source_ws):
+        if cand is None:
+            continue
+        try:
+            if not cand.is_dir():
+                continue
+            cand_real = cand.resolve()
+        except OSError:
+            continue
+        if cand_real == agent_real or cand_real in seen_ws:
+            continue
+        seen_ws.add(cand_real)
+        sources.append(cand)
+
+    skipped_skills: list[str] = []
+    copied_agents_md = False
+    dst_skills_root = agent_ws / "skills"
+
+    for src_ws in sources:
+        if not copied_agents_md:
+            main_agents_md = src_ws / "AGENTS.md"
+            try:
+                if main_agents_md.is_file():
+                    copied_agents_md = _copy_file_resilient(main_agents_md, agent_ws / "AGENTS.md")
+            except OSError:
+                pass
+
+        main_skills = src_ws / "skills"
+        try:
+            if not main_skills.is_dir():
+                continue
+            with os.scandir(main_skills) as itr:
+                skill_entries = sorted(list(itr), key=lambda e: e.name)
+        except OSError:
+            continue
+
+        for entry in skill_entries:
+            if entry.name.startswith("."):
+                continue
+            skill_src = Path(entry.path)
+            try:
+                if not entry.is_dir(follow_symlinks=True):
+                    continue
+                if not (skill_src / "SKILL.md").is_file():
+                    if entry.name not in skipped_skills:
+                        skipped_skills.append(entry.name)
+                    continue
+            except OSError:
+                if entry.name not in skipped_skills:
+                    skipped_skills.append(entry.name)
+                continue
+
+            if not _copy_skill_dir_resilient(skill_src, dst_skills_root / entry.name):
+                if entry.name not in skipped_skills:
+                    skipped_skills.append(entry.name)
+
+    return skipped_skills
 
 
 def _ensure_full_access_agent_entry(entries: dict, agent_id: str, name: str, workspace_path: str, owners: list[str] | None = None) -> None:
@@ -591,6 +751,7 @@ def apply_video_app_telegram_config(
     sep_acct = resolved["separate_account_id"]
     sep_agent = resolved["separate_agent_id"]
     default_acct = resolved["default_account_id"]
+    skipped_workspace_skills: list[str] = []
 
     if resolved["mode"] == "separate_bot":
         tok_file: Path = resolved["token_file"]
@@ -631,7 +792,11 @@ def apply_video_app_telegram_config(
         agents["ownership"] = "explicit"
         defaults_cfg.setdefault("systemAgent", {"agentId": "main"})
         ded_ws = state_dir / resolved["workspace_subdir"]
-        _sync_agent_workspace_from_main(main_ws_path, ded_ws)
+        skipped_workspace_skills = _sync_agent_workspace_from_main(
+            main_ws_path,
+            ded_ws,
+            extra_source_ws=(state_dir / "workspace"),
+        )
         _ensure_full_access_agent_entry(entries, sep_agent, resolved["agent_name"], str(ded_ws), effective_owners)
         agent_ids_for_approvals.append(sep_agent)
 
@@ -837,6 +1002,7 @@ def apply_video_app_telegram_config(
         "backup_path": backup_path,
         "agent_ids_for_approvals": list(dict.fromkeys(agent_ids_for_approvals)),
         "active_bot_token": active_token,
+        "skipped_workspace_skills": skipped_workspace_skills,
     }
 
 
