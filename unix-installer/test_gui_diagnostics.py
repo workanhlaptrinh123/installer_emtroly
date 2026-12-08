@@ -182,6 +182,10 @@ class GuiDiagnosticsTests(unittest.TestCase):
             resolved = mod._resolve_real_python_exe(Path("/nonexistent-home"))
             self.assertNotEqual(resolved, "/usr/lib/emtroly/emtroly")
 
+    def test_build_script_includes_venv_hidden_import(self):
+        build_sh = (UNIX_DIR.parent / "build-unix-installer.sh").read_text(encoding="utf-8")
+        self.assertIn("--hidden-import venv", build_sh)
+
 
 if __name__ == "__main__":
     unittest.main()

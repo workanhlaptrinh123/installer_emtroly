@@ -1250,7 +1250,8 @@ def get_modular_status(home: Path | None = None, preferred_member: str = "emtrol
             oc_root = found_oc[0]
         elif (resolved_home / ".openclaw/openclaw.json").is_file():
             oc_root = resolved_home / ".openclaw"
-    oc_ready = (oc_root / "openclaw.json").is_file()
+    oc_incomplete = (oc_root / ".emtroly-installing.json").is_file()
+    oc_ready = (oc_root / "openclaw.json").is_file() and not oc_incomplete
 
     return {
         "codex_cli": {
@@ -1278,7 +1279,11 @@ def get_modular_status(home: Path | None = None, preferred_member: str = "emtrol
         "openclaw": {
             "installed": oc_ready,
             "path": str(oc_root) if oc_ready else "",
-            "detail": f"Đã cài ({oc_root.name})" if oc_ready else "Chưa cài đặt",
+            "detail": (
+                f"Đã cài ({oc_root.name})"
+                if oc_ready
+                else ("Cài đặt trước bị gián đoạn — bấm Cài đặt để hoàn tất" if oc_incomplete else "Chưa cài đặt")
+            ),
         },
     }
 

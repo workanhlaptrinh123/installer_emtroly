@@ -61,7 +61,7 @@ fi
   "${ICON_ARGS[@]}" \
   --paths "$BASE/unix-installer" \
   --distpath "$OUTPUT/dist" --workpath "$OUTPUT/work" --specpath "$OUTPUT" \
-  --hidden-import sqlite3 --hidden-import runpy --hidden-import contextlib \
+  --hidden-import sqlite3 --hidden-import runpy --hidden-import contextlib --hidden-import venv \
   --hidden-import shlex --hidden-import uuid --hidden-import argparse --hidden-import copy \
   --hidden-import datetime --hidden-import dataclasses --hidden-import stat --hidden-import typing \
   --hidden-import codex_setup --hidden-import license_gate --hidden-import runner \
