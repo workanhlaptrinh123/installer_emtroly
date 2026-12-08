@@ -18,7 +18,7 @@ from install_engine import (
     skill_src,
 )
 from openclaw_detect import standalone_state_dir
-from openclaw_merge import merge_openclaw_config
+from openclaw_merge import _load_shared_telegram_access, merge_openclaw_config
 
 
 def _extract_owners_and_groups(cfg: dict) -> tuple[list[str], list[str]]:
@@ -73,14 +73,15 @@ def adopt(openclaw_root: Path) -> bool:
             if base_py:
                 subprocess.run([base_py, "-m", "venv", "--upgrade", str(dst_vf / ".venv")], capture_output=True, timeout=120)
 
+    vta_fs = _load_shared_telegram_access()
+
     # Render skills pointing to the canonical OpenClaw video-factory path
     def render_tpl(src_file: Path, dst_file: Path) -> None:
         if not src_file.is_file():
             return
         txt = src_file.read_text(encoding="utf-8")
         txt = txt.replace("{{VIDEO_FACTORY_DIR}}", str(dst_vf)).replace("{{OPENCLAW_STATE_DIR}}", str(openclaw_root))
-        dst_file.parent.mkdir(parents=True, exist_ok=True)
-        dst_file.write_text(txt, encoding="utf-8")
+        vta_fs.write_text_resilient(dst_file, txt)
 
     src_sk = skill_src()
     render_tpl(src_sk / "SKILL.md", openclaw_root / "workspace" / "skills" / "tao-video-reel" / "SKILL.md")
@@ -89,7 +90,7 @@ def adopt(openclaw_root: Path) -> bool:
         render_tpl(pro_sk, openclaw_root / "workspace" / "skills" / "xuong-video-ai-pro" / "SKILL.md")
         src_ex = pro_sk.parent / "examples"
         if src_ex.is_dir():
-            shutil.copytree(src_ex, openclaw_root / "workspace" / "skills" / "xuong-video-ai-pro" / "examples", dirs_exist_ok=True)
+            vta_fs.copy_tree_resilient(src_ex, openclaw_root / "workspace" / "skills" / "xuong-video-ai-pro" / "examples")
 
     cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
     oc_owners, oc_groups = _extract_owners_and_groups(cfg)
@@ -115,6 +116,9 @@ def adopt(openclaw_root: Path) -> bool:
         render_tpl(src_sk / "SKILL.md", openclaw_root / "workspace-video" / "skills" / "tao-video-reel" / "SKILL.md")
         if pro_sk.is_file():
             render_tpl(pro_sk, openclaw_root / "workspace-video" / "skills" / "xuong-video-ai-pro" / "SKILL.md")
+            src_ex = pro_sk.parent / "examples"
+            if src_ex.is_dir():
+                vta_fs.copy_tree_resilient(src_ex, openclaw_root / "workspace-video" / "skills" / "xuong-video-ai-pro" / "examples")
         render_tpl(src_sk / "AGENTS.md", openclaw_root / "workspace-video" / "AGENTS.md")
         render_tpl(src_sk / "IDENTITY.md", openclaw_root / "workspace-video" / "IDENTITY.md")
 
@@ -144,10 +148,7 @@ def adopt(openclaw_root: Path) -> bool:
         encoding="utf-8",
     )
 
-    try:
-        shutil.rmtree(sa_vf, ignore_errors=True)
-    except OSError:
-        pass
+    vta_fs.rmtree_resilient(sa_vf)
     return True
 
 

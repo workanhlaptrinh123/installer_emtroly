@@ -242,6 +242,9 @@ def extract_zip_to_target(archive_path: Path, target: Path) -> None:
                 continue
 
             os.makedirs(_win_fs_path(dest.parent), exist_ok=True)
+            vta_zip = _load_video_telegram_access()
+            if vta_zip is not None:
+                vta_zip.unlink_reparse_or_clear_readonly(dest)
             with bundle.open(item, "r") as src_fp, open(_win_fs_path(dest), "wb") as dst_fp:
                 shutil.copyfileobj(src_fp, dst_fp)
 
@@ -271,6 +274,9 @@ def copy_directory_to_target(source_dir: Path, target: Path) -> None:
             src_file = Path(clean_root) / fname
             dst_file = target_resolved.joinpath(*parts)
             os.makedirs(_win_fs_path(dst_file.parent), exist_ok=True)
+            vta_cp = _load_video_telegram_access()
+            if vta_cp is not None:
+                vta_cp.unlink_reparse_or_clear_readonly(dst_file)
             shutil.copy2(_win_fs_path(src_file), _win_fs_path(dst_file))
 
 
@@ -514,6 +520,9 @@ def sync_emtroly_addons(target: Path) -> None:
                 continue
             rel = src_file.relative_to(src_folder)
             dst_file = dst_folder / rel
+            vta_add = _load_video_telegram_access()
+            if vta_add is not None and vta_add.copy_file_resilient(src_file, dst_file):
+                continue
             dst_file.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_file, dst_file)
 
@@ -600,13 +609,20 @@ def register_openclaw_plugin(target: Path, tg_opts: dict | None = None) -> dict 
                 preserve_saved_when_unspecified=not bool(opts.get("explicit")),
             )
             last_res = res
-            skipped_sk = res.get("skipped_workspace_skills") or []
-            if skipped_sk:
-                preview = ", ".join(skipped_sk[:5]) + ("..." if len(skipped_sk) > 5 else "")
-                print(
-                    f"[Lưu ý] Đã bỏ qua {len(skipped_sk)} thư mục skill cũ bị khóa quyền đọc ({preview}) khi đồng bộ workspace riêng.",
-                    flush=True,
-                )
+            if res.get("mode") == "separate_bot":
+                om_skill_src = module_root() / "skills" / "openmontage-video" / "SKILL.md"
+                if om_skill_src.is_file():
+                    ded_om_skill = (
+                        resolved_cfg.parent
+                        / str(res.get("workspace_subdir") or "workspace-openmontage")
+                        / "skills"
+                        / "openmontage-video"
+                        / "SKILL.md"
+                    )
+                    vta.copy_file_resilient(om_skill_src, ded_om_skill)
+            skipped_notice = vta.format_skipped_skills_notice(res.get("skipped_workspace_skills") or [])
+            if skipped_notice:
+                print(skipped_notice, flush=True)
             print(
                 f"Đã đăng ký plugin Telegram openmontage-video (account={res['account_id']}, mode={res['mode']}) trong {resolved_cfg} (backup: {res['backup_path'].name})",
                 flush=True,
@@ -740,15 +756,30 @@ def sync_openclaw_skill() -> None:
             if (root / "openclaw.json").is_file() or (root / "workspace").is_dir():
                 candidates.append(root)
 
+    vta = _load_video_telegram_access()
     seen: set[Path] = set()
     for inst_root in candidates:
-        resolved = inst_root.resolve()
+        try:
+            resolved = inst_root.resolve()
+        except OSError:
+            continue
         if resolved in seen:
             continue
         seen.add(resolved)
         dest = resolved / "workspace" / "skills" / "openmontage-video" / "SKILL.md"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(skill_src, dest)
+        copied_ok = False
+        if vta is not None:
+            copied_ok = vta.copy_file_resilient(skill_src, dest)
+        else:
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(skill_src, dest)
+                copied_ok = True
+            except OSError:
+                copied_ok = False
+        if not copied_ok:
+            print(f"[Lưu ý] Bỏ qua ghi đè {dest} do thư mục cũ bị khóa quyền đọc/ghi.", flush=True)
+            continue
         agents_md = resolved / "workspace" / "AGENTS.md"
         approval_block = (
             "\n<!-- emtroly-video-script-approval:start -->\n"
@@ -773,9 +804,13 @@ def sync_openclaw_skill() -> None:
                     cur_ag,
                     flags=_re.DOTALL,
                 )
-                agents_md.write_text(updated_ag.rstrip() + "\n", encoding="utf-8")
+                new_ag = updated_ag.rstrip() + "\n"
             else:
-                agents_md.write_text(cur_ag.rstrip() + "\n" + approval_block, encoding="utf-8")
+                new_ag = cur_ag.rstrip() + "\n" + approval_block
+            if vta is not None:
+                vta.write_text_resilient(agents_md, new_ag)
+            else:
+                agents_md.write_text(new_ag, encoding="utf-8")
         except OSError:
             pass
         print(f"Đã đồng bộ skill openmontage-video vào {dest}", flush=True)
@@ -918,18 +953,28 @@ def main() -> int:
     studio_backup: Path | None = None
     if args.update and (target / "studio").is_dir():
         studio_backup = target / ".studio_backup_prev"
-        shutil.rmtree(_win_fs_path(studio_backup), ignore_errors=True)
-        shutil.copytree(_win_fs_path(target / "studio"), _win_fs_path(studio_backup), dirs_exist_ok=True)
+        if vta is not None:
+            vta.rmtree_resilient(studio_backup)
+            vta.copy_tree_resilient(target / "studio", studio_backup)
+        else:
+            shutil.rmtree(_win_fs_path(studio_backup), ignore_errors=True)
+            shutil.copytree(_win_fs_path(target / "studio"), _win_fs_path(studio_backup), dirs_exist_ok=True)
     try:
         stage_source_into_target(lock, target, allow_local_override=not args.update)
         sync_emtroly_addons(target)
     except Exception:
         if studio_backup and studio_backup.is_dir():
-            shutil.copytree(_win_fs_path(studio_backup), _win_fs_path(target / "studio"), dirs_exist_ok=True)
+            if vta is not None:
+                vta.copy_tree_resilient(studio_backup, target / "studio")
+            else:
+                shutil.copytree(_win_fs_path(studio_backup), _win_fs_path(target / "studio"), dirs_exist_ok=True)
         raise
     finally:
         if studio_backup and studio_backup.is_dir():
-            shutil.rmtree(_win_fs_path(studio_backup), ignore_errors=True)
+            if vta is not None:
+                vta.rmtree_resilient(studio_backup)
+            else:
+                shutil.rmtree(_win_fs_path(studio_backup), ignore_errors=True)
     install_dependencies(target)
     sync_openclaw_skill()
     tg_res = register_openclaw_plugin(target, tg_opts=tg_opts)

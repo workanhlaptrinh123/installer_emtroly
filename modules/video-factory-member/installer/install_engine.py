@@ -14,7 +14,7 @@ from typing import Callable, Dict, List, Optional
 
 from codex_healer import auto_heal, redact_secrets
 from openclaw_detect import OpenClawEnv, detect_openclaw, standalone_state_dir
-from openclaw_merge import grant_exec_approvals, merge_openclaw_config, restore_latest_backup
+from openclaw_merge import _load_shared_telegram_access, grant_exec_approvals, merge_openclaw_config, restore_latest_backup
 
 STEPS = [
     "Kiểm tra OpenClaw & sao lưu cấu hình",
@@ -841,10 +841,11 @@ def migrate_standalone_to_openclaw_dir(src_state_dir: Path, dst_state_dir: Path,
                 except OSError:
                     pass
             continue
+        vta_mig = _load_shared_telegram_access()
         if item.is_dir():
-            shutil.copytree(item, dest_item, dirs_exist_ok=True)
+            vta_mig.copy_tree_resilient(item, dest_item)
         elif not dest_item.exists():
-            shutil.copy2(item, dest_item)
+            vta_mig.copy_file_resilient(item, dest_item)
     on_log(f"  ✓ Đã kế thừa dữ liệu Xưởng Video AI độc lập sang {dst_vf}")
     return True
 
@@ -1153,6 +1154,7 @@ def run_install(
                     encoding="utf-8",
                 )
 
+            vta_fs = _load_shared_telegram_access()
             if opts.install_video_core:
                 for rel in (
                     "make_reel.py",
@@ -1169,7 +1171,8 @@ def run_install(
                     "templates/pro-reel/index.template.html",
                     "templates/pro-reel/styles.css",
                 ):
-                    shutil.copy2(src_vf / rel, vf_dir / rel)
+                    if not vta_fs.copy_file_resilient(src_vf / rel, vf_dir / rel):
+                        shutil.copy2(src_vf / rel, vf_dir / rel)
                 piper_src = src_vf / "piper_voice.py"
                 if not piper_src.is_file():
                     for cand_piper in (
@@ -1179,14 +1182,17 @@ def run_install(
                         if cand_piper.is_file():
                             piper_src = cand_piper
                             break
-                shutil.copy2(piper_src, vf_dir / "piper_voice.py")
+                if not vta_fs.copy_file_resilient(piper_src, vf_dir / "piper_voice.py"):
+                    shutil.copy2(piper_src, vf_dir / "piper_voice.py")
                 social_src = src_vf / "social"
                 if social_src.is_dir():
-                    shutil.copytree(social_src, vf_dir / "social", dirs_exist_ok=True)
+                    vta_fs.copy_tree_resilient(social_src, vf_dir / "social")
 
             if opts.install_google or opts.install_facebook or opts.install_youtube:
-                shutil.copy2(src_vf / "publish_social.py", vf_dir / "publish_social.py")
-                shutil.copy2(src_vf / "sheet_autopost.py", vf_dir / "sheet_autopost.py")
+                if not vta_fs.copy_file_resilient(src_vf / "publish_social.py", vf_dir / "publish_social.py"):
+                    shutil.copy2(src_vf / "publish_social.py", vf_dir / "publish_social.py")
+                if not vta_fs.copy_file_resilient(src_vf / "sheet_autopost.py", vf_dir / "sheet_autopost.py"):
+                    shutil.copy2(src_vf / "sheet_autopost.py", vf_dir / "sheet_autopost.py")
 
             # Merge into existing social_config.json so previously configured channels are preserved
             soc_path = vf_dir / "social_config.json"
@@ -1304,21 +1310,28 @@ def run_install(
                         except OSError:
                             pass
 
-            def render_tpl(src_file: Path, dst_file: Path):
+            def render_tpl(src_file: Path, dst_file: Path, *, allow_skip: bool = False) -> bool:
                 txt = src_file.read_text(encoding="utf-8")
                 txt = txt.replace("{{VIDEO_FACTORY_DIR}}", str(vf_dir)).replace("{{OPENCLAW_STATE_DIR}}", str(sd))
+                if vta_fs.write_text_resilient(dst_file, txt):
+                    return True
+                if allow_skip:
+                    on_log(f"  [Lưu ý] Bỏ qua ghi đè {dst_file} do thư mục cũ bị khóa quyền đọc/ghi.")
+                    return False
                 dst_file.parent.mkdir(parents=True, exist_ok=True)
                 dst_file.write_text(txt, encoding="utf-8")
+                return True
 
-            render_tpl(src_skill / "SKILL.md", sd / "workspace" / "skills" / "tao-video-reel" / "SKILL.md")
+            is_sep_mode = (opts.mode == "separate_bot")
+            render_tpl(src_skill / "SKILL.md", sd / "workspace" / "skills" / "tao-video-reel" / "SKILL.md", allow_skip=is_sep_mode)
             pro_formula_src = Path(__file__).resolve().parent.parent / "skills" / "xuong-video-ai-pro" / "SKILL.md"
             if not pro_formula_src.is_file():
                 pro_formula_src = bundle_root().parent / "native" / "skills" / "xuong-video-ai-pro" / "SKILL.md"
             if pro_formula_src.is_file():
-                render_tpl(pro_formula_src, sd / "workspace" / "skills" / "xuong-video-ai-pro" / "SKILL.md")
+                render_tpl(pro_formula_src, sd / "workspace" / "skills" / "xuong-video-ai-pro" / "SKILL.md", allow_skip=is_sep_mode)
                 src_ex = pro_formula_src.parent / "examples"
                 if src_ex.is_dir():
-                    shutil.copytree(src_ex, sd / "workspace" / "skills" / "xuong-video-ai-pro" / "examples", dirs_exist_ok=True)
+                    vta_fs.copy_tree_resilient(src_ex, sd / "workspace" / "skills" / "xuong-video-ai-pro" / "examples")
             main_agents = sd / "workspace" / "AGENTS.md"
             _approval_rule = (
                 "\n<!-- emtroly-video-script-approval:start -->\n"
@@ -1335,7 +1348,6 @@ def run_install(
             )
             try:
                 existing_ag = main_agents.read_text(encoding="utf-8") if main_agents.is_file() else ""
-                main_agents.parent.mkdir(parents=True, exist_ok=True)
                 if "emtroly-video-script-approval:start" in existing_ag:
                     updated_ag = re.sub(
                         r"\n?<!-- emtroly-video-script-approval:start -->.*?<!-- emtroly-video-script-approval:end -->\n?",
@@ -1343,18 +1355,27 @@ def run_install(
                         existing_ag,
                         flags=re.DOTALL,
                     )
-                    main_agents.write_text(updated_ag.rstrip() + "\n", encoding="utf-8")
+                    vta_fs.write_text_resilient(main_agents, updated_ag.rstrip() + "\n")
                 else:
-                    main_agents.write_text(existing_ag.rstrip() + "\n" + _approval_rule, encoding="utf-8")
+                    vta_fs.write_text_resilient(main_agents, existing_ag.rstrip() + "\n" + _approval_rule)
             except OSError:
                 pass
             ws_vid = sd / "workspace-video"
-            if opts.mode == "separate_bot" or ws_vid.is_dir():
+            if is_sep_mode or ws_vid.is_dir():
                 render_tpl(src_skill / "SKILL.md", ws_vid / "skills" / "tao-video-reel" / "SKILL.md")
                 if pro_formula_src.is_file():
                     render_tpl(pro_formula_src, ws_vid / "skills" / "xuong-video-ai-pro" / "SKILL.md")
+                    src_ex = pro_formula_src.parent / "examples"
+                    if src_ex.is_dir():
+                        vta_fs.copy_tree_resilient(src_ex, ws_vid / "skills" / "xuong-video-ai-pro" / "examples")
                 if opts.install_video_core:
                     render_tpl(src_skill / "AGENTS.md", ws_vid / "AGENTS.md")
+                    try:
+                        vid_ag = (ws_vid / "AGENTS.md").read_text(encoding="utf-8")
+                        if "emtroly-video-script-approval:start" not in vid_ag:
+                            vta_fs.write_text_resilient(ws_vid / "AGENTS.md", vid_ag.rstrip() + "\n" + _approval_rule)
+                    except OSError:
+                        pass
                     render_tpl(src_skill / "IDENTITY.md", ws_vid / "IDENTITY.md")
             on_log(f"  Đã cập nhật file & Skill tại {vf_dir}")
 
@@ -1471,6 +1492,7 @@ def run_install(
                     owner_ids=owners,
                     group_ids=[x.strip() for x in (opts.group_ids or []) if x.strip()],
                     api_key=opts.api_key,
+                    on_log=on_log,
                 )
                 on_log(f"  Đã sao lưu openclaw.json -> {bak.name}")
                 agents_to_grant = ["main"]

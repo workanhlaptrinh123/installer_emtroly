@@ -444,20 +444,90 @@ _SKILL_SYNC_IGNORE_DIRS: frozenset[str] = frozenset({
 _SKILL_SYNC_IGNORE_SUFFIXES: tuple[str, ...] = (".pyc", ".pyo")
 
 
-def _clear_readonly_or_symlink(path: Path) -> None:
+def is_reparse_or_symlink(path: Path) -> bool:
     try:
         if path.is_symlink():
-            path.unlink(missing_ok=True)
+            return True
+        if os.name == "nt":
+            st = os.lstat(path)
+            tag = getattr(st, "st_reparse_tag", 0)
+            mount_tag = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
+            sym_tag = getattr(stat, "IO_REPARSE_TAG_SYMLINK", 0xA000000C)
+            if tag in (mount_tag, sym_tag):
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def unlink_reparse_or_clear_readonly(path: Path) -> None:
+    try:
+        if is_reparse_or_symlink(path):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                os.rmdir(path)
         elif path.exists():
             os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
     except OSError:
         pass
 
 
-def _copy_file_resilient(src_file: Path, dst_file: Path) -> bool:
+_clear_readonly_or_symlink = unlink_reparse_or_clear_readonly
+
+
+def rmtree_resilient(path: Path) -> bool:
     try:
-        dst_file.parent.mkdir(parents=True, exist_ok=True)
-        _clear_readonly_or_symlink(dst_file)
+        if is_reparse_or_symlink(path):
+            unlink_reparse_or_clear_readonly(path)
+            return not path.exists() and not is_reparse_or_symlink(path)
+        if not path.exists():
+            return True
+
+        def _on_rm_err(func, failed_path, _exc_info):
+            try:
+                p = Path(failed_path)
+                if is_reparse_or_symlink(p):
+                    unlink_reparse_or_clear_readonly(p)
+                else:
+                    os.chmod(failed_path, stat.S_IWRITE | stat.S_IREAD)
+                    func(failed_path)
+            except OSError:
+                pass
+
+        shutil.rmtree(path, onerror=_on_rm_err)
+        return not path.exists()
+    except OSError:
+        return False
+
+
+def ensure_real_dir_resilient(dir_path: Path) -> bool:
+    try:
+        cur = dir_path
+        chain: list[Path] = []
+        while cur != cur.parent:
+            chain.append(cur)
+            if cur.exists() or is_reparse_or_symlink(cur):
+                break
+            cur = cur.parent
+        for item in reversed(chain):
+            if is_reparse_or_symlink(item):
+                try:
+                    if not item.is_dir():
+                        unlink_reparse_or_clear_readonly(item)
+                except OSError:
+                    unlink_reparse_or_clear_readonly(item)
+        dir_path.mkdir(parents=True, exist_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def copy_file_resilient(src_file: Path, dst_file: Path) -> bool:
+    try:
+        if not ensure_real_dir_resilient(dst_file.parent):
+            return False
+        unlink_reparse_or_clear_readonly(dst_file)
         shutil.copyfile(src_file, dst_file)
         try:
             shutil.copystat(src_file, dst_file)
@@ -474,7 +544,21 @@ def _copy_file_resilient(src_file: Path, dst_file: Path) -> bool:
         return False
 
 
-def _copy_skill_dir_resilient(
+_copy_file_resilient = copy_file_resilient
+
+
+def write_text_resilient(dst_file: Path, content: str, encoding: str = "utf-8") -> bool:
+    try:
+        if not ensure_real_dir_resilient(dst_file.parent):
+            return False
+        unlink_reparse_or_clear_readonly(dst_file)
+        dst_file.write_text(content, encoding=encoding)
+        return True
+    except OSError:
+        return False
+
+
+def copy_tree_resilient(
     src_dir: Path,
     dst_dir: Path,
     *,
@@ -496,9 +580,10 @@ def _copy_skill_dir_resilient(
         return False
 
     try:
-        if dst_dir.is_symlink():
-            dst_dir.unlink(missing_ok=True)
-        dst_dir.mkdir(parents=True, exist_ok=True)
+        if is_reparse_or_symlink(dst_dir):
+            unlink_reparse_or_clear_readonly(dst_dir)
+        if not ensure_real_dir_resilient(dst_dir):
+            return False
     except OSError:
         return False
 
@@ -515,12 +600,22 @@ def _copy_skill_dir_resilient(
         except OSError:
             continue
         if is_dir:
-            if _copy_skill_dir_resilient(src_item, dst_item, _seen_real=seen):
+            if copy_tree_resilient(src_item, dst_item, _seen_real=seen):
                 copied_any = True
         elif is_file:
-            if _copy_file_resilient(src_item, dst_item):
+            if copy_file_resilient(src_item, dst_item):
                 copied_any = True
     return copied_any
+
+
+_copy_skill_dir_resilient = copy_tree_resilient
+
+
+def format_skipped_skills_notice(skipped_skills: list[str]) -> str:
+    if not skipped_skills:
+        return ""
+    preview = ", ".join(skipped_skills[:5]) + ("..." if len(skipped_skills) > 5 else "")
+    return f"[Lưu ý] Đã bỏ qua {len(skipped_skills)} thư mục skill cũ bị khóa quyền đọc ({preview}) khi đồng bộ workspace riêng."
 
 
 def _sync_agent_workspace_from_main(
@@ -533,8 +628,10 @@ def _sync_agent_workspace_from_main(
 
     Skips individual legacy skill directories that fail with PermissionError / WinError 5
     (e.g. elevated/sandboxed ACLs or inaccessible junctions) so dedicated bot setup never crashes.
+    Preserves dedicated Video Factory persona in AGENTS.md if already rendered while keeping
+    the unified emtroly-video-script-approval block synced.
     """
-    agent_ws.mkdir(parents=True, exist_ok=True)
+    ensure_real_dir_resilient(agent_ws)
     try:
         agent_real = agent_ws.resolve()
     except OSError:
@@ -558,14 +655,45 @@ def _sync_agent_workspace_from_main(
 
     skipped_skills: list[str] = []
     copied_agents_md = False
+    dst_agents_md = agent_ws / "AGENTS.md"
     dst_skills_root = agent_ws / "skills"
+
+    existing_ded_agents = ""
+    try:
+        if dst_agents_md.is_file():
+            existing_ded_agents = dst_agents_md.read_text(encoding="utf-8")
+    except OSError:
+        existing_ded_agents = ""
+    preserve_dedicated_persona = "# Trợ Lý Video" in existing_ded_agents
 
     for src_ws in sources:
         if not copied_agents_md:
             main_agents_md = src_ws / "AGENTS.md"
             try:
                 if main_agents_md.is_file():
-                    copied_agents_md = _copy_file_resilient(main_agents_md, agent_ws / "AGENTS.md")
+                    if preserve_dedicated_persona:
+                        main_txt = main_agents_md.read_text(encoding="utf-8")
+                        m_blk = re.search(
+                            r"(<!-- emtroly-video-script-approval:start -->.*?<!-- emtroly-video-script-approval:end -->)",
+                            main_txt,
+                            flags=re.DOTALL,
+                        )
+                        if m_blk:
+                            blk = "\n" + m_blk.group(1) + "\n"
+                            if "emtroly-video-script-approval:start" in existing_ded_agents:
+                                merged_ag = re.sub(
+                                    r"\n?<!-- emtroly-video-script-approval:start -->.*?<!-- emtroly-video-script-approval:end -->\n?",
+                                    blk,
+                                    existing_ded_agents,
+                                    flags=re.DOTALL,
+                                )
+                            else:
+                                merged_ag = existing_ded_agents.rstrip() + "\n" + blk
+                            copied_agents_md = write_text_resilient(dst_agents_md, merged_ag.rstrip() + "\n")
+                        else:
+                            copied_agents_md = True
+                    else:
+                        copied_agents_md = copy_file_resilient(main_agents_md, dst_agents_md)
             except OSError:
                 pass
 
@@ -594,7 +722,7 @@ def _sync_agent_workspace_from_main(
                     skipped_skills.append(entry.name)
                 continue
 
-            if not _copy_skill_dir_resilient(skill_src, dst_skills_root / entry.name):
+            if not copy_tree_resilient(skill_src, dst_skills_root / entry.name):
                 if entry.name not in skipped_skills:
                     skipped_skills.append(entry.name)
 

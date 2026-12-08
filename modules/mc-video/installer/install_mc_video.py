@@ -304,6 +304,9 @@ def download_source(lock: dict, temp_root: Path) -> Path:
                 os.makedirs(_win_fs_path(target), exist_ok=True)
             else:
                 os.makedirs(_win_fs_path(target.parent), exist_ok=True)
+                vta_zip = _load_video_telegram_access()
+                if vta_zip is not None:
+                    vta_zip.unlink_reparse_or_clear_readonly(target)
                 with bundle.open(item, "r") as src_fp, open(_win_fs_path(target), "wb") as dst_fp:
                     shutil.copyfileobj(src_fp, dst_fp)
     candidates = [p for p in extract_root.iterdir() if p.is_dir()]
@@ -347,6 +350,9 @@ def copy_source(source: Path, target: Path) -> None:
             src_file = Path(clean_root) / fname
             dst_file = target_resolved / rel_root / fname
             os.makedirs(_win_fs_path(dst_file.parent), exist_ok=True)
+            vta_cp = _load_video_telegram_access()
+            if vta_cp is not None:
+                vta_cp.unlink_reparse_or_clear_readonly(dst_file)
             shutil.copy2(_win_fs_path(src_file), _win_fs_path(dst_file))
 
 
@@ -381,6 +387,9 @@ def apply_module_overlays(target: Path, version: str, *, prefer_remote: bool = F
         rel = src.relative_to(overlay_root)
         dst = target / rel
         if only_missing and dst.exists():
+            continue
+        vta_ov = _load_video_telegram_access()
+        if vta_ov is not None and vta_ov.copy_file_resilient(src, dst):
             continue
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
@@ -648,7 +657,7 @@ def telegram_account(config: dict, existing: str | None, fallback: str) -> str:
     return enabled[0] if len(enabled) == 1 else (existing or fallback)
 
 
-def sync_openclaw_skill(config_path: Path, version: str = "") -> None:
+def _render_mc_video_skill_text(state_dir: Path, version: str = "") -> str | None:
     remote_skill = app_root() / "skills" / "mc-video" / "SKILL.md"
     local_skill = module_root() / "skills" / "mc-video" / "SKILL.md"
     if remote_skill.is_file() and _remote_has_synced_overlays(version):
@@ -656,15 +665,37 @@ def sync_openclaw_skill(config_path: Path, version: str = "") -> None:
     else:
         skill_src = local_skill
     if not skill_src.is_file():
-        return
-    ws_skill = config_path.parent / "workspace" / "skills" / "mc-video" / "SKILL.md"
-    ws_skill.parent.mkdir(parents=True, exist_ok=True)
+        return None
     raw = skill_src.read_text(encoding="utf-8")
-    rendered = (
+    return (
         raw.replace("{{MC_VIDEO_RAW_EDITOR}}", (app_root() / "raw-editor").resolve().as_posix())
-        .replace("{{OPENCLAW_STATE_DIR}}", config_path.parent.resolve().as_posix())
+        .replace("{{OPENCLAW_STATE_DIR}}", state_dir.resolve().as_posix())
     )
-    ws_skill.write_text(rendered, encoding="utf-8")
+
+
+def sync_openclaw_skill(config_path: Path, version: str = "", *, allow_skip_locked: bool = False) -> None:
+    rendered = _render_mc_video_skill_text(config_path.parent, version)
+    if rendered is None:
+        return
+    vta = _load_video_telegram_access()
+    ws_skill = config_path.parent / "workspace" / "skills" / "mc-video" / "SKILL.md"
+    wrote_ok = False
+    if vta is not None:
+        wrote_ok = vta.write_text_resilient(ws_skill, rendered)
+    else:
+        try:
+            ws_skill.parent.mkdir(parents=True, exist_ok=True)
+            ws_skill.write_text(rendered, encoding="utf-8")
+            wrote_ok = True
+        except OSError:
+            wrote_ok = False
+    if not wrote_ok:
+        if allow_skip_locked:
+            print(f"[Lưu ý] Bỏ qua ghi đè {ws_skill} do thư mục cũ bị khóa quyền đọc/ghi.", flush=True)
+        else:
+            ws_skill.parent.mkdir(parents=True, exist_ok=True)
+            ws_skill.write_text(rendered, encoding="utf-8")
+            wrote_ok = True
     agents_md = config_path.parent / "workspace" / "AGENTS.md"
     approval_block = (
         "\n<!-- emtroly-video-script-approval:start -->\n"
@@ -689,12 +720,17 @@ def sync_openclaw_skill(config_path: Path, version: str = "") -> None:
                 cur_ag,
                 flags=_re.DOTALL,
             )
-            agents_md.write_text(updated_ag.rstrip() + "\n", encoding="utf-8")
+            new_ag = updated_ag.rstrip() + "\n"
         else:
-            agents_md.write_text(cur_ag.rstrip() + "\n" + approval_block, encoding="utf-8")
+            new_ag = cur_ag.rstrip() + "\n" + approval_block
+        if vta is not None:
+            vta.write_text_resilient(agents_md, new_ag)
+        else:
+            agents_md.write_text(new_ag, encoding="utf-8")
     except OSError:
         pass
-    print(f"Đã đồng bộ skill mc-video vào {ws_skill}", flush=True)
+    if wrote_ok:
+        print(f"Đã đồng bộ skill mc-video vào {ws_skill}", flush=True)
 
 
 def _load_video_telegram_access():
@@ -715,9 +751,11 @@ def _load_video_telegram_access():
 
 
 def merge_plugin_config(config_path: Path, target: Path, lock: dict, tg_opts: dict | None = None) -> dict | None:
-    sync_openclaw_skill(config_path, str(lock.get("version") or ""))
-    vta = _load_video_telegram_access()
     opts = tg_opts or {"explicit": False}
+    req_sep = str(opts.get("mode") or "").strip().lower() == "separate_bot" or bool(str(opts.get("bot_token") or "").strip())
+    ver_str = str(lock.get("version") or "")
+    sync_openclaw_skill(config_path, ver_str, allow_skip_locked=req_sep)
+    vta = _load_video_telegram_access()
     if vta is not None:
         res = vta.apply_video_app_telegram_config(
             state_dir=config_path.parent,
@@ -731,13 +769,20 @@ def merge_plugin_config(config_path: Path, target: Path, lock: dict, tg_opts: di
             plugin_extra_config={"rawEditorDir": (target / "raw-editor").resolve().as_posix()},
             preserve_saved_when_unspecified=not bool(opts.get("explicit")),
         )
-        skipped_sk = res.get("skipped_workspace_skills") or []
-        if skipped_sk:
-            preview = ", ".join(skipped_sk[:5]) + ("..." if len(skipped_sk) > 5 else "")
-            print(
-                f"[Lưu ý] Đã bỏ qua {len(skipped_sk)} thư mục skill cũ bị khóa quyền đọc ({preview}) khi đồng bộ workspace riêng.",
-                flush=True,
-            )
+        if res.get("mode") == "separate_bot":
+            rendered_ded = _render_mc_video_skill_text(config_path.parent, ver_str)
+            if rendered_ded is not None:
+                ded_skill = (
+                    config_path.parent
+                    / str(res.get("workspace_subdir") or "workspace-mc-video")
+                    / "skills"
+                    / "mc-video"
+                    / "SKILL.md"
+                )
+                vta.write_text_resilient(ded_skill, rendered_ded)
+        skipped_notice = vta.format_skipped_skills_notice(res.get("skipped_workspace_skills") or [])
+        if skipped_notice:
+            print(skipped_notice, flush=True)
         print(
             f"Đã đăng ký plugin MC Video (account={res['account_id']}, mode={res['mode']}), backup tại {res['backup_path']}",
             flush=True,

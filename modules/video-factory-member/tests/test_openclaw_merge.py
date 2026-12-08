@@ -205,6 +205,102 @@ class OpenClawMergeTests(unittest.TestCase):
             self.assertIn("-100555666777", em_acc["groups"])
             self.assertIs(em_acc["groups"]["-100555666777"]["requireMention"], False)
 
+    def test_video_factory_and_social_publisher_survive_winerror5_junctions_and_preserve_persona(self):
+        import importlib.util
+        import os
+        import stat
+        import subprocess
+
+        repo_root = Path(__file__).resolve().parents[3]
+        sp_path = repo_root / "modules" / "social-auto-publisher" / "installer" / "install_social_publisher.py"
+        spec = importlib.util.spec_from_file_location("_test_social_pub_mod", str(sp_path))
+        assert spec and spec.loader
+        sp_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sp_mod)
+
+        with tempfile.TemporaryDirectory(prefix="vf-sp-winerr5-") as td:
+            root = Path(td)
+            oc_dir = root / ".openclaw"
+            ws_skills = oc_dir / "workspace" / "skills"
+            ws_skills.mkdir(parents=True)
+            (oc_dir / "workspace" / "AGENTS.md").write_text(
+                "# Main Assistant\n<!-- emtroly-video-script-approval:start -->\n- Rule 1\n<!-- emtroly-video-script-approval:end -->\n",
+                encoding="utf-8",
+            )
+            (oc_dir / "workspace" / "skills" / "tao-video-reel").mkdir(parents=True)
+            (oc_dir / "workspace" / "skills" / "tao-video-reel" / "SKILL.md").write_text("# Reel Skill\n", encoding="utf-8")
+
+            # Pre-seed dedicated Video Factory persona in workspace-video/AGENTS.md (as Step 3 does before Step 5 merge)
+            ws_vid = oc_dir / "workspace-video"
+            ws_vid.mkdir(parents=True)
+            (ws_vid / "AGENTS.md").write_text("# Trợ Lý Video (OpenClaw Video Factory — Editor Pro)\n\nChuyên gia dựng video ngắn.\n", encoding="utf-8")
+
+            # Broken junction + ACL-locked skill folder inside workspace/skills
+            broken_tgt = root / "missing-junction-target"
+            broken_tgt.mkdir()
+            broken_link = ws_skills / "plugin-creator"
+            if os.name == "nt":
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(broken_link), str(broken_tgt)], check=True, capture_output=True)
+            else:
+                broken_link.symlink_to(broken_tgt, target_is_directory=True)
+            broken_tgt.rmdir()
+
+            locked_sk = ws_skills / "skill-installer"
+            locked_sk.mkdir()
+            (locked_sk / "SKILL.md").write_text("# Locked\n", encoding="utf-8")
+            if os.name == "nt":
+                subprocess.run(["icacls", str(locked_sk), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)(F)"], check=False, capture_output=True)
+            else:
+                os.chmod(locked_sk, 0)
+
+            (oc_dir / "openclaw.json").write_text(
+                json.dumps({"agents": {"defaults": {}}, "channels": {"telegram": {"accounts": {"emtroly": {"allowFrom": ["100"]}}}}}),
+                encoding="utf-8",
+            )
+            logged: list[str] = []
+            try:
+                bak = merge_openclaw_config(
+                    state_dir=oc_dir,
+                    mode="separate_bot",
+                    bot_token="777888:VIDEO_FACTORY_SEPARATE_BOT_TOKEN_12345",
+                    owner_ids=["100"],
+                    group_ids=["-100222333"],
+                    on_log=logged.append,
+                )
+                self.assertTrue(bak.is_file())
+                self.assertTrue(any("Đã bỏ qua" in ln for ln in logged))
+                # Dedicated Video Factory persona MUST be preserved while unified approval block is merged!
+                vid_agents_txt = (ws_vid / "AGENTS.md").read_text(encoding="utf-8")
+                self.assertIn("# Trợ Lý Video", vid_agents_txt)
+                self.assertIn("emtroly-video-script-approval:start", vid_agents_txt)
+                self.assertTrue((ws_vid / "skills" / "tao-video-reel" / "SKILL.md").is_file())
+
+                # Now test Social Auto Publisher syncing over a Read-Only existing skill + syncing into workspace-video!
+                ro_pub_sk = ws_skills / "core-social-publishing"
+                ro_pub_sk.mkdir(parents=True)
+                ro_md = ro_pub_sk / "SKILL.md"
+                ro_md.write_text("# Old ReadOnly Skill\n", encoding="utf-8")
+                os.chmod(ro_md, stat.S_IREAD)
+
+                sp_target = root / "social-app"
+                env_file = sp_mod.ensure_env_placeholder(sp_target)
+                copied = sp_mod.sync_instance_skills_and_policy(oc_dir, sp_target, env_file)
+                self.assertIn("core-social-publishing", copied)
+                self.assertTrue((ws_skills / "core-social-publishing" / "SKILL.md").is_file())
+                self.assertTrue((ws_vid / "skills" / "core-social-publishing" / "SKILL.md").is_file())
+                self.assertIn("emtroly-social-auto-publisher:start", (ws_vid / "AGENTS.md").read_text(encoding="utf-8"))
+            finally:
+                if os.name == "nt":
+                    subprocess.run(["icacls", str(locked_sk), "/reset", "/T", "/C"], check=False, capture_output=True)
+                    if broken_link.exists() or broken_link.is_symlink():
+                        subprocess.run(["cmd", "/c", "rmdir", str(broken_link)], check=False, capture_output=True)
+                else:
+                    try:
+                        os.chmod(locked_sk, 0o755)
+                    except OSError:
+                        pass
+                    broken_link.unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()

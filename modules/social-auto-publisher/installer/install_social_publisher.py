@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,21 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+
+
+def _load_shared_telegram_access():
+    mod_name = "_emtroly_video_telegram_access"
+    if mod_name in sys.modules:
+        return sys.modules[mod_name]
+    cand = Path(__file__).resolve().parents[2] / "video_telegram_access.py"
+    if cand.is_file():
+        spec = importlib.util.spec_from_file_location(mod_name, str(cand))
+        if spec and spec.loader:
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[mod_name] = mod
+            spec.loader.exec_module(mod)
+            return mod
+    return None
 
 
 for _stream in (sys.stdout, sys.stderr):
@@ -154,10 +170,20 @@ def ensure_env_placeholder(target: Path) -> Path:
 
 
 def sync_instance_skills_and_policy(oc_root: Path, target: Path, env_file: Path) -> list[str]:
+    vta = _load_shared_telegram_access()
     skills_src = resolve_skills_source(oc_root)
     skill_names = resolve_skill_names(oc_root)
     ws_skills = oc_root / "workspace" / "skills"
-    ws_skills.mkdir(parents=True, exist_ok=True)
+    if vta is not None:
+        vta.ensure_real_dir_resilient(ws_skills)
+    else:
+        ws_skills.mkdir(parents=True, exist_ok=True)
+
+    extra_ws_skills = [
+        oc_root / sub / "skills"
+        for sub in ("workspace-video", "workspace-mc-video", "workspace-openmontage")
+        if (oc_root / sub).is_dir()
+    ]
 
     copied: list[str] = []
     for name in skill_names:
@@ -165,10 +191,18 @@ def sync_instance_skills_and_policy(oc_root: Path, target: Path, env_file: Path)
         if not (src / "SKILL.md").is_file():
             continue
         dst = ws_skills / name
-        if dst.exists():
-            shutil.rmtree(dst)
-        shutil.copytree(src, dst)
-        copied.append(name)
+        if vta is not None:
+            vta.rmtree_resilient(dst)
+            if vta.copy_tree_resilient(src, dst):
+                copied.append(name)
+            for ded_skills in extra_ws_skills:
+                vta.rmtree_resilient(ded_skills / name)
+                vta.copy_tree_resilient(src, ded_skills / name)
+        else:
+            if dst.exists():
+                shutil.rmtree(dst)
+            shutil.copytree(src, dst)
+            copied.append(name)
 
     if not copied:
         raise RuntimeError("Không sao chép được bộ skill Đăng Bài Tự Động vào workspace.")
@@ -205,22 +239,31 @@ def sync_instance_skills_and_policy(oc_root: Path, target: Path, env_file: Path)
         "- Mặc định chạy chế độ xem trước an toàn; chỉ đăng thật lên kênh được bật (`BẬT`) khi người dùng xác nhận duyệt tự nhiên hoặc dòng trong Google Sheet có trạng thái `DUYỆT`.\n"
         "<!-- emtroly-social-auto-publisher:end -->\n"
     )
-    try:
-        import re as _re
-        cur_txt = agents_md.read_text(encoding="utf-8") if agents_md.is_file() else ""
-        agents_md.parent.mkdir(parents=True, exist_ok=True)
-        if "emtroly-social-auto-publisher:start" in cur_txt:
-            updated_txt = _re.sub(
-                r"\n?<!-- emtroly-social-auto-publisher:start -->.*?<!-- emtroly-social-auto-publisher:end -->\n?",
-                marker_block,
-                cur_txt,
-                flags=_re.DOTALL,
-            )
-            agents_md.write_text(updated_txt.rstrip() + "\n", encoding="utf-8")
-        else:
-            agents_md.write_text(cur_txt.rstrip() + "\n" + marker_block, encoding="utf-8")
-    except OSError:
-        pass
+    for ws_sub in ("workspace", "workspace-video", "workspace-mc-video", "workspace-openmontage"):
+        ws_dir = oc_root / ws_sub
+        if ws_sub != "workspace" and not ws_dir.is_dir():
+            continue
+        ag_file = ws_dir / "AGENTS.md"
+        try:
+            import re as _re
+            cur_txt = ag_file.read_text(encoding="utf-8") if ag_file.is_file() else ""
+            if "emtroly-social-auto-publisher:start" in cur_txt:
+                updated_txt = _re.sub(
+                    r"\n?<!-- emtroly-social-auto-publisher:start -->.*?<!-- emtroly-social-auto-publisher:end -->\n?",
+                    marker_block,
+                    cur_txt,
+                    flags=_re.DOTALL,
+                )
+                new_txt = updated_txt.rstrip() + "\n"
+            else:
+                new_txt = cur_txt.rstrip() + "\n" + marker_block
+            if vta is not None:
+                vta.write_text_resilient(ag_file, new_txt)
+            else:
+                ag_file.parent.mkdir(parents=True, exist_ok=True)
+                ag_file.write_text(new_txt, encoding="utf-8")
+        except OSError:
+            pass
 
     return copied
 
@@ -295,15 +338,25 @@ def main() -> int:
     init_sqlite_queue(queue_db)
 
     synced_skills: list[str] = []
+    synced_roots: list[Path] = []
+    last_sync_err: Exception | None = None
     for oc_root in roots:
         print(f"Đang đồng bộ bộ skill Đăng Bài Tự Động vào {oc_root}...", flush=True)
-        synced_skills = sync_instance_skills_and_policy(oc_root, target, env_file)
+        try:
+            synced_skills = sync_instance_skills_and_policy(oc_root, target, env_file)
+            synced_roots.append(oc_root)
+        except (OSError, RuntimeError) as exc:
+            last_sync_err = exc
+            print(f"[Lưu ý] Bỏ qua thư mục OpenClaw cũ bị khóa quyền ({oc_root}): {exc}", flush=True)
+            continue
         if not args.no_restart:
             print("Đang khởi động lại nhẹ OpenClaw Gateway để nạp bộ skill mới...", flush=True)
             if restart_gateway_soft(oc_root):
                 print("✓ Đã nạp lại OpenClaw Gateway thành công.", flush=True)
             else:
                 print("Lưu ý: Bộ skill đã sẵn sàng và sẽ tự áp dụng ở phiên làm việc tiếp theo.", flush=True)
+    if not synced_roots:
+        raise RuntimeError(str(last_sync_err or "Không sao chép được bộ skill Đăng Bài Tự Động vào workspace."))
 
     meta_path = target / "social-auto-publisher.runtime.json"
     meta_path.write_text(
