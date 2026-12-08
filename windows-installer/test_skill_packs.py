@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -72,7 +73,7 @@ class CustomerSkillPacksTests(unittest.TestCase):
 
             res = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "-X",
                     "utf8",
                     str(APPLIER),
@@ -123,7 +124,7 @@ class CustomerSkillPacksTests(unittest.TestCase):
             (oc_root / "openclaw.json").write_text("{}", encoding="utf-8")
 
             st0 = subprocess.run(
-                ["python", "-X", "utf8", str(APPLIER), "status", "--pack", "skill-pack-office-data", "--openclaw-root", str(oc_root), "--home", str(fake_home), "--json"],
+                [sys.executable, "-X", "utf8", str(APPLIER), "status", "--pack", "skill-pack-office-data", "--openclaw-root", str(oc_root), "--home", str(fake_home), "--json"],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -134,7 +135,7 @@ class CustomerSkillPacksTests(unittest.TestCase):
             self.assertFalse(doc0["packs"][0]["installed"])
 
             res = subprocess.run(
-                ["python", "-X", "utf8", str(APPLIER), "apply", "--pack", "skill-pack-office-data", "--openclaw-root", str(oc_root), "--home", str(fake_home), "--json"],
+                [sys.executable, "-X", "utf8", str(APPLIER), "apply", "--pack", "skill-pack-office-data", "--openclaw-root", str(oc_root), "--home", str(fake_home), "--json"],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -150,7 +151,7 @@ class CustomerSkillPacksTests(unittest.TestCase):
                 self.assertTrue((fake_home / ".agents/skills" / sk / "SKILL.md").is_file())
 
             st1 = subprocess.run(
-                ["python", "-X", "utf8", str(APPLIER), "status", "--pack", "skill-pack-office-data", "--openclaw-root", str(oc_root), "--home", str(fake_home), "--json"],
+                [sys.executable, "-X", "utf8", str(APPLIER), "status", "--pack", "skill-pack-office-data", "--openclaw-root", str(oc_root), "--home", str(fake_home), "--json"],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -181,10 +182,13 @@ class CustomerSkillPacksTests(unittest.TestCase):
                 # 5. Optional customer-exclude.txt in repo
                 zf.writestr("skills-main/customer-exclude.txt", "private-draft-skill\n")
                 zf.writestr("skills-main/private-draft-skill/SKILL.md", "# draft\n")
+                # 6. Outdated pinned core runtime skill must NEVER downgrade bundled version
+                zf.writestr("skills-main/telegram-zalo-owner-login/SKILL.md", "---\nname: telegram-zalo-owner-login\n---\n# STALE_GH_VERSION\n")
+                zf.writestr("skills-main/telegram-zalo-owner-login/scripts/deploy.py", 'SUPPORTED_CORE_VERSIONS = ("2026.9.9", "2026.10.6")\n')
 
             proc = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "-X",
                     "utf8",
                     str(APPLIER),
@@ -221,6 +225,11 @@ class CustomerSkillPacksTests(unittest.TestCase):
                 self.assertFalse((target_dir / "finance-nhuan-nhi-report-bot").exists())
                 self.assertFalse((target_dir / "member-vps-future-internal").exists())
                 self.assertFalse((target_dir / "private-draft-skill").exists())
+                # Pinned core runtime skill must keep bundled OpenClaw 2026.12.1 version
+                pinned_deploy = target_dir / "telegram-zalo-owner-login/scripts/deploy.py"
+                if pinned_deploy.is_file():
+                    self.assertIn("2026.12.1", pinned_deploy.read_text(encoding="utf-8"))
+                    self.assertNotIn("STALE_GH_VERSION", (target_dir / "telegram-zalo-owner-login/SKILL.md").read_text(encoding="utf-8"))
 
     def test_prune_bundle_removes_internal_skills_while_keeping_customer_and_module_skills(self):
         with tempfile.TemporaryDirectory(prefix="emtroly-prune-") as td:
@@ -231,7 +240,7 @@ class CustomerSkillPacksTests(unittest.TestCase):
                 (sk_dir / "SKILL.md").write_text(f"# {sample}\n", encoding="utf-8")
             proc = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "-X",
                     "utf8",
                     str(APPLIER),

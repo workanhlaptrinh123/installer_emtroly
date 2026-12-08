@@ -64,6 +64,23 @@ INTERNAL_SKILL_PREFIXES = (
     "citizen-registry-",
 )
 
+# Core runtime/onboarding skills tightly coupled to the bundled OpenClaw version
+# (e.g. deploy-native.py core version gate, Zalo typing/reply patches, owner setup).
+# Live GitHub skill sync must never overwrite or downgrade these from the external repo.
+INSTALLER_PINNED_RUNTIME_SKILLS = frozenset({
+    "telegram-zalo-owner-login",
+    "openclaw-zalouser-typing-fix",
+    "openclaw-zalo-reply-mention",
+    "openclaw-zalo-text-delivery-guard",
+    "openclaw-zalo-reliability",
+    "openclaw-zalo-qr-login",
+    "openclaw-telegram-zalo-qr-delivery",
+    "cap-full-quyen-telegram-openclaw",
+    "cap-full-quyen-owner-telegram-zalo-openclaw",
+    "sync-openclaw-owner-training",
+    "tao-tro-ly-openclaw-windows-macos-linux",
+})
+
 
 def read_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8-sig"))
@@ -501,13 +518,30 @@ def pull_github_skills_into_cache(
         if oc_catalog_skills:
             oc_catalog_skills.mkdir(parents=True, exist_ok=True)
 
+        for pinned in INSTALLER_PINNED_RUNTIME_SKILLS:
+            stale_cache = cache_skills_dir / pinned
+            if stale_cache.exists():
+                shutil.rmtree(stale_cache, ignore_errors=True)
+
         for sk_name, sk_dir in repo_skills.items():
             if catalog.is_excluded(sk_name):
                 skipped_internal += 1
                 continue
+            if sk_name in INSTALLER_PINNED_RUNTIME_SKILLS:
+                continue
+            existing_addon_manifest = (
+                (oc_catalog_skills / sk_name / "zalo-addon.json")
+                if oc_catalog_skills and (oc_catalog_skills / sk_name / "zalo-addon.json").is_file()
+                else None
+            )
+            addon_manifest_bytes = existing_addon_manifest.read_bytes() if existing_addon_manifest else None
             copy_skill_clean(sk_dir, cache_skills_dir / sk_name)
+            if addon_manifest_bytes is not None and not (cache_skills_dir / sk_name / "zalo-addon.json").is_file():
+                (cache_skills_dir / sk_name / "zalo-addon.json").write_bytes(addon_manifest_bytes)
             if oc_catalog_skills:
                 copy_skill_clean(sk_dir, oc_catalog_skills / sk_name)
+                if addon_manifest_bytes is not None and not (oc_catalog_skills / sk_name / "zalo-addon.json").is_file():
+                    (oc_catalog_skills / sk_name / "zalo-addon.json").write_bytes(addon_manifest_bytes)
             accepted.append(sk_name)
             if sk_name not in known_pack_skills:
                 new_discovered.append(sk_name)
