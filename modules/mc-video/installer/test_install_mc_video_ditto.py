@@ -385,6 +385,144 @@ class McVideoDittoInstallerTests(unittest.TestCase):
                 else:
                     sys.modules[name] = orig
 
+    def test_separate_bot_merge_survives_acl_locked_and_broken_legacy_skills(self) -> None:
+        import stat
+
+        with tempfile.TemporaryDirectory(prefix="mc-winerr5-repro-") as td:
+            root = Path(td)
+            oc_dir = root / ".openclaw"
+            ws_skills = oc_dir / "workspace" / "skills"
+            ws_skills.mkdir(parents=True)
+            (oc_dir / "workspace" / "AGENTS.md").write_text("# Main Assistant Rules\n", encoding="utf-8")
+
+            # 1) Valid skill containing a read-only file (must succeed on both 1st and 2nd sync)
+            good_sk = ws_skills / "core-openclaw-telegram"
+            good_sk.mkdir()
+            good_md = good_sk / "SKILL.md"
+            good_md.write_text("# Telegram Skill\n", encoding="utf-8")
+            os.chmod(good_md, stat.S_IREAD)
+
+            # 2) Ignored heavy runtime subfolder inside a valid skill must not be copied
+            (good_sk / "node_modules" / "pkg").mkdir(parents=True)
+            (good_sk / "node_modules" / "pkg" / "index.js").write_text("// heavy\n", encoding="utf-8")
+
+            # 3) Broken junction / dangling symlink inside workspace/skills
+            broken_target = root / "deleted-codex-sandbox-target"
+            broken_target.mkdir()
+            broken_link = ws_skills / "openai-docs"
+            if os.name == "nt":
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(broken_link), str(broken_target)], check=True, capture_output=True)
+            else:
+                broken_link.symlink_to(broken_target, target_is_directory=True)
+            broken_target.rmdir()
+
+            # 4) Exact WinError 5 / Access is denied legacy skill folders
+            locked_names = ("cap-quyen-telegram-admin-openclaw", "imagegen")
+            locked_dirs: list[Path] = []
+            for lname in locked_names:
+                ldir = ws_skills / lname
+                ldir.mkdir()
+                (ldir / "SKILL.md").write_text("# Locked Skill\n", encoding="utf-8")
+                locked_dirs.append(ldir)
+                if os.name == "nt":
+                    subprocess.run(
+                        ["icacls", str(ldir), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)(F)"],
+                        check=False,
+                        capture_output=True,
+                    )
+                else:
+                    os.chmod(ldir, 0)
+
+            target_app = root / "mc-video-app"
+            (target_app / "raw-editor").mkdir(parents=True)
+            (target_app / "openclaw-video").mkdir(parents=True)
+            oc_cfg = oc_dir / "openclaw.json"
+            oc_cfg.write_text(
+                json.dumps(
+                    {
+                        "commands": {"ownerAllowFrom": ["telegram:123456789"]},
+                        "channels": {
+                            "telegram": {
+                                "enabled": True,
+                                "defaultAccount": "emtroly",
+                                "accounts": {
+                                    "emtroly": {
+                                        "enabled": True,
+                                        "allowFrom": ["123456789"],
+                                        "groups": {"-100987654321": {"requireMention": False}},
+                                    }
+                                },
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            lock = install_mc_video.read_lock()
+            tg_opts = {
+                "explicit": True,
+                "mode": "separate_bot",
+                "bot_token": "999888777:AAHseparateMcVideoBotToken123456789",
+                "owner_ids": "",
+                "group_ids": "",
+                "api_key": "",
+            }
+            try:
+                with mock.patch.dict(os.environ, {"MC_VIDEO_SKIP_DEPENDENCIES": "1"}, clear=False):
+                    res1 = install_mc_video.merge_plugin_config(oc_cfg, target_app, lock, tg_opts=tg_opts)
+                    # Second run verifies idempotent overwrite over read-only synced files
+                    res2 = install_mc_video.merge_plugin_config(oc_cfg, target_app, lock, tg_opts=tg_opts)
+
+                self.assertIsNotNone(res1)
+                self.assertIsNotNone(res2)
+                assert res1 is not None
+                self.assertEqual(res1["mode"], "separate_bot")
+                self.assertEqual(res1["account_id"], "trolymcvideo")
+
+                ded_ws = oc_dir / "workspace-mc-video"
+                self.assertTrue((ded_ws / "AGENTS.md").is_file())
+                self.assertIn("emtroly-video-script-approval:start", (ded_ws / "AGENTS.md").read_text(encoding="utf-8"))
+                self.assertTrue((ded_ws / "skills" / "mc-video" / "SKILL.md").is_file())
+                self.assertTrue((ded_ws / "skills" / "core-openclaw-telegram" / "SKILL.md").is_file())
+                self.assertFalse((ded_ws / "skills" / "core-openclaw-telegram" / "node_modules").exists())
+                self.assertIn("openai-docs", res1["skipped_workspace_skills"])
+
+                # If current OS user is non-root / UAC-filtered (so ACL lock actually denied access), verify locked skills were skipped cleanly
+                probe_denied = False
+                try:
+                    list(os.scandir(locked_dirs[0]))
+                except OSError:
+                    probe_denied = True
+                if probe_denied:
+                    for lname in locked_names:
+                        self.assertIn(lname, res1["skipped_workspace_skills"])
+                        self.assertFalse((ded_ws / "skills" / lname).exists())
+
+                merged_doc = json.loads(oc_cfg.read_text(encoding="utf-8"))
+                self.assertIn("mc-video-creator", merged_doc["agents"]["entries"])
+                self.assertIn("phongbanai-video", merged_doc["plugins"]["entries"])
+            finally:
+                try:
+                    os.chmod(good_md, stat.S_IWRITE | stat.S_IREAD)
+                except OSError:
+                    pass
+                for ldir in locked_dirs:
+                    if os.name == "nt":
+                        subprocess.run(["icacls", str(ldir), "/reset", "/T", "/C"], check=False, capture_output=True)
+                    else:
+                        try:
+                            os.chmod(ldir, 0o755)
+                        except OSError:
+                            pass
+                try:
+                    if broken_link.is_symlink() or broken_link.exists():
+                        if os.name == "nt":
+                            subprocess.run(["cmd", "/c", "rmdir", str(broken_link)], check=False, capture_output=True)
+                        else:
+                            broken_link.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
 
 if __name__ == "__main__":
     unittest.main()

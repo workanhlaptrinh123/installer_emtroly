@@ -4155,6 +4155,9 @@ function Start-StoreVideoInstall {
     $psi.RedirectStandardError = $true
     $psi.EnvironmentVariables['PATH'] = Get-EmTroLyToolchainExpandedPath
     $psi.EnvironmentVariables['PYTHONUTF8'] = '1'
+    if ($vfLoc.OpenClawInstalled -and $targetStateDir -and (Test-Path -LiteralPath (Join-Path $targetStateDir 'openclaw.json') -PathType Leaf)) {
+      $psi.EnvironmentVariables['OPENCLAW_CONFIG_PATH'] = (Join-Path $targetStateDir 'openclaw.json')
+    }
     try {
       $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
       $psi.StandardErrorEncoding = [Text.Encoding]::UTF8

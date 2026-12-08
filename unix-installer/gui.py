@@ -232,7 +232,7 @@ def read_installer_version(source: Path) -> str:
         for line in manifest.read_text(encoding="utf-8", errors="ignore").splitlines():
             if line.startswith("installer_version="):
                 return line.split("=", 1)[1].strip()
-    return "2026.12.08.6"
+    return "2026.12.08.7"
 
 
 def _open_path_in_os(target: Path) -> None:
@@ -3349,6 +3349,8 @@ def main():
 
             env_copy = _build_unix_store_env(str(script_path.parent))
             env_copy["EMTROLY_CALLER_SENDS_TG_NOTICE"] = "1"
+            if inst_root and (inst_root / "openclaw.json").is_file():
+                env_copy["OPENCLAW_CONFIG_PATH"] = str(inst_root / "openclaw.json")
             py_prefix = _resolve_unix_store_python()
             command = (
                 python_exec.command(script_path, *extra_args)

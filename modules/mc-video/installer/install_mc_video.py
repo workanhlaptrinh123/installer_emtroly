@@ -567,10 +567,13 @@ def install_dependencies(raw_editor: Path) -> None:
         )
 
 
-def _is_ditto_ready_on_target(target: Path) -> bool:
+def _is_ditto_ready_on_target(target: Path, *, allow_runtime_marker: bool = False) -> bool:
+    marker_ready = (target / "ditto-ready.json").is_file() or (
+        allow_runtime_marker and (target / "raw-editor" / "models" / "presenter-runtime" / "ditto-ready.json").is_file()
+    )
     if os.environ.get("MC_VIDEO_SKIP_DEPENDENCIES", "").strip() == "1" or os.environ.get("MC_VIDEO_SKIP_DITTO", "").strip() == "1":
-        return (target / "ditto-ready.json").is_file()
-    if not (target / "ditto-ready.json").is_file():
+        return marker_ready
+    if not marker_ready:
         return False
     raw_editor = target / "raw-editor"
     py = raw_editor / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -728,6 +731,13 @@ def merge_plugin_config(config_path: Path, target: Path, lock: dict, tg_opts: di
             plugin_extra_config={"rawEditorDir": (target / "raw-editor").resolve().as_posix()},
             preserve_saved_when_unspecified=not bool(opts.get("explicit")),
         )
+        skipped_sk = res.get("skipped_workspace_skills") or []
+        if skipped_sk:
+            preview = ", ".join(skipped_sk[:5]) + ("..." if len(skipped_sk) > 5 else "")
+            print(
+                f"[Lưu ý] Đã bỏ qua {len(skipped_sk)} thư mục skill cũ bị khóa quyền đọc ({preview}) khi đồng bộ workspace riêng.",
+                flush=True,
+            )
         print(
             f"Đã đăng ký plugin MC Video (account={res['account_id']}, mode={res['mode']}), backup tại {res['backup_path']}",
             flush=True,
@@ -1055,7 +1065,7 @@ def main() -> int:
         os.environ.get("MC_VIDEO_SKIP_DISK_CHECK", "").strip() != "1"
         and os.environ.get("MC_VIDEO_SKIP_DEPENDENCIES", "").strip() != "1"
         and os.environ.get("MC_VIDEO_SKIP_DITTO", "").strip() != "1"
-        and not _is_ditto_ready_on_target(target)
+        and not _is_ditto_ready_on_target(target, allow_runtime_marker=True)
     ):
         probe_dir = target if target.exists() else target.parent
         while not probe_dir.exists() and probe_dir.parent != probe_dir:
