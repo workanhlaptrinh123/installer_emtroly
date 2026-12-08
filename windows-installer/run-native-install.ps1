@@ -553,7 +553,9 @@ try {
 model_provider = "router"
 model = "$edMdl"
 model_context_window = 272000
-model_auto_compact_token_limit = 200000
+model_auto_compact_token_limit = 180000
+tool_output_token_limit = 10000
+project_doc_max_bytes = 65536
 cli_auth_credentials_store = "file"
 
 [model_providers.router]
@@ -875,7 +877,9 @@ requires_openai_auth = true
 model_provider = "router"
 model = "$sModel"
 model_context_window = 272000
-model_auto_compact_token_limit = 200000
+model_auto_compact_token_limit = 180000
+tool_output_token_limit = 10000
+project_doc_max_bytes = 65536
 cli_auth_credentials_store = "file"
 
 [model_providers.router]
@@ -1115,6 +1119,9 @@ requires_openai_auth = true
         }
         if (Get-Command -Name 'Sync-EmTroLyAntigravityDefaultExtension' -ErrorAction Ignore) {
           try { [void](Sync-EmTroLyAntigravityDefaultExtension) } catch { }
+        }
+        if (Get-Command -Name 'Install-EmTroLyAltCodexSkillAndGuard' -ErrorAction Ignore) {
+          try { Install-EmTroLyAltCodexSkillAndGuard -PayloadRoot $PayloadRoot } catch { }
         }
         Write-SafeStatus '✓ Antigravity IDE & Codex Extension đã sẵn sàng (bằng hoặc cao hơn bản trong Em Trợ Lý) — giữ nguyên không cài lại.'
         $editorCompletedEarly = $true

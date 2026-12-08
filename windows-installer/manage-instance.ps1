@@ -1260,7 +1260,9 @@ print(account_name)
 model_provider = "router"
 model = "$resolvedModel"
 model_context_window = 272000
-model_auto_compact_token_limit = 200000
+model_auto_compact_token_limit = 180000
+tool_output_token_limit = 10000
+project_doc_max_bytes = 65536
 cli_auth_credentials_store = "file"
 
 [model_providers.router]
@@ -1278,6 +1280,9 @@ requires_openai_auth = true
             [void](Sync-EmTroLyUserCodexHome -ApiKey $newApiKey -Model $resolvedModel -BaseUrl $baseUrl)
           }
         }
+      }
+      if (Get-Command -Name 'Install-EmTroLyAltCodexSkillAndGuard' -ErrorAction Ignore) {
+        try { Install-EmTroLyAltCodexSkillAndGuard -PayloadRoot $PayloadDir } catch { }
       }
 
       [void][IO.Directory]::CreateDirectory((Join-Path $root 'workspace'))
@@ -1413,7 +1418,9 @@ requires_openai_auth = true
 model_provider = "router"
 model = "$model"
 model_context_window = 272000
-model_auto_compact_token_limit = 200000
+model_auto_compact_token_limit = 180000
+tool_output_token_limit = 10000
+project_doc_max_bytes = 65536
 cli_auth_credentials_store = "file"
 
 [model_providers.router]

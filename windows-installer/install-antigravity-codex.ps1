@@ -719,6 +719,174 @@ function Compare-InstalledBundleAgainstTarget($Bundle) {
   return (Compare-EmTroLyVersion -Current ([string]$Bundle.Version) -Target $minIdeProductVersion)
 }
 
+function Copy-SanitizedAltCodexSkillTree {
+  param(
+    [Parameter(Mandatory=$true)][string]$SourceSkillDir,
+    [Parameter(Mandatory=$true)][string]$TargetSkillDir
+  )
+  if (-not (Test-Path -LiteralPath (Join-Path $SourceSkillDir 'SKILL.md') -PathType Leaf)) { return }
+  $srcFull = [IO.Path]::GetFullPath($SourceSkillDir).TrimEnd('\', '/')
+  $dstFull = [IO.Path]::GetFullPath($TargetSkillDir).TrimEnd('\', '/')
+  if ($srcFull -ieq $dstFull) { return }
+  $skipDirs = @('.git', '.hg', '.svn', '__pycache__', 'node_modules', 'venv', '.venv', '.tox', '.mypy_cache')
+  $skipFiles = @('auth.json', '.env', '.env.local')
+  $skipExts = @('.pyc', '.pyo', '.token', '.secret', '.sqlite', '.sqlite3', '.db', '.pem', '.key', '.p12', '.pfx')
+  [void][IO.Directory]::CreateDirectory($dstFull)
+  $prefix = $srcFull + [IO.Path]::DirectorySeparatorChar
+  foreach ($item in @(Get-ChildItem -LiteralPath $srcFull -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+    $rel = $item.FullName.Substring($prefix.Length)
+    $parts = @($rel -split '[\\/]')
+    $blockedDir = $false
+    for ($i = 0; $i -lt ($parts.Count - 1); $i++) {
+      if ($skipDirs -icontains $parts[$i]) { $blockedDir = $true; break }
+    }
+    if ($blockedDir) { continue }
+    $lowName = $item.Name.ToLowerInvariant()
+    if ($skipFiles -contains $lowName -or $lowName.StartsWith('.env.') -or $lowName.StartsWith('auth.json.') -or $lowName.Contains('.bak-') -or ($skipExts -contains $item.Extension.ToLowerInvariant())) {
+      continue
+    }
+    $dstFile = Join-Path $dstFull $rel
+    $dstParent = Split-Path -Parent $dstFile
+    if ($dstParent) { [void][IO.Directory]::CreateDirectory($dstParent) }
+    Copy-Item -LiteralPath $item.FullName -Destination $dstFile -Force
+  }
+}
+
+function Set-UniversalCodexContextGuardToml([string]$ConfigPath) {
+  if ([string]::IsNullOrWhiteSpace($ConfigPath) -or -not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) { return }
+  $item = Get-Item -LiteralPath $ConfigPath -Force -ErrorAction SilentlyContinue
+  if (-not $item -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+  $raw = [IO.File]::ReadAllText($ConfigPath, [System.Text.Encoding]::UTF8)
+  $clean = $raw.TrimStart([char]0xFEFF)
+  $nl = if ($clean.Contains("`r`n") -or [string]::IsNullOrEmpty($clean)) { "`r`n" } else { "`n" }
+  $rawLines = @($clean -split "\r?\n")
+  if ($rawLines.Count -gt 0 -and $rawLines[$rawLines.Count - 1] -eq '' -and $clean.EndsWith("`n")) {
+    $rawLines = if ($rawLines.Count -gt 1) { $rawLines[0..($rawLines.Count - 2)] } else { @() }
+  }
+  $secIdx = $rawLines.Count
+  for ($i = 0; $i -lt $rawLines.Count; $i++) {
+    if ($rawLines[$i] -match '^\s*\[') { $secIdx = $i; break }
+  }
+  $desired = [ordered]@{
+    model_context_window            = 272000
+    model_auto_compact_token_limit  = 180000
+    tool_output_token_limit         = 10000
+    project_doc_max_bytes           = 65536
+  }
+  $seenKeys = @{}
+  $newHeader = New-Object System.Collections.Generic.List[string]
+  for ($i = 0; $i -lt $secIdx; $i++) {
+    $ln = $rawLines[$i]
+    if ($ln -match '^([ \t]*)([A-Za-z0-9_-]+)[ \t]*=[ \t]*([+-]?[0-9_]+)([ \t]*(?:#.*)?)$') {
+      $kName = $Matches[2]
+      if ($desired.Contains($kName)) {
+        if (-not $seenKeys.ContainsKey($kName)) {
+          $seenKeys[$kName] = $true
+          [void]$newHeader.Add("$($Matches[1])$kName = $($desired[$kName])$($Matches[4])")
+        }
+        continue
+      }
+    }
+    [void]$newHeader.Add($ln)
+  }
+  $missingLines = New-Object System.Collections.Generic.List[string]
+  foreach ($kName in $desired.Keys) {
+    if (-not $seenKeys.ContainsKey($kName)) {
+      [void]$missingLines.Add("$kName = $($desired[$kName])")
+    }
+  }
+  if ($missingLines.Count -gt 0) {
+    $insertPos = $newHeader.Count
+    while ($insertPos -gt 0 -and [string]::IsNullOrWhiteSpace($newHeader[$insertPos - 1])) {
+      $insertPos--
+    }
+    for ($m = 0; $m -lt $missingLines.Count; $m++) {
+      $newHeader.Insert($insertPos + $m, $missingLines[$m])
+    }
+  }
+  $finalLines = New-Object System.Collections.Generic.List[string]
+  foreach ($h in $newHeader) { [void]$finalLines.Add($h) }
+  if ($secIdx -lt $rawLines.Count) {
+    if ($finalLines.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($finalLines[$finalLines.Count - 1])) {
+      [void]$finalLines.Add('')
+    }
+    for ($i = $secIdx; $i -lt $rawLines.Count; $i++) {
+      [void]$finalLines.Add($rawLines[$i])
+    }
+  }
+  $updated = ($finalLines -join $nl) + $nl
+  if ($updated -cne $clean) {
+    [IO.File]::WriteAllText($ConfigPath, $updated, (New-Object System.Text.UTF8Encoding($false)))
+  }
+}
+
+function Sync-AltCodexSkillAndContextGuard {
+  $repoRootCand = Split-Path -Parent $PSScriptRoot
+  $skillCandidates = @(
+    $(if ($repoRootCand) { Join-Path $repoRootCand 'native\skills\cau-hinh-alt-codex' }),
+    $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'EmTroLyUI\native\skills\cau-hinh-alt-codex' }),
+    $(if ($userProfileRoot) { Join-Path $userProfileRoot 'openclaw\module-catalog\skills\cau-hinh-alt-codex' })
+  )
+  $resolvedSkillDir = ''
+  foreach ($cand in $skillCandidates) {
+    if ($cand -and (Test-Path -LiteralPath (Join-Path $cand 'SKILL.md') -PathType Leaf)) {
+      $resolvedSkillDir = $cand
+      break
+    }
+  }
+  if ($resolvedSkillDir) {
+    foreach ($skillDest in @(
+      (Join-Path $codexHome 'skills\cau-hinh-alt-codex'),
+      (Join-Path $userCodexHome 'skills\cau-hinh-alt-codex'),
+      (Join-Path $userProfileRoot '.agents\skills\cau-hinh-alt-codex')
+    )) {
+      try { Copy-SanitizedAltCodexSkillTree -SourceSkillDir $resolvedSkillDir -TargetSkillDir $skillDest } catch { }
+    }
+  }
+
+  $targetConfigs = New-Object System.Collections.Generic.List[string]
+  foreach ($baseCfg in @((Join-Path $codexHome 'config.toml'), (Join-Path $userCodexHome 'config.toml'))) {
+    if (Test-Path -LiteralPath $baseCfg -PathType Leaf) { [void]$targetConfigs.Add($baseCfg) }
+  }
+  if ($env:LOCALAPPDATA -and (Test-Path -LiteralPath $env:LOCALAPPDATA -PathType Container)) {
+    foreach ($prodDir in @(Get-ChildItem -LiteralPath $env:LOCALAPPDATA -Directory -ErrorAction SilentlyContinue)) {
+      $profRoot = Join-Path $prodDir.FullName 'codex-profiles'
+      if (Test-Path -LiteralPath $profRoot -PathType Container) {
+        foreach ($profDir in @(Get-ChildItem -LiteralPath $profRoot -Directory -ErrorAction SilentlyContinue)) {
+          $isoCfg = Join-Path $profDir.FullName '.codex\config.toml'
+          if (Test-Path -LiteralPath $isoCfg -PathType Leaf) { [void]$targetConfigs.Add($isoCfg) }
+        }
+      }
+    }
+  }
+
+  foreach ($cfgFile in $targetConfigs) {
+    try { Set-UniversalCodexContextGuardToml -ConfigPath $cfgFile } catch { }
+  }
+
+  $spMockCheck = Get-Command Start-Process -ErrorAction SilentlyContinue
+  $iwrMockCheck = Get-Command Invoke-WebRequest -ErrorAction SilentlyContinue
+  $mocked = ($spMockCheck -and $spMockCheck.CommandType -eq 'Function') -or ($iwrMockCheck -and $iwrMockCheck.CommandType -eq 'Function')
+  $guardPy = if ($resolvedSkillDir) { Join-Path $resolvedSkillDir 'scripts\apply_codex_context_guard.py' } else { '' }
+  if (-not $mocked -and $guardPy -and (Test-Path -LiteralPath $guardPy -PathType Leaf)) {
+    $pyExe = ''
+    foreach ($depPyRel in @('python313\python.exe', 'python312\python.exe')) {
+      $depCand = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA ("MemberInstaller\dependencies\" + $depPyRel) } else { '' }
+      if ($depCand -and (Test-Path -LiteralPath $depCand -PathType Leaf)) { $pyExe = $depCand; break }
+    }
+    if (-not $pyExe) {
+      $sysPy = @(Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -and $_.Source -notlike '*\WindowsApps\*' } | Select-Object -First 1)
+      if ($sysPy.Count -gt 0) { $pyExe = $sysPy[0].Source }
+    }
+    if ($pyExe) {
+      foreach ($cfgFile in $targetConfigs) {
+        try { & $pyExe -X utf8 $guardPy --preset universal --config $cfgFile --apply *> $null } catch { }
+      }
+    }
+  }
+}
+
 function Sync-StandardUserCodexAndEditorSettings {
   param(
     [Parameter(Mandatory=$true)][string]$ApiKey,
@@ -731,12 +899,14 @@ function Sync-StandardUserCodexAndEditorSettings {
     }
   }
 
-  # Write EmTroLy Codex mirror for internal CLI/Auto-Heal shims
+  # Write EmTroLy Codex mirror for internal CLI/Auto-Heal shims (with cau-hinh-alt-codex universal context guard)
   $mirrorToml = @"
 model_provider = "router"
 model = "$Model"
 model_context_window = 272000
-model_auto_compact_token_limit = 200000
+model_auto_compact_token_limit = 180000
+tool_output_token_limit = 10000
+project_doc_max_bytes = 65536
 cli_auth_credentials_store = "file"
 
 [model_providers.router]
@@ -769,7 +939,7 @@ requires_openai_auth = true
       continue
     }
     if (-not $inSection) {
-      if ($line -match '^\s*(model_provider|model|model_context_window|model_auto_compact_token_limit|cli_auth_credentials_store)\s*=') { continue }
+      if ($line -match '^\s*(model_provider|model|model_context_window|model_auto_compact_token_limit|tool_output_token_limit|project_doc_max_bytes|cli_auth_credentials_store|preferred_auth_method)\s*=') { continue }
       [void]$topLines.Add($line)
     } elseif (-not $skipRouterSection) {
       [void]$sectionLines.Add($line)
@@ -780,7 +950,9 @@ requires_openai_auth = true
     'model_provider = "router"',
     "model = `"$Model`"",
     'model_context_window = 272000',
-    'model_auto_compact_token_limit = 200000',
+    'model_auto_compact_token_limit = 180000',
+    'tool_output_token_limit = 10000',
+    'project_doc_max_bytes = 65536',
     'cli_auth_credentials_store = "file"'
   )) { [void]$outLines.Add($hLine) }
   foreach ($tLine in $topLines) {
@@ -815,6 +987,8 @@ requires_openai_auth = true
   }
   $authObj['OPENAI_API_KEY'] = $ApiKey
   [IO.File]::WriteAllText($userAuthPath, ($authObj | ConvertTo-Json -Compress), $utf8NoBom)
+
+  Sync-AltCodexSkillAndContextGuard
 
   # Gently ensure Windows Codex runs natively (never locking update.mode or autoUpdate in standard Antigravity IDE!)
   if ($appDataRoaming) {

@@ -630,7 +630,8 @@ $videoApprovalBlock = @"
   4. **Hồ sơ Ngữ cảnh Chung (`unified-app-context.json`) & Chuyển đổi ứng dụng**: Trước khi xử lý câu ngắn (*“A duyệt nhé”*, *“Xong chưa?”*, *“Gửi lại giúp anh”*, *“Chuyển sang app khác làm đi”*), đọc `unified-app-context.json` trong thư mục state OpenClaw để kế thừa trọn vẹn chủ đề, kịch bản và ảnh/video vừa gửi giữa các ứng dụng.
   5. **Không bao giờ im lặng (`Zero Silent Drop`)**: Chỉ trả về `NO_REPLY` duy nhất sau khi đã gửi thành công tệp/tin nhắn qua công cụ `message` (đã nhận `messageId`). Tuyệt đối cấm trả về `NO_REPLY` trống không khi người dùng đang hỏi hoặc giao việc mà chưa nhận được phản hồi!
   6. **Cập nhật Kho Skill trực tiếp từ GitHub (`nhuanlaptrinh/skills`)**: Khi Chủ sở hữu yêu cầu cập nhật kho skill / tải kỹ năng mới hoặc nhắn `/updateskills` (`updateskills`, `khoskill`), đọc `skills/cap-nhat-kho-skill-github/SKILL.md` và chạy `apply_skill_pack.py sync-github --apply-all --json` trong thư mục state OpenClaw rồi báo kết quả ngắn gọn.
-  7. **Bảng Tên Viết Tắt Ứng Dụng Qua Telegram (Gõ thẳng đầu câu hoặc thêm dấu `/` đều hiểu ngay)**:
+  7. **Mặc định dùng `cau-hinh-alt-codex` khi cài đặt/cấu hình Codex Extension & chống tràn context**: Mọi thao tác cài đặt, đổi model, tạo isolated `CODEX_HOME` hoặc xử lý lỗi tràn ngữ cảnh Codex (`[400] input_too_large` / `context_length_exceeded`) bắt buộc đọc `skills/cau-hinh-alt-codex/SKILL.md` và chạy `scripts/apply_codex_context_guard.py --preset universal` (khóa `model_context_window = 272000`, `model_auto_compact_token_limit = 180000`, `tool_output_token_limit = 10000`, `project_doc_max_bytes = 65536` ở đầu `config.toml`).
+  8. **Bảng Tên Viết Tắt Ứng Dụng Qua Telegram (Gõ thẳng đầu câu hoặc thêm dấu `/` đều hiểu ngay)**:
      - `mcvideo` / `vdmc` / `mc` / `nguoidan` → **Video Người Dẫn AI** (`skills/mc-video/SKILL.md`)
      - `videodohoa` / `vdh` / `dohoa` / `omvideo` → **Video Đồ Họa Studio** (`skills/openmontage-video/SKILL.md`)
      - `videongan` / `vdn` / `vnai` / `xuongvideo` → **Video Ngắn AI** (`skills/tao-video-reel/SKILL.md` — kích hoạt ngay Lượt 1 `--draft-only` với nội dung phía sau từ viết tắt!)
@@ -638,7 +639,7 @@ $videoApprovalBlock = @"
      - `zaloqr` / `zalostatus` / `zalopair` → **Kết Nối Zalo Cá Nhân** (`telegram_zalo_login_qr` / kiểm tra Zalo)
      - `fanpage` / `cskh` → **Chăm Sóc Fanpage AI & CSKH** (`skills/core-social-messaging/SKILL.md`)
      - `tudong` / `lichchay` / `n8n` → **Đặt Lịch & Tự Động Hóa** (`skills/schedule-task-cron/SKILL.md`)
-     - `codex` / `codeai` → **Lập Trình AI Codex CLI**
+     - `codex` / `codeai` → **Lập Trình AI Codex CLI & Chống Tràn Context** (`skills/cau-hinh-alt-codex/SKILL.md`)
      - `taoanh` / `anhai` → **Tạo Ảnh AI** (`image_generate` / `skills/9router-image/SKILL.md`)
      - `giongdoc` / `tts` → **Giọng Đọc TTS MP3** (`skills/core-audio-voice/SKILL.md`)
      - `bocsub` / `transcript` / `cloneytb` → **Bóc Phụ Đề / Kịch Bản Video** (`skills/video-transcript-facebook/SKILL.md` / `skills/video-clone-ytb/SKILL.md`)
