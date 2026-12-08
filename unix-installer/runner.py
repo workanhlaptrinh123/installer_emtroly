@@ -232,6 +232,12 @@ def install(values, source, progress=lambda message: None, *, _notify_telegram: 
 
     enable_zalo = values_checked.get("configure_zalo", True)
     progress("Đang cài OpenClaw, bước này có thể mất vài phút...")
+
+    def _cleanup_partial_runtime():
+        rt_dir = root / "runtime" / runtime.OPENCLAW_VERSION
+        if rt_dir.exists() and not rt_dir.is_symlink():
+            shutil.rmtree(rt_dir, ignore_errors=True)
+
     entry, env = codex_setup.run_step_with_auto_heal(
         "openclaw-runtime",
         lambda: runtime.install(root, home, node, npm, extra_bins=(python_binary.parent, ffmpeg_binary.parent)),
@@ -241,6 +247,7 @@ def install(values, source, progress=lambda message: None, *, _notify_telegram: 
         source=source,
         node=node,
         progress=progress,
+        on_before_retry=_cleanup_partial_runtime,
     )
     progress("Đang cài các skill...")
 

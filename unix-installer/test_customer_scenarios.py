@@ -174,6 +174,38 @@ class UnixCustomerScenarioTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertFalse(root.exists())
 
+            # 6. Empty leftover dir & OpenClaw 2026.12.1 leftover dirs without openclaw.json MUST be recoverable
+            root.mkdir(mode=0o700)
+            self.assertTrue(uninstaller.is_recoverable_incomplete_instance(root))
+            for sub in ("module-catalog", "module-state", "extensions", "agents", "sessions", "memory", "telegram"):
+                (root / sub).mkdir()
+            self.assertTrue(uninstaller.is_recoverable_incomplete_instance(root))
+            (root / "my-personal-notes.txt").write_text("do-not-delete", encoding="utf-8")
+            self.assertFalse(uninstaller.is_recoverable_incomplete_instance(root))
+
+            # 7. Hash-named CLI shims referencing root MUST be cleaned on uninstall
+            hash_shim = bin_dir / "openclaw-member-fa41c0ee4d6b"
+            other_shim = bin_dir / "openclaw-member-other999999"
+            hash_shim.write_text(f"#!/bin/sh\nexport OPENCLAW_STATE_DIR={root}\n", encoding="utf-8")
+            other_shim.write_text("#!/bin/sh\nexport OPENCLAW_STATE_DIR=/tmp/unrelated-instance\n", encoding="utf-8")
+            with patch.object(uninstaller.platform, "system", return_value="Linux"), \
+                    patch.object(uninstaller.shutil, "which", return_value=None):
+                res2 = uninstaller.uninstall_instance(member, home=home)
+            self.assertTrue(res2["uninstalled"])
+            self.assertFalse(hash_shim.exists())
+            self.assertTrue(other_shim.exists())
+
+            # 8. Windows parity: uninstall disables Watchdog BEFORE killing node, and recoverable lists include 2026.12.1 dirs
+            repo_root = Path(__file__).resolve().parents[1]
+            win_manage = (repo_root / "windows-installer/manage-instance.ps1").read_text(encoding="utf-8")
+            un_idx = win_manage.index("if ($action -eq 'uninstall-instance')")
+            un_slice = win_manage[un_idx:un_idx + 5500]
+            self.assertLess(un_slice.index("schtasks.exe"), un_slice.index("Stop-Process"))
+            for ps_rel in ("windows-installer/run-native-install.ps1", "install-native-windows.ps1"):
+                ps_text = (repo_root / ps_rel).read_text(encoding="utf-8")
+                for key_dir in ("'module-catalog'", "'module-state'", "'extensions'", "'memory'"):
+                    self.assertIn(key_dir, ps_text, f"{ps_rel} missing {key_dir}")
+
     def test_item5_network_download_retry_backoff_and_ssl_ca_fallback(self):
         attempts = []
 

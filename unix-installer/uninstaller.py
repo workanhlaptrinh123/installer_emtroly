@@ -8,11 +8,44 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import signal
 import subprocess
+import time
 
 
 INSTALLING_MARKER = ".emtroly-installing.json"
-KNOWN_PARTIAL_ENTRIES = {"runtime", "workspace", "npm-cache", "logs"}
+KNOWN_PARTIAL_ENTRIES = {
+    "runtime",
+    "workspace",
+    "npm-cache",
+    "logs",
+    "backups",
+    "module-catalog",
+    "module-state",
+    "extensions",
+    "agents",
+    "sessions",
+    "credentials",
+    "devices",
+    "cron",
+    "canvas",
+    "memory",
+    "subagents",
+    "identity",
+    "telegram",
+    "zalouser",
+    "media",
+    "telegram.token",
+    "member-provider.secret",
+    "modules.json",
+    "module-manager.py",
+    "apply_skill_pack.py",
+    "exec-approvals.json",
+    "update-check.json",
+    "openclaw.json.bak",
+    "openclaw.json.tmp",
+    ".codex",
+}
 
 
 def write_installing_marker(root: Path, member: str) -> Path:
@@ -49,7 +82,7 @@ def is_recoverable_incomplete_instance(root: Path) -> bool:
     except OSError:
         return False
     if not entries:
-        return False
+        return True
     for entry in entries:
         if entry.is_symlink() or entry.name not in KNOWN_PARTIAL_ENTRIES:
             return False
@@ -67,11 +100,99 @@ def archive_incomplete_instance(root: Path, home: Path) -> Path:
     return dest
 
 
-def _stop_and_remove_unix_service(member: str, home: Path) -> None:
+def _linux_user_systemd_env() -> dict:
+    env = dict(os.environ)
+    if hasattr(os, "geteuid"):
+        uid = os.geteuid()
+        run_dir = Path(f"/run/user/{uid}")
+        if not env.get("XDG_RUNTIME_DIR") and run_dir.is_dir():
+            env["XDG_RUNTIME_DIR"] = str(run_dir)
+        bus = run_dir / "bus"
+        if not env.get("DBUS_SESSION_BUS_ADDRESS") and bus.exists():
+            env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
+    return env
+
+
+def _terminate_instance_processes(root: Path | None) -> None:
+    if root is None or os.environ.get("EMTROLY_SKIP_PROCESS_SWEEP") == "1":
+        return
+    needle = str(Path(root))
+    if not needle or len(needle) < 6:
+        return
+    my_pid = os.getpid()
+    parent_pid = os.getppid() if hasattr(os, "getppid") else -1
+    sys_name = platform.system()
+    if sys_name == "Linux" and Path("/proc").is_dir():
+        matched: list[int] = []
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            pid = int(entry.name)
+            if pid in (my_pid, parent_pid, 1):
+                continue
+            try:
+                raw_cmd = (entry / "cmdline").read_bytes()
+            except OSError:
+                continue
+            if not raw_cmd:
+                continue
+            cmd_str = raw_cmd.replace(b"\x00", b" ").decode("utf-8", errors="ignore")
+            if needle in cmd_str:
+                matched.append(pid)
+        if not matched:
+            return
+        for pid in matched:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+        deadline = time.monotonic() + 1.8
+        while time.monotonic() < deadline:
+            alive = [pid for pid in matched if Path(f"/proc/{pid}").exists()]
+            if not alive:
+                return
+            time.sleep(0.15)
+        for pid in matched:
+            if Path(f"/proc/{pid}").exists():
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+        time.sleep(0.15)
+    elif sys_name == "Darwin":
+        pkill = shutil.which("pkill")
+        if pkill:
+            for sig_flag in ("-TERM", "-KILL"):
+                try:
+                    subprocess.run(
+                        [pkill, sig_flag, "-f", needle],
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        timeout=5,
+                        check=False,
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    pass
+                time.sleep(0.25)
+
+
+def _remove_tree_cleanly(target: Path) -> None:
+    target = Path(target)
+    for attempt in range(3):
+        if not target.exists():
+            return
+        shutil.rmtree(target, ignore_errors=(attempt < 2))
+        if not target.exists():
+            return
+        time.sleep(0.25)
+
+
+def _stop_and_remove_unix_service(member: str, home: Path, root: Path | None = None) -> None:
     profile = f"member-{member}"
     sys_name = platform.system()
     if sys_name == "Linux":
         systemctl = shutil.which("systemctl")
+        ctl_env = _linux_user_systemd_env()
         unit_names = (
             f"openclaw-gateway-{profile}.service",
             f"openclaw-{profile}.service",
@@ -81,6 +202,7 @@ def _stop_and_remove_unix_service(member: str, home: Path) -> None:
                 try:
                     subprocess.run(
                         [systemctl, "--user", "disable", "--now", unit],
+                        env=ctl_env,
                         stdin=subprocess.DEVNULL,
                         capture_output=True,
                         timeout=20,
@@ -100,6 +222,7 @@ def _stop_and_remove_unix_service(member: str, home: Path) -> None:
                 try:
                     subprocess.run(
                         [systemctl, "--user", "daemon-reload"],
+                        env=ctl_env,
                         stdin=subprocess.DEVNULL,
                         capture_output=True,
                         timeout=15,
@@ -128,6 +251,7 @@ def _stop_and_remove_unix_service(member: str, home: Path) -> None:
                     plist.unlink()
                 except OSError:
                     pass
+    _terminate_instance_processes(root)
 
 
 def uninstall_instance(member: str, home: Path | None = None) -> dict:
@@ -141,7 +265,7 @@ def uninstall_instance(member: str, home: Path | None = None) -> dict:
     if not root.exists():
         raise FileNotFoundError("instance-missing")
 
-    _stop_and_remove_unix_service(member_clean, resolved_home)
+    _stop_and_remove_unix_service(member_clean, resolved_home, root=root)
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     backup_dir = resolved_home / ".local/share/installer_emtroly/backups" / f"uninstall-{member_clean}-{stamp}"
@@ -160,18 +284,24 @@ def uninstall_instance(member: str, home: Path | None = None) -> dict:
                 pass
 
     bin_dir = resolved_home / ".local/bin"
-    alias_shim = bin_dir / f"openclaw-member-{member_clean}"
-    default_shim = bin_dir / "openclaw"
-    for candidate in (alias_shim, default_shim):
-        if candidate.is_file() and not candidate.is_symlink():
-            try:
-                text = candidate.read_text(encoding="utf-8", errors="ignore")
-                if candidate == alias_shim or str(root) in text:
-                    candidate.unlink()
-            except OSError:
-                pass
+    if bin_dir.is_dir() and not bin_dir.is_symlink():
+        alias_shim = bin_dir / f"openclaw-member-{member_clean}"
+        candidates: list[Path] = [alias_shim, bin_dir / "openclaw"]
+        candidates.extend(sorted(bin_dir.glob("openclaw-member-*")))
+        seen_shims: set[Path] = set()
+        for candidate in candidates:
+            if candidate in seen_shims:
+                continue
+            seen_shims.add(candidate)
+            if candidate.is_file() and not candidate.is_symlink():
+                try:
+                    text = candidate.read_text(encoding="utf-8", errors="ignore")
+                    if candidate == alias_shim or str(root) in text or root.name in text:
+                        candidate.unlink()
+                except OSError:
+                    pass
 
-    shutil.rmtree(root)
+    _remove_tree_cleanly(root)
     return {
         "uninstalled": True,
         "member": member_clean,
@@ -259,9 +389,9 @@ def factory_reset_emtroly(home: Path | None = None, config_home: Path | None = N
             raise ValueError("unsafe-symlink-instance")
         member_suffix = inst_dir.name[len(".openclaw-member-") :].strip().lower()
         if re.fullmatch(r"[a-z][a-z0-9_-]{0,56}", member_suffix):
-            _stop_and_remove_unix_service(member_suffix, resolved_home)
+            _stop_and_remove_unix_service(member_suffix, resolved_home, root=inst_dir)
         if inst_dir.is_dir():
-            shutil.rmtree(inst_dir)
+            _remove_tree_cleanly(inst_dir)
             removed_instances.append(inst_dir.name)
         elif inst_dir.exists():
             inst_dir.unlink()

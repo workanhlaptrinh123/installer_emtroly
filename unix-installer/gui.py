@@ -232,7 +232,7 @@ def read_installer_version(source: Path) -> str:
         for line in manifest.read_text(encoding="utf-8", errors="ignore").splitlines():
             if line.startswith("installer_version="):
                 return line.split("=", 1)[1].strip()
-    return "2026.12.08.5"
+    return "2026.12.08.6"
 
 
 def _open_path_in_os(target: Path) -> None:
@@ -3631,18 +3631,27 @@ def main():
         if state["busy"]:
             return
         member_val = settings.clean_text(variables["member"].get()).lower() or "emtroly"
+        resolved_home = Path.home().resolve()
+        if not (resolved_home / f".openclaw-member-{member_val}").exists():
+            found_root = find_installed_instance_root(member_val)
+            if found_root and found_root.name.startswith(".openclaw-member-"):
+                member_val = found_root.name[len(".openclaw-member-"):].strip().lower() or member_val
         if not messagebox.askyesno(
             "Xác nhận gỡ trợ lý cũ",
             f"Bạn có muốn dừng dịch vụ nền, sao lưu cấu hình và gỡ bỏ trợ lý '{member_val}' để cài lại từ đầu không?",
         ):
             return
+        stop_qr_session()
         license_gate.clear_assumed_installed()
         try:
             res = uninstaller.uninstall_instance(member_val)
             refresh_unix_dashboard()
+            refresh_modular_status()
             status.set(f"✓ Đã gỡ bỏ trợ lý '{member_val}' (sao lưu tại {res['backup']}). Sẵn sàng cài mới!")
             messagebox.showinfo("Đã gỡ cài đặt", f"Đã gỡ bỏ trợ lý '{member_val}'.\nBản sao lưu: {res['backup']}")
         except FileNotFoundError:
+            refresh_unix_dashboard()
+            refresh_modular_status()
             messagebox.showinfo("Chưa có trợ lý", f"Chưa tìm thấy trợ lý '{member_val}' trên máy — bạn có thể bấm Cài đặt ngay.")
         except Exception as exc:
             messagebox.showerror("Không thể gỡ cài đặt", str(exc))

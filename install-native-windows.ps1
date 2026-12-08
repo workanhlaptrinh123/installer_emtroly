@@ -166,12 +166,15 @@ function Test-CanResetIncompleteRoot([string]$DirPath) {
   if ($hasCompletedLauncher) { return $false }
   $knownItems = @(
     'runtime', 'workspace', 'npm-cache', 'logs', 'backups',
+    'module-catalog', 'module-state', 'extensions',
     'openclaw.json', 'telegram.token', 'member-provider.secret',
-    'installation-credentials.json', 'modules.json', 'module-manager.ps1',
-    'windows-instance.ps1', 'user-gateway.ps1', 'user-gateway.cjs',
-    'user-gateway.log', 'user-gateway.pid.json', 'user-gateway.stop',
+    'installation-credentials.json', 'modules.json', 'module-manager.ps1', 'module-manager.py', 'apply_skill_pack.py',
+    'windows-instance.ps1', 'windows-cli.json', 'openclaw-instance.ps1', 'openclaw-instance.cmd', 'installer-instance.json',
+    'user-gateway.ps1', 'user-gateway.cjs', 'user-gateway.log', 'user-gateway.pid.json', 'user-gateway.stop',
+    'gateway-watchdog.ps1', 'gateway-watchdog.log',
     'installer-codex-pending.json', 'agents', 'sessions', 'credentials',
-    'devices', 'cron', 'canvas', '.codex'
+    'devices', 'cron', 'canvas', 'memory', 'subagents', 'identity', 'telegram', 'zalouser', 'media',
+    'exec-approvals.json', 'update-check.json', 'openclaw.json.bak', 'openclaw.json.tmp', '.codex'
   )
   foreach ($ch in $children) {
     if ($ch.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }

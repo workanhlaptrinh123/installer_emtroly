@@ -397,11 +397,17 @@ function Test-IsRecoverableIncompleteOpenClawDir([string]$DirPath) {
   if ($children.Count -eq 0) { return $true }
   $knownPartial = @(
     'runtime', 'workspace', 'npm-cache', 'logs', 'backups',
+    'module-catalog', 'module-state', 'extensions',
     'telegram.token', 'member-provider.secret', 'installation-credentials.json',
-    'modules.json', 'module-manager.ps1', 'windows-instance.ps1',
+    'modules.json', 'module-manager.ps1', 'module-manager.py', 'apply_skill_pack.py',
+    'windows-instance.ps1', 'windows-cli.json',
+    'openclaw-instance.ps1', 'openclaw-instance.cmd', 'installer-instance.json',
     'user-gateway.ps1', 'user-gateway.cjs', 'user-gateway.log',
     'user-gateway.pid.json', 'user-gateway.stop', 'installer-codex-pending.json',
-    'agents', 'sessions', 'credentials', 'devices', 'cron', 'canvas', '.codex'
+    'gateway-watchdog.ps1', 'gateway-watchdog.log',
+    'agents', 'sessions', 'credentials', 'devices', 'cron', 'canvas',
+    'memory', 'subagents', 'identity', 'telegram', 'zalouser', 'media',
+    'exec-approvals.json', 'update-check.json', 'openclaw.json.bak', 'openclaw.json.tmp', '.codex'
   )
   foreach ($ch in $children) {
     if ($ch.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
@@ -422,11 +428,17 @@ function Test-IsBrokenHalfInstalledOpenClawDir([string]$DirPath) {
   if ($hasLaunchers) { return $false }
   $knownHalfItems = @(
     'openclaw.json', '.emtroly-installing.json', 'runtime', 'workspace', 'npm-cache', 'logs', 'backups',
+    'module-catalog', 'module-state', 'extensions',
     'telegram.token', 'member-provider.secret', 'installation-credentials.json',
-    'modules.json', 'module-manager.ps1', 'windows-instance.ps1', 'windows-cli.json',
+    'modules.json', 'module-manager.ps1', 'module-manager.py', 'apply_skill_pack.py',
+    'windows-instance.ps1', 'windows-cli.json',
+    'openclaw-instance.ps1', 'openclaw-instance.cmd', 'installer-instance.json',
     'user-gateway.ps1', 'user-gateway.cjs', 'user-gateway.log',
     'user-gateway.pid.json', 'user-gateway.stop', 'installer-codex-pending.json',
-    'agents', 'sessions', 'credentials', 'devices', 'cron', 'canvas', '.codex'
+    'gateway-watchdog.ps1', 'gateway-watchdog.log',
+    'agents', 'sessions', 'credentials', 'devices', 'cron', 'canvas',
+    'memory', 'subagents', 'identity', 'telegram', 'zalouser', 'media',
+    'exec-approvals.json', 'update-check.json', 'openclaw.json.bak', 'openclaw.json.tmp', '.codex'
   )
   foreach ($ch in @(Get-ChildItem -LiteralPath $DirPath -Force -ErrorAction SilentlyContinue)) {
     if ($ch.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }

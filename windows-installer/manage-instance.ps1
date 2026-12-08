@@ -861,36 +861,10 @@ function Invoke-ManageWorkerMain {
         throw 'unsafe-symlink-instance'
       }
 
-      Write-ManageStatus $StatusPath 'Đang dừng dịch vụ nền Gateway...'
-      [IO.File]::WriteAllText((Join-Path $root 'user-gateway.stop'), 'stop', $utf8NoBom)
-      if (Test-Path -LiteralPath (Join-Path $root 'openclaw-instance.ps1') -PathType Leaf) {
-        try { [void](Invoke-EmTroLyGatewayInstance -Root $root -CliArgs @('gateway', 'stop')) } catch { }
-      }
-      try {
-        $runningNodes = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue | Where-Object {
-          $_.CommandLine -and $_.CommandLine.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0
-        })
-        foreach ($rn in $runningNodes) {
-          if ($rn.ProcessId) { Stop-Process -Id ([int]$rn.ProcessId) -Force -ErrorAction SilentlyContinue }
-        }
-      } catch { }
-
-      Write-ManageStatus $StatusPath 'Đang sao lưu cấu hình an toàn trước khi gỡ bỏ...'
-      $stampUn = Get-Date -Format 'yyyyMMdd-HHmmss'
-      $backupBase = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "AnhLapTrinh\EmTroLy\backups\uninstall-$stampUn" } else { Join-Path $env:TEMP "emtroly-uninstall-$stampUn" }
-      [void][IO.Directory]::CreateDirectory($backupBase)
-      foreach ($pair in @(
-        @{ Src = $configPath; Dst = (Join-Path $backupBase 'openclaw.json') },
-        @{ Src = (Join-Path $root 'workspace\CUSTOMER_PROFILE.md'); Dst = (Join-Path $backupBase 'CUSTOMER_PROFILE.md') }
-      )) {
-        if (Test-Path -LiteralPath $pair.Src -PathType Leaf) {
-          Copy-Item -LiteralPath $pair.Src -Destination $pair.Dst -Force
-          if (Get-Command Set-EmTroLyPrivateFileAcl -ErrorAction SilentlyContinue) {
-            Set-EmTroLyPrivateFileAcl $pair.Dst
-          }
-        }
-      }
-
+      Write-ManageStatus $StatusPath 'Đang tắt dịch vụ tự khởi động & dừng dịch vụ nền Gateway...'
+      $instMetaUn = if (Test-Path -LiteralPath $instancePath -PathType Leaf) {
+        try { [IO.File]::ReadAllText($instancePath, [Text.Encoding]::UTF8) | ConvertFrom-Json } catch { $null }
+      } else { $null }
       $startupDir = if ($env:EMTROLY_TEST_STARTUP_DIR) { $env:EMTROLY_TEST_STARTUP_DIR } else { [Environment]::GetFolderPath([Environment+SpecialFolder]::Startup) }
       if ($startupDir -and (Test-Path -LiteralPath $startupDir -PathType Container)) {
         foreach ($vbs in @(Get-ChildItem -LiteralPath $startupDir -Filter 'OpenClaw-*.*' -File -ErrorAction SilentlyContinue)) {
@@ -910,12 +884,49 @@ function Invoke-ManageWorkerMain {
           $prevSchUnEap = $ErrorActionPreference
           try {
             $ErrorActionPreference = 'Continue'
-            foreach ($tnUn in @('OpenClaw-Watchdog-member-emtroly', $(if ($instance -and $instance.profile) { "OpenClaw-Watchdog-$($instance.profile)" }))) {
+            foreach ($tnUn in @('OpenClaw-Watchdog-member-emtroly', $(if ($instMetaUn -and $instMetaUn.profile) { "OpenClaw-Watchdog-$($instMetaUn.profile)" }))) {
               if ($tnUn) { & $schtasksUn /Delete /TN $tnUn /F *> $null }
             }
           } finally { $ErrorActionPreference = $prevSchUnEap }
         }
       } catch { }
+
+      [IO.File]::WriteAllText((Join-Path $root 'user-gateway.stop'), 'stop', $utf8NoBom)
+      if (Test-Path -LiteralPath (Join-Path $root 'openclaw-instance.ps1') -PathType Leaf) {
+        try { [void](Invoke-EmTroLyGatewayInstance -Root $root -CliArgs @('gateway', 'stop')) } catch { }
+      }
+      if ($env:EMTROLY_SKIP_PROCESS_SWEEP -ne '1') {
+        for ($sweepTry = 0; $sweepTry -lt 2; $sweepTry++) {
+          $killedAny = $false
+          try {
+            $runningNodes = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe' OR Name = 'cmd.exe'" -ErrorAction SilentlyContinue | Where-Object {
+              $_.ProcessId -and ([int]$_.ProcessId -ne $PID) -and $_.CommandLine -and $_.CommandLine.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0
+            })
+            foreach ($rn in $runningNodes) {
+              Stop-Process -Id ([int]$rn.ProcessId) -Force -ErrorAction SilentlyContinue
+              $killedAny = $true
+            }
+          } catch { }
+          if (-not $killedAny) { break }
+          Start-Sleep -Milliseconds 400
+        }
+      }
+
+      Write-ManageStatus $StatusPath 'Đang sao lưu cấu hình an toàn trước khi gỡ bỏ...'
+      $stampUn = Get-Date -Format 'yyyyMMdd-HHmmss'
+      $backupBase = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "AnhLapTrinh\EmTroLy\backups\uninstall-$stampUn" } else { Join-Path $env:TEMP "emtroly-uninstall-$stampUn" }
+      [void][IO.Directory]::CreateDirectory($backupBase)
+      foreach ($pair in @(
+        @{ Src = $configPath; Dst = (Join-Path $backupBase 'openclaw.json') },
+        @{ Src = (Join-Path $root 'workspace\CUSTOMER_PROFILE.md'); Dst = (Join-Path $backupBase 'CUSTOMER_PROFILE.md') }
+      )) {
+        if (Test-Path -LiteralPath $pair.Src -PathType Leaf) {
+          Copy-Item -LiteralPath $pair.Src -Destination $pair.Dst -Force
+          if (Get-Command Set-EmTroLyPrivateFileAcl -ErrorAction SilentlyContinue) {
+            Set-EmTroLyPrivateFileAcl $pair.Dst
+          }
+        }
+      }
 
       if ($env:LOCALAPPDATA) {
         $ocBinDir = Join-Path $env:LOCALAPPDATA 'OpenClaw\bin'
@@ -932,22 +943,27 @@ function Invoke-ManageWorkerMain {
       }
 
       Write-ManageStatus $StatusPath 'Đang dọn sạch thư mục Em Trợ Lý (giữ nguyên Antigravity & Codex để cài lại siêu nhanh)...'
-      try {
-        $cmdExeUn = Join-Path $env:SystemRoot 'System32\cmd.exe'
-        if (Test-Path -LiteralPath $cmdExeUn -PathType Leaf) {
-          $rmPsiUn = New-Object System.Diagnostics.ProcessStartInfo
-          $rmPsiUn.FileName = $cmdExeUn
-          $rmPsiUn.Arguments = '/d /s /c "rmdir /s /q "' + $root + '""'
-          $rmPsiUn.UseShellExecute = $false
-          $rmPsiUn.CreateNoWindow = $true
-          $rmPsiUn.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
-          $rmProcUn = [System.Diagnostics.Process]::Start($rmPsiUn)
-          [void]$rmProcUn.WaitForExit(30000)
-          $rmProcUn.Dispose()
+      for ($rmAttempt = 0; $rmAttempt -lt 3; $rmAttempt++) {
+        if (-not (Test-Path -LiteralPath $root)) { break }
+        try {
+          $cmdExeUn = Join-Path $env:SystemRoot 'System32\cmd.exe'
+          if (Test-Path -LiteralPath $cmdExeUn -PathType Leaf) {
+            $rmPsiUn = New-Object System.Diagnostics.ProcessStartInfo
+            $rmPsiUn.FileName = $cmdExeUn
+            $rmPsiUn.Arguments = '/d /s /c "rmdir /s /q "' + $root + '""'
+            $rmPsiUn.UseShellExecute = $false
+            $rmPsiUn.CreateNoWindow = $true
+            $rmPsiUn.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+            $rmProcUn = [System.Diagnostics.Process]::Start($rmPsiUn)
+            [void]$rmProcUn.WaitForExit(30000)
+            $rmProcUn.Dispose()
+          }
+        } catch { }
+        if (Test-Path -LiteralPath $root) {
+          Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
         }
-      } catch { }
-      if (Test-Path -LiteralPath $root) {
-        Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path -LiteralPath $root)) { break }
+        Start-Sleep -Milliseconds 350
       }
       if (Test-Path -LiteralPath $root) {
         throw 'uninstall-cleanup-locked'
