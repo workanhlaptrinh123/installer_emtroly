@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.error
@@ -82,6 +84,142 @@ def _write_private_file(path: Path, content: str, mode: int = 0o600) -> None:
     os.replace(tmp, path)
 
 
+_SKIP_SKILL_DIRS = {".git", ".hg", ".svn", "__pycache__", "node_modules", "venv", ".venv", ".tox", ".mypy_cache"}
+_SKIP_SKILL_FILES = {"auth.json", ".env", ".env.local"}
+_SKIP_SKILL_EXTS = {".pyc", ".pyo", ".token", ".secret", ".sqlite", ".sqlite3", ".db", ".pem", ".key", ".p12", ".pfx"}
+
+
+def _resolve_bundled_alt_codex_skill(source: Path | None = None, home: Path | None = None) -> Path | None:
+    candidates: list[Path] = []
+    if source is not None:
+        candidates.append(Path(source) / "native/skills/cau-hinh-alt-codex")
+    meipass = getattr(sys, "_MEIPASS", "")
+    if meipass:
+        candidates.append(Path(meipass) / "native/skills/cau-hinh-alt-codex")
+    candidates.append(Path(__file__).resolve().parent.parent / "native/skills/cau-hinh-alt-codex")
+    if home is not None:
+        h = Path(home)
+        for oc_cand in sorted(h.glob(".openclaw-member-*")):
+            candidates.append(oc_cand / "module-catalog/skills/cau-hinh-alt-codex")
+        candidates.append(h / ".openclaw/module-catalog/skills/cau-hinh-alt-codex")
+    for cand in candidates:
+        if (cand / "SKILL.md").is_file() and not (cand / "SKILL.md").is_symlink():
+            return cand.resolve()
+    return None
+
+
+def _copy_sanitized_skill_dir(src_dir: Path, dst_dir: Path) -> None:
+    src_real = src_dir.resolve()
+    if dst_dir.exists() or dst_dir.is_symlink():
+        try:
+            if dst_dir.resolve() == src_real:
+                return
+        except OSError:
+            pass
+        if dst_dir.is_symlink() or dst_dir.is_file():
+            dst_dir.unlink()
+
+    def _ignore(cur_dir: str, names: list[str]) -> set[str]:
+        ignored: set[str] = set()
+        base = Path(cur_dir)
+        for name in names:
+            p = base / name
+            low = name.lower()
+            if (
+                p.is_symlink()
+                or name in _SKIP_SKILL_DIRS
+                or low in _SKIP_SKILL_FILES
+                or low.startswith((".env.", "auth.json."))
+                or ".bak-" in low
+                or Path(low).suffix in _SKIP_SKILL_EXTS
+            ):
+                ignored.add(name)
+        return ignored
+
+    dst_dir.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    shutil.copytree(src_real, dst_dir, ignore=_ignore, symlinks=False, dirs_exist_ok=True)
+
+
+def install_alt_codex_skill_and_guard(home: Path, source: Path | None = None) -> dict:
+    """Install sanitized cau-hinh-alt-codex skill and lock universal context-window guards across existing config.toml files."""
+    resolved_home = Path(home).resolve()
+    skill_dir = _resolve_bundled_alt_codex_skill(source=source, home=resolved_home)
+    c_home = codex_home_dir(resolved_home)
+
+    if skill_dir is not None:
+        if c_home.is_dir():
+            try:
+                _copy_sanitized_skill_dir(skill_dir, c_home / "skills/cau-hinh-alt-codex")
+            except OSError:
+                pass
+        if os.environ.get("EMTROLY_SKIP_DEFAULT_CODEX_SYNC") != "1":
+            for global_dst in (
+                resolved_home / ".codex/skills/cau-hinh-alt-codex",
+                resolved_home / ".agents/skills/cau-hinh-alt-codex",
+            ):
+                try:
+                    _copy_sanitized_skill_dir(skill_dir, global_dst)
+                except OSError:
+                    pass
+
+    candidate_configs: list[Path] = [
+        c_home / "config.toml",
+        resolved_home / ".codex/config.toml",
+    ]
+    state_parent = resolved_home / ".local/state"
+    if state_parent.is_dir():
+        try:
+            for prod_dir in sorted(state_parent.iterdir()):
+                prof_root = prod_dir / "codex-profiles"
+                if prof_root.is_dir():
+                    for prof in sorted(prof_root.iterdir()):
+                        candidate_configs.append(prof / ".codex/config.toml")
+        except OSError:
+            pass
+
+    existing_configs: list[Path] = []
+    seen_paths: set[str] = set()
+    for cfg in candidate_configs:
+        try:
+            if not cfg.is_file() or cfg.is_symlink():
+                continue
+            key = str(cfg.resolve())
+            if key not in seen_paths:
+                seen_paths.add(key)
+                existing_configs.append(cfg)
+        except OSError:
+            continue
+
+    updated = 0
+    if skill_dir is not None and existing_configs:
+        guard_script = skill_dir / "scripts/apply_codex_context_guard.py"
+        if guard_script.is_file():
+            try:
+                spec = importlib.util.spec_from_file_location("_emtroly_unix_codex_guard", guard_script)
+                if spec is not None and spec.loader is not None:
+                    mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    desired = dict(mod.PRESETS["universal"])
+                    for cfg in existing_configs:
+                        res = mod.process_single_config(
+                            config_path=cfg,
+                            desired=desired,
+                            preset_name="universal",
+                            apply_changes=True,
+                            follow_symlinks=False,
+                        )
+                        if res.get("applied"):
+                            updated += 1
+            except Exception:
+                pass
+
+    return {
+        "skill_installed": skill_dir is not None,
+        "checked_configs": len(existing_configs),
+        "updated_configs": updated,
+    }
+
+
 def sync_default_codex_home(home: Path, api_key: str, model: str, base_url: str) -> Path | None:
     """Link default ~/.codex to codex.anhlaptrinh.vn while preserving existing projects/plugins/mcp sections."""
     if os.environ.get("EMTROLY_SKIP_DEFAULT_CODEX_SYNC") == "1":
@@ -104,7 +242,9 @@ def sync_default_codex_home(home: Path, api_key: str, model: str, base_url: str)
     section_lines: list[str] = []
     in_section = False
     skip_router = False
-    top_key_re = re.compile(r"^\s*(model_provider|model|model_context_window|model_auto_compact_token_limit|cli_auth_credentials_store)\s*=")
+    top_key_re = re.compile(
+        r"^\s*(model_provider|model|model_context_window|model_auto_compact_token_limit|tool_output_token_limit|project_doc_max_bytes|cli_auth_credentials_store|preferred_auth_method)\s*="
+    )
     sec_re = re.compile(r"^\s*\[([^\]]+)\]\s*(?:#.*)?$")
     for line in existing_raw.splitlines():
         m_sec = sec_re.match(line)
@@ -127,7 +267,9 @@ def sync_default_codex_home(home: Path, api_key: str, model: str, base_url: str)
         'model_provider = "router"',
         f'model = "{safe_model}"',
         "model_context_window = 272000",
-        "model_auto_compact_token_limit = 200000",
+        "model_auto_compact_token_limit = 180000",
+        "tool_output_token_limit = 10000",
+        "project_doc_max_bytes = 65536",
         'cli_auth_credentials_store = "file"',
     ]
     out_lines.extend(l for l in top_lines if l.strip())
@@ -175,7 +317,9 @@ def write_codex_home(home: Path, api_key: str, model: str, base_url: str) -> Pat
         'model_provider = "router"\n'
         f'model = "{safe_model}"\n'
         "model_context_window = 272000\n"
-        "model_auto_compact_token_limit = 200000\n"
+        "model_auto_compact_token_limit = 180000\n"
+        "tool_output_token_limit = 10000\n"
+        "project_doc_max_bytes = 65536\n"
         'cli_auth_credentials_store = "file"\n\n'
         "[model_providers.router]\n"
         'name = "router"\n'
@@ -187,6 +331,7 @@ def write_codex_home(home: Path, api_key: str, model: str, base_url: str) -> Pat
     if api_key and api_key.strip():
         _write_private_file(c_home / "auth.json", json.dumps({"OPENAI_API_KEY": api_key.strip()}) + "\n", 0o600)
     sync_default_codex_home(home, api_key, safe_model, safe_url)
+    install_alt_codex_skill_and_guard(home)
     return c_home
 
 
@@ -1041,6 +1186,8 @@ def install_antigravity_and_extension(values: dict, home: Path, progress=lambda 
             values.get("model", "gpt-6.2-sol"),
             values.get("base_url", "https://codex.anhlaptrinh.vn/v1"),
         )
+    else:
+        install_alt_codex_skill_and_guard(home)
 
     # Remove any legacy isolated EmTroLy launchers from previous versions
     for legacy_launcher in (

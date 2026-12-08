@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -637,6 +638,11 @@ def _apply_resolved_packs(
             write_json(oc_root / "module-state" / f"{pid}.json", receipt_data)
 
     zalo_addons_summary = _maybe_apply_zalo_skill_addons(oc_root=oc_root, home=home, sources=sources)
+    codex_guard_summary = (
+        _maybe_apply_codex_context_guard(home=home, state_dir=state_dir, sources=sources)
+        if allow_global
+        else None
+    )
 
     out_payload: dict[str, Any] = {
         "ok": True,
@@ -647,7 +653,84 @@ def _apply_resolved_packs(
     }
     if zalo_addons_summary is not None:
         out_payload["zalo_addons"] = zalo_addons_summary
+    if codex_guard_summary is not None:
+        out_payload["codex_context_guard"] = codex_guard_summary
     return out_payload
+
+
+def _maybe_apply_codex_context_guard(home: Path, state_dir: Path, sources: list[Path]) -> dict[str, Any] | None:
+    """Sync cau-hinh-alt-codex into isolated EmTroLy Codex homes and enforce universal context-window guards on existing config.toml files."""
+    skill_dir = locate_skill_in_sources("cau-hinh-alt-codex", sources)
+    if skill_dir is None:
+        return None
+    guard_script = skill_dir / "scripts" / "apply_codex_context_guard.py"
+    if not guard_script.is_file():
+        return None
+
+    candidate_homes: list[Path] = [
+        home / ".codex",
+        state_dir / "Codex",
+        state_dir / "codex-home",
+        home / ".local" / "share" / "installer_emtroly" / "codex-home",
+    ]
+    for profiles_parent in (
+        state_dir.parent,
+        home / ".local" / "state",
+        home / "AppData" / "Local",
+    ):
+        try:
+            if profiles_parent.is_dir():
+                for prod_dir in sorted(profiles_parent.iterdir()):
+                    prof_root = prod_dir / "codex-profiles"
+                    if prof_root.is_dir():
+                        for prof in sorted(prof_root.iterdir()):
+                            candidate_homes.append(prof / ".codex")
+        except OSError:
+            pass
+
+    existing_configs: list[Path] = []
+    seen_cfg: set[str] = set()
+    for c_home in candidate_homes:
+        try:
+            cfg = c_home / "config.toml"
+            if not cfg.is_file() or cfg.is_symlink():
+                continue
+            norm = os.path.normcase(str(cfg.resolve()))
+            if norm in seen_cfg:
+                continue
+            seen_cfg.add(norm)
+            existing_configs.append(cfg)
+            if c_home.resolve() != (home / ".codex").resolve():
+                copy_skill_clean(skill_dir, c_home / "skills" / "cau-hinh-alt-codex")
+        except OSError:
+            continue
+
+    if not existing_configs:
+        return None
+
+    try:
+        spec = importlib.util.spec_from_file_location("_emtroly_codex_ctx_guard", guard_script)
+        if spec is None or spec.loader is None:
+            return None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        desired = dict(mod.PRESETS["universal"])
+        applied = 0
+        checked = 0
+        for cfg in existing_configs:
+            res = mod.process_single_config(
+                config_path=cfg,
+                desired=desired,
+                preset_name="universal",
+                apply_changes=True,
+                follow_symlinks=False,
+            )
+            checked += 1
+            if res.get("applied"):
+                applied += 1
+        return {"ok": True, "checked_configs": checked, "updated_configs": applied, "preset": "universal"}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)[:200]}
 
 
 def _maybe_apply_zalo_skill_addons(oc_root: Path | None, home: Path, sources: list[Path]) -> dict[str, Any] | None:

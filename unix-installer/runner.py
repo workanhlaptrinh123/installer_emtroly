@@ -658,6 +658,7 @@ def install_components(components, values, source, progress=lambda message: None
 
     if "codex-cli" in ordered:
         if not force_reinstall and mod_status.get("codex_cli", {}).get("installed"):
+            codex_setup.install_alt_codex_skill_and_guard(home, source=source)
             progress("✓ Codex CLI đã có sẵn trên máy — bỏ qua không cài lại.")
             results["codex"] = {"installed": True, "skipped": True, "reason": "already-installed"}
             results["skipped"].append("codex-cli")
@@ -701,6 +702,7 @@ def install_components(components, values, source, progress=lambda message: None
         ext_st = mod_status.get("codex_extension", {})
         if not force_reinstall and ext_st.get("installed") and not ext_st.get("needs_upgrade"):
             codex_setup.patch_codex_extension_compatibility(home)
+            codex_setup.install_alt_codex_skill_and_guard(home, source=source)
             if ext_st.get("is_higher"):
                 progress(f"✓ Codex Extension trên máy (v{ext_st.get('version')}) cao hơn bản trong Em Trợ Lý — giữ nguyên không cần nâng cấp.")
             else:

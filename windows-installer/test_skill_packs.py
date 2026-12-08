@@ -24,6 +24,13 @@ class CustomerSkillPacksTests(unittest.TestCase):
         self.assertIn("quan-ly-tai-khoan-cong-nghe", excluded)
         self.assertIn("partner-token-billing", excluded)
         self.assertIn("member-vps-manager-telegram", excluded)
+        self.assertIn("cau-hinh-alt-codex_new", excluded)
+        self.assertNotIn("cau-hinh-alt-codex", excluded)
+
+        essential = next(p for p in data.get("packs") or [] if p.get("id") == "customer-essential")
+        self.assertIn("cau-hinh-alt-codex", essential.get("skills") or [])
+        module_skills = json.loads((ROOT / "native/module-skills.json").read_text(encoding="utf-8"))
+        self.assertIn("cau-hinh-alt-codex", module_skills.get("basic-assistant") or [])
 
         for pack in data.get("packs") or []:
             skills = set(pack.get("skills") or [])
@@ -31,6 +38,83 @@ class CustomerSkillPacksTests(unittest.TestCase):
             self.assertEqual(overlap, set(), f"Pack {pack.get('id')} leaked internal skills: {overlap}")
             for sk in skills:
                 self.assertTrue((ROOT / "native/skills" / sk / "SKILL.md").is_file(), f"Missing SKILL.md for {sk}")
+
+    def test_default_essential_pack_installs_cau_hinh_alt_codex_and_enforces_universal_context_guard(self):
+        import tomllib
+
+        with tempfile.TemporaryDirectory(prefix="emtroly-codex-guard-") as td:
+            fake_home = Path(td)
+            oc_root = fake_home / "openclaw"
+            oc_root.mkdir(parents=True)
+            (oc_root / "openclaw.json").write_text("{}", encoding="utf-8")
+
+            dot_codex = fake_home / ".codex"
+            dot_codex.mkdir(parents=True)
+            (dot_codex / "config.toml").write_text(
+                'model_provider = "router"\n'
+                'model = "gpt-6.2-sol"\n'
+                "model_context_window = 272000\n"
+                "model_auto_compact_token_limit = 200000\n\n"
+                '[projects."d:/demo"]\n'
+                'trust_level = "trusted"\n\n'
+                "[model_providers.router]\n"
+                'name = "router"\n'
+                'base_url = "https://codex.anhlaptrinh.vn/v1"\n'
+                'wire_api = "responses"\n'
+                "requires_openai_auth = true\n",
+                encoding="utf-8",
+            )
+            iso_codex = fake_home / ".emtroly/Codex"
+            iso_codex.mkdir(parents=True)
+            (iso_codex / "config.toml").write_text(
+                'model_provider = "router"\nmodel = "gpt-6.2-sol"\n',
+                encoding="utf-8",
+            )
+
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    "-X",
+                    "utf8",
+                    str(APPLIER),
+                    "apply",
+                    "--pack",
+                    "customer-essential",
+                    "--openclaw-root",
+                    str(oc_root),
+                    "--home",
+                    str(fake_home),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=True,
+            )
+            out = json.loads(res.stdout)
+            self.assertTrue(out["ok"])
+            self.assertIn("cau-hinh-alt-codex", out["skills"])
+            self.assertTrue(out.get("codex_context_guard", {}).get("ok"))
+            self.assertEqual(out["codex_context_guard"]["checked_configs"], 2)
+
+            for sk_target in (
+                oc_root / "workspace/skills/cau-hinh-alt-codex",
+                fake_home / ".codex/skills/cau-hinh-alt-codex",
+                fake_home / ".agents/skills/cau-hinh-alt-codex",
+                iso_codex / "skills/cau-hinh-alt-codex",
+            ):
+                self.assertTrue((sk_target / "SKILL.md").is_file())
+                self.assertTrue((sk_target / "scripts/apply_codex_context_guard.py").is_file())
+
+            for cfg_file in (dot_codex / "config.toml", iso_codex / "config.toml"):
+                parsed = tomllib.loads(cfg_file.read_text(encoding="utf-8"))
+                self.assertEqual(parsed["model_context_window"], 272000)
+                self.assertEqual(parsed["model_auto_compact_token_limit"], 180000)
+                self.assertEqual(parsed["tool_output_token_limit"], 10000)
+                self.assertEqual(parsed["project_doc_max_bytes"], 65536)
+            parsed_user = tomllib.loads((dot_codex / "config.toml").read_text(encoding="utf-8"))
+            self.assertEqual(parsed_user["projects"]["d:/demo"]["trust_level"], "trusted")
 
     def test_apply_skill_pack_syncs_three_targets_and_status_reflects_state(self):
         with tempfile.TemporaryDirectory(prefix="emtroly-skillpack-") as td:

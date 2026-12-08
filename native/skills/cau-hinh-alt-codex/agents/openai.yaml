@@ -1,4 +1,4 @@
 interface:
-  display_name: "Đổi model ALT cho Codex và OpenClaw"
-  short_description: "Đổi gpt-5.4/5.5 và GPT-5.6 trên Codex/OpenClaw"
-  default_prompt: "Dùng $cau-hinh-alt-codex để cấu hình hoặc đổi đồng bộ model cho Codex và OpenClaw, chuẩn hóa GPT-5.4 thành gpt-5.4, GPT-5.5 thành gpt-5.5, gpt-5.6 thành GPT-5.6, backup trước khi sửa và không làm lộ API key."
+  display_name: "Isolated ALT Codex & Context Guard"
+  short_description: "Isolate Codex API/ChatGPT profiles & prevent HTTP 400 context overflow"
+  default_prompt: "Use $cau-hinh-alt-codex to create or repair an isolated CODEX_HOME profile (default model gpt-6.2-sol, alternatives GPT-6.1-terra or gpt-6.2-astra), keep customer ChatGPT independent across Antigravity updates, and lock context-window compaction limits across client, isolated profiles, and Remote-SSH servers."

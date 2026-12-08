@@ -35,25 +35,187 @@ function Repair-EmTroLyCodexConfigFile([string]$CodexHome, [string]$PreferredMod
   $cfgPath = Join-Path $CodexHome 'config.toml'
   if (-not (Test-Path -LiteralPath $cfgPath -PathType Leaf)) { return }
   try {
+    $item = Get-Item -LiteralPath $cfgPath -Force -ErrorAction SilentlyContinue
+    if (-not $item -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
     $raw = [IO.File]::ReadAllText($cfgPath, [System.Text.Encoding]::UTF8)
-    $updated = $raw
-    $updated = [regex]::Replace($updated, '(?m)^\s*preferred_auth_method\s*=.*\r?\n?', '')
+    $clean = $raw.TrimStart([char]0xFEFF)
+    $updated = [regex]::Replace($clean, '(?m)^\s*preferred_auth_method\s*=.*\r?\n?', '')
     if (-not [string]::IsNullOrWhiteSpace($PreferredModel) -and $PreferredModel -match '^[A-Za-z0-9._-]+$') {
       if ($updated -match '(?m)^model\s*=\s*"GPT-6\.1-sol"\s*$' -or $updated -match '(?m)^model\s*=\s*"gpt-6\.1-sol"\s*$') {
         $updated = [regex]::Replace($updated, '(?m)^model\s*=\s*"[^"]+"\s*$', ('model = "' + $PreferredModel + '"'))
       }
     }
-    if ($updated -notmatch '(?m)^\s*model_context_window\s*=') {
-      $updated = [regex]::Replace(
-        $updated,
-        '(?m)^(model\s*=\s*"[^"]+"\r?\n)',
-        ('$1model_context_window = 272000' + "`r`n" + 'model_auto_compact_token_limit = 200000' + "`r`n")
-      )
+
+    $nl = if ($updated.Contains("`r`n") -or [string]::IsNullOrEmpty($updated)) { "`r`n" } else { "`n" }
+    $rawLines = @($updated -split "\r?\n")
+    if ($rawLines.Count -gt 0 -and $rawLines[$rawLines.Count - 1] -eq '' -and $updated.EndsWith("`n")) {
+      $rawLines = if ($rawLines.Count -gt 1) { $rawLines[0..($rawLines.Count - 2)] } else { @() }
     }
-    if ($updated -cne $raw) {
-      [IO.File]::WriteAllText($cfgPath, $updated, (New-Object System.Text.UTF8Encoding($false)))
+    $secIdx = $rawLines.Count
+    for ($i = 0; $i -lt $rawLines.Count; $i++) {
+      if ($rawLines[$i] -match '^\s*\[') { $secIdx = $i; break }
+    }
+    $desired = [ordered]@{
+      model_context_window           = 272000
+      model_auto_compact_token_limit = 180000
+      tool_output_token_limit        = 10000
+      project_doc_max_bytes          = 65536
+    }
+    $seenKeys = @{}
+    $newHeader = New-Object System.Collections.Generic.List[string]
+    for ($i = 0; $i -lt $secIdx; $i++) {
+      $ln = $rawLines[$i]
+      if ($ln -match '^([ \t]*)([A-Za-z0-9_-]+)[ \t]*=[ \t]*([+-]?[0-9_]+)([ \t]*(?:#.*)?)$') {
+        $kName = $Matches[2]
+        if ($desired.Contains($kName)) {
+          if (-not $seenKeys.ContainsKey($kName)) {
+            $seenKeys[$kName] = $true
+            [void]$newHeader.Add("$($Matches[1])$kName = $($desired[$kName])$($Matches[4])")
+          }
+          continue
+        }
+      }
+      [void]$newHeader.Add($ln)
+    }
+    $missingLines = New-Object System.Collections.Generic.List[string]
+    foreach ($kName in $desired.Keys) {
+      if (-not $seenKeys.ContainsKey($kName)) {
+        [void]$missingLines.Add("$kName = $($desired[$kName])")
+      }
+    }
+    if ($missingLines.Count -gt 0) {
+      $insertPos = $newHeader.Count
+      while ($insertPos -gt 0 -and [string]::IsNullOrWhiteSpace($newHeader[$insertPos - 1])) {
+        $insertPos--
+      }
+      for ($m = 0; $m -lt $missingLines.Count; $m++) {
+        $newHeader.Insert($insertPos + $m, $missingLines[$m])
+      }
+    }
+    $finalLines = New-Object System.Collections.Generic.List[string]
+    foreach ($h in $newHeader) { [void]$finalLines.Add($h) }
+    if ($secIdx -lt $rawLines.Count) {
+      if ($finalLines.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($finalLines[$finalLines.Count - 1])) {
+        [void]$finalLines.Add('')
+      }
+      for ($i = $secIdx; $i -lt $rawLines.Count; $i++) {
+        [void]$finalLines.Add($rawLines[$i])
+      }
+    }
+    $repaired = ($finalLines -join $nl) + $nl
+    if ($repaired -cne $clean) {
+      [IO.File]::WriteAllText($cfgPath, $repaired, (New-Object System.Text.UTF8Encoding($false)))
     }
   } catch { }
+}
+
+function Install-EmTroLyAltCodexSkillAndGuard {
+  param(
+    [string]$PayloadRoot = '',
+    [string]$UserHome = ''
+  )
+  $homeRoot = if (-not [string]::IsNullOrWhiteSpace($UserHome)) { $UserHome } elseif ($env:EMTROLY_TEST_USERPROFILE) { $env:EMTROLY_TEST_USERPROFILE } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { '' }
+  $repoFallback = if ($PSScriptRoot) { Split-Path -Parent $PSScriptRoot } else { '' }
+  $skillCandidates = @(
+    $(if ($PayloadRoot) { Join-Path $PayloadRoot 'native\skills\cau-hinh-alt-codex' }),
+    $(if ($repoFallback) { Join-Path $repoFallback 'native\skills\cau-hinh-alt-codex' }),
+    $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'EmTroLyUI\native\skills\cau-hinh-alt-codex' }),
+    $(if ($homeRoot) { Join-Path $homeRoot 'openclaw\module-catalog\skills\cau-hinh-alt-codex' })
+  )
+  $resolvedSkill = ''
+  foreach ($cand in $skillCandidates) {
+    if ($cand -and (Test-Path -LiteralPath (Join-Path $cand 'SKILL.md') -PathType Leaf)) {
+      $resolvedSkill = $cand
+      break
+    }
+  }
+
+  $copySanitized = {
+    param([string]$SrcDir, [string]$DstDir)
+    if (-not $SrcDir -or -not $DstDir -or -not (Test-Path -LiteralPath (Join-Path $SrcDir 'SKILL.md') -PathType Leaf)) { return }
+    $srcFull = [IO.Path]::GetFullPath($SrcDir).TrimEnd('\', '/')
+    $dstFull = [IO.Path]::GetFullPath($DstDir).TrimEnd('\', '/')
+    if ($srcFull -ieq $dstFull) { return }
+    $skipDirs = @('.git', '.hg', '.svn', '__pycache__', 'node_modules', 'venv', '.venv', '.tox', '.mypy_cache')
+    $skipFiles = @('auth.json', '.env', '.env.local')
+    $skipExts = @('.pyc', '.pyo', '.token', '.secret', '.sqlite', '.sqlite3', '.db', '.pem', '.key', '.p12', '.pfx')
+    [void][IO.Directory]::CreateDirectory($dstFull)
+    $prefix = $srcFull + [IO.Path]::DirectorySeparatorChar
+    foreach ($f in @(Get-ChildItem -LiteralPath $srcFull -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+      if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+      $rel = $f.FullName.Substring($prefix.Length)
+      $parts = @($rel -split '[\\/]')
+      $badDir = $false
+      for ($i = 0; $i -lt ($parts.Count - 1); $i++) {
+        if ($skipDirs -icontains $parts[$i]) { $badDir = $true; break }
+      }
+      if ($badDir) { continue }
+      $low = $f.Name.ToLowerInvariant()
+      if ($skipFiles -contains $low -or $low.StartsWith('.env.') -or $low.StartsWith('auth.json.') -or $low.Contains('.bak-') -or ($skipExts -contains $f.Extension.ToLowerInvariant())) { continue }
+      $outF = Join-Path $dstFull $rel
+      $outP = Split-Path -Parent $outF
+      if ($outP) { [void][IO.Directory]::CreateDirectory($outP) }
+      Copy-Item -LiteralPath $f.FullName -Destination $outF -Force
+    }
+  }
+
+  $codexHomes = New-Object System.Collections.Generic.List[string]
+  if ($homeRoot) {
+    $uDotCodex = Join-Path $homeRoot '.codex'
+    if (Test-Path -LiteralPath $uDotCodex -PathType Container) { [void]$codexHomes.Add($uDotCodex) }
+    if ($resolvedSkill -and $env:EMTROLY_SKIP_DEFAULT_CODEX_SYNC -ne '1') {
+      try { & $copySanitized $resolvedSkill (Join-Path $homeRoot '.codex\skills\cau-hinh-alt-codex') } catch { }
+      try { & $copySanitized $resolvedSkill (Join-Path $homeRoot '.agents\skills\cau-hinh-alt-codex') } catch { }
+    }
+  }
+  if ($env:LOCALAPPDATA) {
+    $emCodex = Join-Path $env:LOCALAPPDATA 'EmTroLy\Codex'
+    if (Test-Path -LiteralPath $emCodex -PathType Container) {
+      [void]$codexHomes.Add($emCodex)
+      if ($resolvedSkill) {
+        try { & $copySanitized $resolvedSkill (Join-Path $emCodex 'skills\cau-hinh-alt-codex') } catch { }
+      }
+    }
+    if (Test-Path -LiteralPath $env:LOCALAPPDATA -PathType Container) {
+      foreach ($pDir in @(Get-ChildItem -LiteralPath $env:LOCALAPPDATA -Directory -ErrorAction SilentlyContinue)) {
+        $profRoot = Join-Path $pDir.FullName 'codex-profiles'
+        if (Test-Path -LiteralPath $profRoot -PathType Container) {
+          foreach ($prof in @(Get-ChildItem -LiteralPath $profRoot -Directory -ErrorAction SilentlyContinue)) {
+            $isoHome = Join-Path $prof.FullName '.codex'
+            if (Test-Path -LiteralPath $isoHome -PathType Container) { [void]$codexHomes.Add($isoHome) }
+          }
+        }
+      }
+    }
+  }
+
+  foreach ($ch in $codexHomes) {
+    Repair-EmTroLyCodexConfigFile -CodexHome $ch
+  }
+
+  $iwrC = Get-Command Invoke-WebRequest -ErrorAction SilentlyContinue
+  $irmC = Get-Command Invoke-RestMethod -ErrorAction SilentlyContinue
+  $isMock = ($iwrC -and $iwrC.CommandType -eq 'Function') -or ($irmC -and $irmC.CommandType -eq 'Function')
+  $guardPy = if ($resolvedSkill) { Join-Path $resolvedSkill 'scripts\apply_codex_context_guard.py' } else { '' }
+  if (-not $isMock -and $guardPy -and (Test-Path -LiteralPath $guardPy -PathType Leaf)) {
+    $pyBin = ''
+    foreach ($depRel in @('python313\python.exe', 'python312\python.exe')) {
+      $depP = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA ("MemberInstaller\dependencies\" + $depRel) } else { '' }
+      if ($depP -and (Test-Path -LiteralPath $depP -PathType Leaf)) { $pyBin = $depP; break }
+    }
+    if (-not $pyBin) {
+      $sysP = @(Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -and $_.Source -notlike '*\WindowsApps\*' } | Select-Object -First 1)
+      if ($sysP.Count -gt 0) { $pyBin = $sysP[0].Source }
+    }
+    if ($pyBin) {
+      foreach ($ch in $codexHomes) {
+        $cfgFile = Join-Path $ch 'config.toml'
+        if (Test-Path -LiteralPath $cfgFile -PathType Leaf) {
+          try { & $pyBin -X utf8 $guardPy --preset universal --config $cfgFile --apply *> $null } catch { }
+        }
+      }
+    }
+  }
 }
 
 function Get-CodexDefaultWorkspace {
@@ -507,7 +669,7 @@ function Sync-EmTroLyUserCodexHome {
         continue
       }
       if (-not $inSection) {
-        if ($line -match '^\s*(model_provider|model|model_context_window|model_auto_compact_token_limit|cli_auth_credentials_store)\s*=') { continue }
+        if ($line -match '^\s*(model_provider|model|model_context_window|model_auto_compact_token_limit|tool_output_token_limit|project_doc_max_bytes|cli_auth_credentials_store|preferred_auth_method)\s*=') { continue }
         [void]$topLines.Add($line)
       } elseif (-not $skipRouterSection) {
         [void]$sectionLines.Add($line)
@@ -517,7 +679,9 @@ function Sync-EmTroLyUserCodexHome {
       'model_provider = "router"'
       "model = `"$cleanModel`""
       'model_context_window = 272000'
-      'model_auto_compact_token_limit = 200000'
+      'model_auto_compact_token_limit = 180000'
+      'tool_output_token_limit = 10000'
+      'project_doc_max_bytes = 65536'
       'cli_auth_credentials_store = "file"'
     )
     $outLines = New-Object System.Collections.Generic.List[string]
@@ -577,6 +741,7 @@ function Sync-EmTroLyUserCodexHome {
         }
       }
     }
+    Install-EmTroLyAltCodexSkillAndGuard -UserHome $homeRoot
     return $true
   } catch {
     return $false
@@ -661,6 +826,7 @@ function Sync-EmTroLyAntigravityDefaultExtension {
       [void]$entries.Add($newEntry)
       [IO.File]::WriteAllText($extJsonPath, (ConvertTo-Json -InputObject @($entries.ToArray()) -Depth 8 -Compress), $utf8NoBom)
     }
+    Install-EmTroLyAltCodexSkillAndGuard -UserHome $homeRoot
     return $true
   } catch {
     return $false
@@ -738,7 +904,9 @@ function Install-EmTroLyCodexCliFirst {
 model_provider = "router"
 model = "$model"
 model_context_window = 272000
-model_auto_compact_token_limit = 200000
+model_auto_compact_token_limit = 180000
+tool_output_token_limit = 10000
+project_doc_max_bytes = 65536
 cli_auth_credentials_store = "file"
 
 [model_providers.router]
@@ -751,6 +919,7 @@ requires_openai_auth = true
     [IO.File]::WriteAllText((Join-Path $codexHome 'auth.json'), (@{ OPENAI_API_KEY = $apiKey } | ConvertTo-Json -Compress), $utf8NoBom)
     [void](Sync-EmTroLyUserCodexHome -ApiKey $apiKey -Model $model -BaseUrl $baseUrl)
   }
+  Install-EmTroLyAltCodexSkillAndGuard -PayloadRoot $PayloadRoot
 
   $existingInfo = Find-EmTroLyCodexCli
   $wantVersionCheck = [bool]($CheckLatestVersion -or $ForceUpdate)
@@ -1440,7 +1609,9 @@ function Invoke-CodexWorker {
 model_provider = "router"
 model = "$selectedModel"
 model_context_window = 272000
-model_auto_compact_token_limit = 200000
+model_auto_compact_token_limit = 180000
+tool_output_token_limit = 10000
+project_doc_max_bytes = 65536
 cli_auth_credentials_store = "file"
 
 [model_providers.router]
