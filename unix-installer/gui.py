@@ -232,7 +232,7 @@ def read_installer_version(source: Path) -> str:
         for line in manifest.read_text(encoding="utf-8", errors="ignore").splitlines():
             if line.startswith("installer_version="):
                 return line.split("=", 1)[1].strip()
-    return "2026.12.07.3"
+    return "2026.12.08.2"
 
 
 def _open_path_in_os(target: Path) -> None:
@@ -2721,6 +2721,65 @@ def main():
         "Kết nối Telegram Bot",
         [("Đổi Owner ID / Bot Token", "Secondary.TButton", lambda: navigate("progress"))],
     )
+    def sync_zalo_addons_action():
+        inst_root = find_installed_instance_root(variables["member"].get().strip() or "emtroly")
+        if not inst_root:
+            messagebox.showinfo("7 tính năng Zalo", "Chưa tìm thấy Em Trợ Lý đã cài trên máy. Hãy cài mục 04 trước.")
+            return
+        addons_script = next(
+            (p for p in (source / "zalo/run_zalo_addons.py", inst_root / "module-catalog/zalo/run_zalo_addons.py") if p.is_file()),
+            None,
+        )
+        if not addons_script:
+            messagebox.showerror("7 tính năng Zalo", "Không tìm thấy tệp zalo/run_zalo_addons.py trong bộ cài.")
+            return
+        py_prefix = _resolve_unix_store_python()
+        extra_args = ["--root", str(inst_root), "--home", str(Path.home()), "--apply", "--json"]
+        node_b = find_node_binary()
+        if node_b:
+            extra_args.extend(["--node", str(node_b)])
+        cmd = (
+            python_exec.command(addons_script, *extra_args)
+            if (py_prefix == [sys.executable] and getattr(sys, "frozen", False))
+            else [*py_prefix, str(addons_script), *extra_args]
+        )
+
+        def _bg_zalo():
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    env=_build_unix_store_env(),
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=180,
+                )
+                out = (proc.stdout or "").strip()
+                data = json.loads(out[out.find("{"):]) if "{" in out else {}
+                ok = proc.returncode == 0
+                det = (proc.stderr or proc.stdout or "").strip()[-600:]
+            except Exception as exc:
+                ok, data, det = False, {}, str(exc)
+
+            def _done_zalo():
+                refresh_unix_dashboard()
+                if ok:
+                    cnt = int(data.get("addon_count") or data.get("applied_count") or 7)
+                    messagebox.showinfo(
+                        "Đồng bộ 7 tính năng Zalo thành công",
+                        f"✓ Đã kích hoạt/đồng bộ {cnt} tính năng Zalo User (Voice STT, Delivery Guard, Human Takeover, Silent Archive, Auto-Bind Owner, Tra SĐT, Watchdog)!",
+                    )
+                else:
+                    show_rich_failure_diagnostics(det or "Không đồng bộ được bộ tính năng Zalo", stage_override="Đồng bộ 7 tính năng Zalo")
+                    navigate("progress")
+
+            window.after(0, _done_zalo)
+
+        threading.Thread(target=_bg_zalo, daemon=True).start()
+        messagebox.showinfo("7 tính năng Zalo", "Đang đồng bộ 7 tính năng Zalo cá nhân ở chế độ nền...")
+
     _make_bento_card(
         1,
         0,
@@ -2728,7 +2787,7 @@ def main():
         "Zalo cá nhân (/zaloqr)",
         [
             ("Quét QR Zalo", "SoftAccent.TButton", lambda: navigate("zaloqr")),
-            ("Cài / Đồng bộ lại", "Secondary.TButton", lambda: navigate("modular")),
+            ("Đồng bộ 7 tính năng Zalo", "Secondary.TButton", sync_zalo_addons_action),
         ],
     )
     _make_bento_card(
@@ -3187,8 +3246,179 @@ def main():
         detect_cmd = (app_item.get("detect_command") or "").strip()
         return bool(detect_cmd and shutil.which(detect_cmd))
 
-    def invoke_store_app(app_item, installed, force_reinstall=False):
+    def open_video_app_telegram_dialog(app_item, installed, force_reinstall=False):
+        app_id_val = str(app_item.get("id") or "")
+        app_title = app_item.get("name", "Ứng dụng Video")
+        rel_script = (app_item.get("unix_script") or app_item.get("install_script") or "").strip().replace("\\", "/")
+        script_path = source / rel_script if rel_script else None
+        if not (script_path and script_path.is_file()):
+            messagebox.showerror("Không tìm thấy module", f"Không tìm thấy tệp khởi chạy: {rel_script}")
+            return
+
+        inst_root = find_installed_instance_root(_current_store_member())
+        tg_rel = "phongbanai-video/telegram.json" if app_id_val == "mc-video" else "openmontage-video/telegram.json"
+        saved_tg = {}
+        if inst_root and (inst_root / tg_rel).is_file():
+            try:
+                saved_tg = json.loads((inst_root / tg_rel).read_text(encoding="utf-8-sig"))
+            except Exception:
+                saved_tg = {}
+
+        dlg = tk.Toplevel(window)
+        dlg.title(f"Cấu hình Telegram · {app_title}")
+        dlg.configure(bg=C_CARD)
+        dlg.transient(window)
+        dlg.grab_set()
+        dlg.geometry("620x420")
+
+        mode_var = tk.StringVar(value=str(saved_tg.get("mode") or "existing_bot"))
+        tok_var = tk.StringVar(value="")
+        inherit_ids = bool(saved_tg.get("inherit_emtroly_ids", True))
+        init_owners = "" if inherit_ids else ",".join(saved_tg.get("custom_owner_ids") or saved_tg.get("owner_ids") or [])
+        init_groups = "" if inherit_ids else ",".join(saved_tg.get("custom_group_ids") or saved_tg.get("group_ids") or [])
+        owner_var = tk.StringVar(value=init_owners)
+        group_var = tk.StringVar(value=init_groups)
+
+        frm = tk.Frame(dlg, bg=C_CARD, padx=18, pady=16)
+        frm.pack(fill="both", expand=True)
+        frm.columnconfigure(0, weight=1)
+        tk.Label(frm, text=f"{'Cấu hình' if installed and not force_reinstall else 'Cài đặt'} {app_title}", font=font_section, bg=C_CARD, fg=C_TEXT).grid(row=0, column=0, sticky="w")
+        tk.Label(
+            frm,
+            text="Owner ID & Group ID đều tùy chọn — nếu để trống sẽ tự kế thừa từ Em Trợ Lý hoặc bản nháp đã lưu.",
+            font=font_small,
+            bg=C_CARD,
+            fg=C_SUB,
+            wraplength=560,
+            justify="left",
+        ).grid(row=1, column=0, sticky="w", pady=(2, 10))
+
+        m_frame = tk.Frame(frm, bg=C_CARD)
+        m_frame.grid(row=2, column=0, sticky="w", pady=(0, 8))
+        ttk.Radiobutton(m_frame, text="Mặc định dùng Bot Em Trợ Lý", variable=mode_var, value="existing_bot").pack(side="left", padx=(0, 14))
+        ttk.Radiobutton(m_frame, text="Dùng Bot Telegram riêng", variable=mode_var, value="separate_bot").pack(side="left")
+
+        tk.Label(frm, text="Telegram Bot Token riêng (bỏ trống = dùng Bot Em Trợ Lý):", font=font_small_b, bg=C_CARD, fg=C_TEXT2).grid(row=3, column=0, sticky="w")
+        ttk.Entry(frm, textvariable=tok_var, show="*").grid(row=4, column=0, sticky="ew", pady=(2, 8))
+        tk.Label(frm, text="Telegram Owner ID riêng (tùy chọn — bỏ trống tự kế thừa):", font=font_small_b, bg=C_CARD, fg=C_TEXT2).grid(row=5, column=0, sticky="w")
+        ttk.Entry(frm, textvariable=owner_var).grid(row=6, column=0, sticky="ew", pady=(2, 8))
+        tk.Label(frm, text="Telegram Group ID riêng (tùy chọn, VD -1001234567890 — bỏ trống tự kế thừa):", font=font_small_b, bg=C_CARD, fg=C_TEXT2).grid(row=7, column=0, sticky="w")
+        ttk.Entry(frm, textvariable=group_var).grid(row=8, column=0, sticky="ew", pady=(2, 14))
+
+        btn_row = tk.Frame(frm, bg=C_CARD)
+        btn_row.grid(row=9, column=0, sticky="e")
+
+        def _submit():
+            raw_owners = [x.strip() for x in owner_var.get().replace(";", ",").split(",") if x.strip()]
+            raw_groups = [x.strip() for x in group_var.get().replace(";", ",").split(",") if x.strip()]
+            if any(not x.isdigit() or x.startswith("0") for x in raw_owners):
+                messagebox.showerror("Owner ID không hợp lệ", "Telegram Owner ID phải là số nguyên dương.", parent=dlg)
+                return
+            if any(not (x.startswith("-") and x[1:].isdigit() and not x.startswith("-0")) for x in raw_groups):
+                messagebox.showerror("Group ID không hợp lệ", "Telegram Group ID phải bắt đầu bằng dấu trừ, VD -1001234567890.", parent=dlg)
+                return
+
+            # Fallback to saved setup draft if machine has no OpenClaw yet (matches Windows v2026.12.07.5)
+            if not inst_root and (not raw_owners or not raw_groups):
+                draft_fb = license_gate.get_saved_setup_draft() or {}
+                if not raw_owners and draft_fb.get("owner_ids"):
+                    raw_owners = [x.strip() for x in str(draft_fb["owner_ids"]).replace(";", ",").split(",") if x.strip().isdigit()]
+                if not raw_groups and draft_fb.get("group_id"):
+                    raw_groups = [x.strip() for x in str(draft_fb["group_id"]).replace(";", ",").split(",") if x.strip().startswith("-")]
+
+            cfg_payload = {
+                "mode": mode_var.get(),
+                "bot_token": tok_var.get().strip(),
+                "owner_ids": ",".join(raw_owners),
+                "group_ids": ",".join(raw_groups),
+            }
+            fd, tmp_cfg = tempfile.mkstemp(prefix="emtroly-vid-tg-", suffix=".json")
+            os.close(fd)
+            Path(tmp_cfg).write_text(json.dumps(cfg_payload, ensure_ascii=False), encoding="utf-8")
+            try:
+                os.chmod(tmp_cfg, 0o600)
+            except OSError:
+                pass
+            dlg.destroy()
+
+            extra_args = ["--no-open", "--telegram-config", tmp_cfg]
+            if installed and force_reinstall:
+                extra_args.append("--update")
+            elif installed:
+                extra_args.append("--configure-only")
+
+            env_copy = _build_unix_store_env(str(script_path.parent))
+            env_copy["EMTROLY_CALLER_SENDS_TG_NOTICE"] = "1"
+            py_prefix = _resolve_unix_store_python()
+            command = (
+                python_exec.command(script_path, *extra_args)
+                if (py_prefix == [sys.executable] and getattr(sys, "frozen", False))
+                else [*py_prefix, str(script_path), *extra_args]
+            )
+            member_snap = _current_store_member()
+
+            def _bg():
+                try:
+                    proc = subprocess.run(
+                        command,
+                        cwd=str(script_path.parent.parent),
+                        env=env_copy,
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=3600,
+                    )
+                    ok = proc.returncode == 0
+                    detail = (proc.stderr or proc.stdout or "").strip()[-700:]
+                except Exception as exc:
+                    ok, detail = False, str(exc)
+                finally:
+                    Path(tmp_cfg).unlink(missing_ok=True)
+                if ok:
+                    try:
+                        telegram.send_owner_install_notice(
+                            target_type="app",
+                            app_id=app_id_val,
+                            app_name=app_title,
+                            is_update=bool(installed),
+                            preferred_member=member_snap,
+                        )
+                    except Exception:
+                        pass
+
+                def _done():
+                    refresh_store_view()
+                    if ok:
+                        messagebox.showinfo(f"{app_title} · Hoàn tất", f"✓ Đã lưu cấu hình & cài/cập nhật {app_title}!")
+                    else:
+                        show_rich_failure_diagnostics(detail or f"Lỗi cài đặt {app_title}", stage_override=f"Kho ứng dụng · {app_title}")
+                        navigate("progress")
+
+                window.after(0, _done)
+
+            threading.Thread(target=_bg, daemon=True).start()
+            messagebox.showinfo(app_title, f"Đang áp dụng cấu hình cho {app_title} ở chế độ nền...")
+
+        ttk.Button(btn_row, text="Đóng", style="Secondary.TButton", command=dlg.destroy).pack(side="right", padx=(6, 0))
+        ttk.Button(btn_row, text="Lưu cấu hình & cập nhật" if installed else f"Cài {app_title}", style="Primary.TButton", command=_submit).pack(side="right")
+
+    def invoke_store_app(app_item, installed, force_reinstall=False, configure_telegram=False):
         act_type = (app_item.get("action_type") or "coming_soon").strip().lower()
+        if app_item.get("id") in ("mc-video", "openmontage-video") and (configure_telegram or not installed or force_reinstall):
+            open_video_app_telegram_dialog(app_item, installed, force_reinstall=force_reinstall)
+            return
+        if act_type == "video-factory":
+            vf_gui = source / "modules/video-factory-member/installer/app_gui.py"
+            if vf_gui.is_file():
+                py_p = _resolve_unix_store_python()
+                env_vf = _build_unix_store_env(str(vf_gui.parent))
+                cmd_vf = python_exec.command(vf_gui) if (py_p == [sys.executable] and getattr(sys, "frozen", False)) else [*py_p, str(vf_gui)]
+                subprocess.Popen(cmd_vf, cwd=str(vf_gui.parent), env=env_vf)
+            else:
+                open_store_env_editor(app_item)
+            return
         if act_type == "skill-pack":
             pid = (app_item.get("skill_pack_id") or app_item.get("id") or "").strip()
             if installed and not force_reinstall:
@@ -3912,7 +4142,7 @@ def main():
         ("★ Tự sửa lỗi bằng Codex", "Primary.TButton", launch_codex_auto_fix),
         ("Khởi động lại Gateway", "Secondary.TButton", restart_gateway_action),
         ("Lấy mã QR Zalo", "Secondary.TButton", lambda: (navigate("zaloqr"), start_qr_session())),
-        ("Cài / Đồng bộ Zalo", "Secondary.TButton", lambda: (navigate("modular"), start_modular_components(["openclaw"]))),
+        ("Cài / Đồng bộ 7 tính năng Zalo", "Secondary.TButton", sync_zalo_addons_action),
         ("Cài / Sửa Antigravity", "Secondary.TButton", lambda: (navigate("modular"), start_modular_components(["codex-cli", "antigravity-ide", "codex-extension"]))),
         ("Xuất báo cáo (.txt)", "Secondary.TButton", export_support_report),
         ("Mở thư mục trợ lý", "Secondary.TButton", lambda: _open_path_in_os(Path(default_workspace_dir()))),

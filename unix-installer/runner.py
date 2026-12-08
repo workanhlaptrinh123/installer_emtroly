@@ -573,6 +573,13 @@ def upgrade_openclaw_runtime(root: Path, home: Path, source: Path, progress=lamb
                 subprocess.run(python_command(mention_script, "--plugin-source", z_plugin["source"],
                                               "--root", root, "--node", node, "--cli-entry", entry),
                                env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=300, check=False)
+            addons_script = source / "zalo/run_zalo_addons.py"
+            if addons_script.is_file():
+                addon_args = [addons_script, "--root", root, "--home", home, "--node", node, "--cli-entry", entry, "--apply"]
+                if z_plugin.get("source"):
+                    addon_args.extend(["--plugin-source", z_plugin["source"]])
+                subprocess.run(python_command(*addon_args),
+                               env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=300, check=False)
         except Exception:
             progress("Lưu ý: plugin Zalo chưa cập nhật hoàn chỉnh qua mạng — Telegram và OpenClaw mới vẫn tiếp tục hoạt động.")
 

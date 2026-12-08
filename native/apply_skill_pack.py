@@ -645,11 +645,12 @@ def _maybe_apply_zalo_skill_addons(oc_root: Path | None, home: Path, sources: li
     if runner is None:
         return None
 
+    if getattr(sys, "frozen", False):
+        py_cmd = [sys.executable, "--run-python-script", str(runner)]
+    else:
+        py_cmd = [sys.executable, "-X", "utf8", str(runner)]
     cmd = [
-        sys.executable,
-        "-X",
-        "utf8",
-        str(runner),
+        *py_cmd,
         "--root",
         str(oc_root),
         "--home",

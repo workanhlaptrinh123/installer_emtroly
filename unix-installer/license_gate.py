@@ -142,7 +142,93 @@ def unseal_machine_activation(encoded: str, machine_id: str | None = None) -> st
     return ""
 
 
-def save_license_key(api_key: str) -> Path:
+def _sync_env_key_file(env_path: Path, key_name: str, new_key: str, previous_key: str = "") -> bool:
+    if not env_path.is_file() or env_path.is_symlink():
+        return False
+    try:
+        lines = env_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    changed = False
+    prefix_re = re.compile(rf"^\s*{re.escape(key_name)}\s*=\s*(.*)$")
+    for idx, line in enumerate(lines):
+        m = prefix_re.match(line)
+        if not m:
+            continue
+        cur_val = m.group(1).strip().strip('"').strip("'")
+        if (not cur_val) or cur_val.lower().startswith("sk-your") or (previous_key and cur_val == previous_key):
+            if cur_val != new_key:
+                lines[idx] = f"{key_name}={new_key}"
+                changed = True
+    if changed:
+        try:
+            env_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+            os.chmod(env_path, 0o600)
+        except OSError:
+            return False
+    return changed
+
+
+def sync_api_key_to_local_apps(api_key: str, previous_api_key: str = "", *, home: Path | None = None) -> dict:
+    """Sync rotated Codex API key into member-provider.secret and local video app .env files without clobbering custom keys."""
+    clean_key = normalize_license_key(api_key)
+    prev_key = normalize_license_key(previous_api_key)
+    if not clean_key or os.environ.get("EMTROLY_SKIP_APP_KEY_SYNC") == "1":
+        return {"synced_secrets": 0, "synced_envs": 0}
+    resolved_home = Path(home).resolve() if home is not None else Path.home().resolve()
+    synced_secrets = 0
+    synced_envs = 0
+
+    oc_roots = [
+        resolved_home / "openclaw",
+        resolved_home / ".openclaw",
+        *sorted(resolved_home.glob(".openclaw-member-*")),
+    ]
+    seen_roots: set[Path] = set()
+    env_targets: list[tuple[Path, str]] = [
+        (resolved_home / ".local/share/installer_emtroly/apps/mc-video/raw-editor/.env", "PBAI_CODEX_API_KEY"),
+        (resolved_home / ".local/share/installer_emtroly/apps/video-factory-ai/video-factory/.env", "TOKEN_CODEX_API_KEY"),
+    ]
+    for oc_root in oc_roots:
+        if not oc_root.is_dir() or oc_root.is_symlink():
+            continue
+        r_path = oc_root.resolve()
+        if r_path in seen_roots:
+            continue
+        seen_roots.add(r_path)
+        sec_file = r_path / "member-provider.secret"
+        if sec_file.is_file() and not sec_file.is_symlink():
+            try:
+                on_disk = sec_file.read_text(encoding="utf-8", errors="ignore").strip()
+                if not prev_key and on_disk:
+                    prev_key = on_disk
+                if on_disk != clean_key:
+                    sec_file.write_text(clean_key + "\n", encoding="utf-8")
+                    os.chmod(sec_file, 0o600)
+                    synced_secrets += 1
+            except OSError:
+                pass
+        env_targets.append((r_path / "video-factory/.env", "TOKEN_CODEX_API_KEY"))
+        env_targets.append((r_path / "mc-video/raw-editor/.env", "PBAI_CODEX_API_KEY"))
+
+    seen_envs: set[Path] = set()
+    for env_path, key_name in env_targets:
+        if env_path in seen_envs:
+            continue
+        seen_envs.add(env_path)
+        if _sync_env_key_file(env_path, key_name, clean_key, prev_key):
+            synced_envs += 1
+
+    return {"synced_secrets": synced_secrets, "synced_envs": synced_envs}
+
+
+def save_license_key(api_key: str, previous_api_key: str = "") -> Path:
+    prev_saved = previous_api_key or ""
+    if not prev_saved:
+        try:
+            prev_saved = get_saved_license_key()
+        except Exception:
+            prev_saved = ""
     sealed = seal_machine_activation(api_key)
     target = get_activation_file_path()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -156,6 +242,10 @@ def save_license_key(api_key: str) -> Path:
         if flag.exists():
             flag.unlink()
     except OSError:
+        pass
+    try:
+        sync_api_key_to_local_apps(api_key, prev_saved)
+    except Exception:
         pass
     return target
 

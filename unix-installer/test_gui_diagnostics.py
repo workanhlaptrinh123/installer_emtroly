@@ -139,6 +139,49 @@ class GuiDiagnosticsTests(unittest.TestCase):
             self.assertTrue(info["installed"])
             self.assertEqual(info["version"], "26.1201.41126")
 
+    def test_license_key_sync_updates_member_secret_and_video_envs_without_clobbering_custom(self):
+        import tempfile
+        import license_gate
+
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td).resolve()
+            oc_root = home / ".openclaw-member-emtroly"
+            oc_root.mkdir(parents=True)
+            sec = oc_root / "member-provider.secret"
+            sec.write_text("sk-old-emtroly-key-111111\n", encoding="utf-8")
+
+            mc_env = home / ".local/share/installer_emtroly/apps/mc-video/raw-editor/.env"
+            mc_env.parent.mkdir(parents=True)
+            mc_env.write_text("PBAI_CODEX_API_KEY=sk-old-emtroly-key-111111\nOTHER=1\n", encoding="utf-8")
+
+            vf_env = oc_root / "video-factory/.env"
+            vf_env.parent.mkdir(parents=True)
+            vf_env.write_text("TOKEN_CODEX_API_KEY=sk-custom-unrelated-key-999\n", encoding="utf-8")
+
+            res = license_gate.sync_api_key_to_local_apps(
+                "sk-new-emtroly-key-222222",
+                previous_api_key="sk-old-emtroly-key-111111",
+                home=home,
+            )
+            self.assertEqual(res["synced_secrets"], 1)
+            self.assertEqual(res["synced_envs"], 1)
+            self.assertEqual(sec.read_text(encoding="utf-8").strip(), "sk-new-emtroly-key-222222")
+            self.assertIn("PBAI_CODEX_API_KEY=sk-new-emtroly-key-222222", mc_env.read_text(encoding="utf-8"))
+            self.assertIn("TOKEN_CODEX_API_KEY=sk-custom-unrelated-key-999", vf_env.read_text(encoding="utf-8"))
+
+    def test_zalo_addons_frozen_python_guard(self):
+        import importlib.util
+        from unittest.mock import patch
+
+        repo_root = UNIX_DIR.parent
+        spec = importlib.util.spec_from_file_location("run_zalo_addons_test", repo_root / "zalo/run_zalo_addons.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with patch.object(mod.sys, "frozen", True, create=True), \
+                patch.object(mod.sys, "executable", "/usr/lib/emtroly/emtroly"):
+            resolved = mod._resolve_real_python_exe(Path("/nonexistent-home"))
+            self.assertNotEqual(resolved, "/usr/lib/emtroly/emtroly")
+
 
 if __name__ == "__main__":
     unittest.main()

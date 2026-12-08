@@ -133,6 +133,31 @@ def resolve_openclaw_root(explicit_root: str | None, home: Path) -> Path:
     raise FileNotFoundError("Không tìm thấy thư mục cài đặt OpenClaw (openclaw.json).")
 
 
+def _resolve_real_python_exe(home: Path | None = None) -> str:
+    """Return a real Python interpreter (never a frozen PyInstaller GUI binary)."""
+    if not getattr(sys, "frozen", False) and sys.executable and Path(sys.executable).is_file():
+        return sys.executable
+    resolved_home = home or Path.home()
+    dep_root = resolved_home / ".local" / "share" / "installer_emtroly" / "dependencies"
+    if dep_root.is_dir():
+        for d in sorted(dep_root.glob("python*"), reverse=True):
+            for cand in (d / "bin" / "python3.12", d / "bin" / "python3", d / "python.exe"):
+                if cand.is_file():
+                    return str(cand.resolve())
+    for name in ("python3.12", "python3", "python"):
+        found = shutil.which(name)
+        if found:
+            return str(Path(found).resolve())
+    return sys.executable
+
+
+def _python_script_cmd(script_path: Path, home: Path | None = None) -> list[str]:
+    real_py = _resolve_real_python_exe(home)
+    if getattr(sys, "frozen", False) and real_py == sys.executable:
+        return [sys.executable, "--run-python-script", str(script_path)]
+    return [real_py, "-X", "utf8", str(script_path)]
+
+
 def resolve_runtime_binaries(root: Path, explicit_node: str = "", explicit_cli: str = "") -> tuple[str, str]:
     node_bin = explicit_node.strip() or os.environ.get("OPENCLAW_NODE_EXE", "").strip()
     cli_entry = explicit_cli.strip() or os.environ.get("OPENCLAW_CLI_ENTRY", "").strip()
@@ -159,6 +184,14 @@ def resolve_runtime_binaries(root: Path, explicit_node: str = "", explicit_cli: 
                         if cand.is_file():
                             node_bin = str(cand.resolve())
                             break
+        else:
+            dep_base = Path.home() / ".local" / "share" / "installer_emtroly" / "dependencies"
+            if dep_base.is_dir():
+                for d in sorted(dep_base.glob("node-v*"), reverse=True):
+                    cand = d / "bin" / "node"
+                    if cand.is_file():
+                        node_bin = str(cand.resolve())
+                        break
         if not node_bin:
             found = shutil.which("node.exe" if os.name == "nt" else "node") or shutil.which("node")
             if found:
@@ -538,7 +571,7 @@ def deploy_emtroly_zalo_suite(
         extra_settings={
             "pluginId": "emtroly-zalo-suite",
             "runtimeRoot": str(root),
-            "pythonExe": sys.executable,
+            "pythonExe": _resolve_real_python_exe(root.parent),
             "nodeExe": node_bin,
             "cliEntry": cli_entry,
             "zaloAccount": "default",
@@ -603,7 +636,7 @@ def run_custom_addon_script(
 
     suffix = script_path.suffix.lower()
     if suffix == ".py":
-        runner = [sys.executable, "-X", "utf8", str(script_path)]
+        runner = _python_script_cmd(script_path, root.parent)
     elif suffix in (".mjs", ".js", ".cjs"):
         if not node_bin:
             return {"ok": False, "error": "Không tìm thấy Node.js để chạy addon script .mjs/.js"}

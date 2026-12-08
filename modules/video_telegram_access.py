@@ -255,7 +255,10 @@ def resolve_emtroly_defaults(cfg: dict, state_dir: Path | None = None) -> dict[s
                 continue
 
         if not owners or not groups:
-            draft_candidates = [home_base / "AppData" / "Local" / "EmTroLyUI" / "setup-draft.json"]
+            draft_candidates = [
+                home_base / "AppData" / "Local" / "EmTroLyUI" / "setup-draft.json",
+                home_base / ".config" / "anhlaptrinh" / "emtroly" / "setup-draft.json",
+            ]
             local_app = os.environ.get("LOCALAPPDATA", "").strip()
             if local_app:
                 try:
@@ -278,6 +281,25 @@ def resolve_emtroly_defaults(cfg: dict, state_dir: Path | None = None) -> dict[s
                     continue
                 if owners and groups:
                     break
+
+            # On Linux/macOS, also check encrypted setup-draft.dat via unix-installer/license_gate if present
+            if (not owners or not groups) and os.name != "nt":
+                try:
+                    unix_dir = Path(__file__).resolve().parent.parent / "unix-installer"
+                    if (unix_dir / "license_gate.py").is_file():
+                        import importlib.util as _ilu
+                        spec_lg = _ilu.spec_from_file_location("_emtroly_lg_draft", unix_dir / "license_gate.py")
+                        if spec_lg and spec_lg.loader:
+                            mod_lg = _ilu.module_from_spec(spec_lg)
+                            spec_lg.loader.exec_module(mod_lg)
+                            enc_draft = mod_lg.get_saved_setup_draft()
+                            if isinstance(enc_draft, dict):
+                                if not owners:
+                                    owners = parse_owner_ids(enc_draft.get("owner_ids"), strict=False)
+                                if not groups:
+                                    groups = parse_group_ids(enc_draft.get("group_id") or enc_draft.get("group_ids"), strict=False)
+                except Exception:
+                    pass
 
     return {
         "account_id": primary_account,

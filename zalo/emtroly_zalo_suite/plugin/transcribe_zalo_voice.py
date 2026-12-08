@@ -77,6 +77,13 @@ def discover_whisper_python() -> str | None:
 
 def ensure_ffmpeg_in_path() -> None:
     if os.name != "nt":
+        dep_root = Path.home() / ".local" / "share" / "installer_emtroly" / "dependencies"
+        if dep_root.is_dir():
+            for ff_dir in sorted(dep_root.glob("ffmpeg*"), reverse=True):
+                for bin_cand in (ff_dir / "bin", ff_dir):
+                    if (bin_cand / "ffmpeg").is_file():
+                        os.environ["PATH"] = str(bin_cand) + os.pathsep + os.environ.get("PATH", "")
+                        return
         return
     local_app = os.environ.get("LOCALAPPDATA", "")
     if not local_app:

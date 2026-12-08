@@ -30,6 +30,14 @@ def install(root, source, enable_zalo=True, replace_existing=False):
     for name, folder in zip(("modules", "profiles", "skills"), required):
         shutil.copytree(folder, catalog / name)
     shutil.copy2(source / "native" / "module-skills.json", catalog / "module-skills.json")
+    zalo_runner_src = source / "zalo" / "run_zalo_addons.py"
+    if zalo_runner_src.is_file() and not zalo_runner_src.is_symlink():
+        zalo_cat_dir = catalog / "zalo"
+        zalo_cat_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        shutil.copy2(zalo_runner_src, zalo_cat_dir / "run_zalo_addons.py")
+        zalo_suite_src = source / "zalo" / "emtroly_zalo_suite"
+        if zalo_suite_src.is_dir() and not zalo_suite_src.is_symlink():
+            shutil.copytree(zalo_suite_src, zalo_cat_dir / "emtroly_zalo_suite")
     manager = source / "native" / "module-manager.py"
     shutil.copy2(manager, root / "module-manager.py")
     skill_applier = source / "native" / "apply_skill_pack.py"
