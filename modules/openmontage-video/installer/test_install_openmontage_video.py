@@ -1863,6 +1863,100 @@ console.log("OPENMONTAGE_TO_MC_AND_GROUP_FULL_ACCESS_OK");
             self.assertEqual(enriched[1]["videoFile"], "user_broll_2.mp4")
             self.assertTrue(enriched[1]["isUserVideo"])
 
+    def test_openmontage_separate_bot_survives_winerror5_locked_skills_and_broken_junctions(self) -> None:
+        import stat
+        import subprocess
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory(prefix="om-winerr5-repro-") as td:
+            root = Path(td)
+            oc_dir = root / ".openclaw"
+            ws_skills = oc_dir / "workspace" / "skills"
+            ws_skills.mkdir(parents=True)
+            (oc_dir / "workspace" / "AGENTS.md").write_text("# OpenClaw Main\n", encoding="utf-8")
+
+            # Existing read-only openmontage-video/SKILL.md in workspace/skills
+            om_sk = ws_skills / "openmontage-video"
+            om_sk.mkdir()
+            om_md = om_sk / "SKILL.md"
+            om_md.write_text("# Old ReadOnly OM\n", encoding="utf-8")
+            os.chmod(om_md, stat.S_IREAD)
+
+            # Broken junction + ACL-locked skill folder inside workspace/skills
+            broken_tgt = root / "deleted-codex-target"
+            broken_tgt.mkdir()
+            broken_link = ws_skills / "review-agent"
+            if os.name == "nt":
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(broken_link), str(broken_tgt)], check=True, capture_output=True)
+            else:
+                broken_link.symlink_to(broken_tgt, target_is_directory=True)
+            broken_tgt.rmdir()
+
+            locked_sk = ws_skills / "reliable-media-delivery"
+            locked_sk.mkdir()
+            (locked_sk / "SKILL.md").write_text("# Locked\n", encoding="utf-8")
+            if os.name == "nt":
+                subprocess.run(["icacls", str(locked_sk), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)(F)"], check=False, capture_output=True)
+            else:
+                os.chmod(locked_sk, 0)
+
+            oc_cfg = oc_dir / "openclaw.json"
+            oc_cfg.write_text(
+                json.dumps(
+                    {
+                        "commands": {"ownerAllowFrom": ["telegram:123456"]},
+                        "channels": {"telegram": {"defaultAccount": "emtroly", "accounts": {"emtroly": {"allowFrom": ["123456"]}}}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            fake_target = root / "om-app"
+            (fake_target / "openclaw-plugin").mkdir(parents=True)
+            (fake_target / "openclaw-plugin" / "openclaw.plugin.json").write_text('{"id":"openmontage-video"}\n', encoding="utf-8")
+
+            try:
+                with mock.patch.dict(
+                    os.environ,
+                    {"OPENCLAW_CONFIG_PATH": str(oc_cfg), "OPENMONTAGE_SKIP_DEPENDENCIES": "1"},
+                    clear=False,
+                ):
+                    om_installer.sync_openclaw_skill()
+                    res = om_installer.register_openclaw_plugin(
+                        fake_target,
+                        tg_opts={
+                            "explicit": True,
+                            "mode": "separate_bot",
+                            "bot_token": "888999:AAHseparateOpenMontageToken12345678",
+                            "owner_ids": "",
+                            "group_ids": "",
+                            "api_key": "",
+                        },
+                    )
+
+                self.assertIsNotNone(res)
+                assert res is not None
+                self.assertEqual(res["mode"], "separate_bot")
+                self.assertEqual(res["account_id"], "trolyvideodohoa")
+                ded_ws = oc_dir / "workspace-openmontage"
+                self.assertTrue((ded_ws / "skills" / "openmontage-video" / "SKILL.md").is_file())
+                self.assertTrue((ded_ws / "AGENTS.md").is_file())
+                self.assertIn("review-agent", res["skipped_workspace_skills"])
+            finally:
+                try:
+                    os.chmod(om_md, stat.S_IWRITE | stat.S_IREAD)
+                except OSError:
+                    pass
+                if os.name == "nt":
+                    subprocess.run(["icacls", str(locked_sk), "/reset", "/T", "/C"], check=False, capture_output=True)
+                    if broken_link.exists() or broken_link.is_symlink():
+                        subprocess.run(["cmd", "/c", "rmdir", str(broken_link)], check=False, capture_output=True)
+                else:
+                    try:
+                        os.chmod(locked_sk, 0o755)
+                    except OSError:
+                        pass
+                    broken_link.unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()

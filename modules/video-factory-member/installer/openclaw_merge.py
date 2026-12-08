@@ -57,6 +57,7 @@ def merge_openclaw_config(
     group_ids: List[str] = None,
     account_id: str = "trolyvideo",
     agent_id: str = "video-creator",
+    on_log=None,
 ) -> Path:
     """Safely merge Video Factory agent/bot/owner/group into openclaw.json without overwriting other bots."""
     vta = _load_shared_telegram_access()
@@ -71,6 +72,9 @@ def merge_openclaw_config(
         account_id_override=account_id,
         agent_id_override=agent_id,
     )
+    skipped_notice = vta.format_skipped_skills_notice(res.get("skipped_workspace_skills") or [])
+    if skipped_notice and callable(on_log):
+        on_log(f"  {skipped_notice}")
     if res.get("active_bot_token"):
         vta.sync_telegram_menu_for_token(res["active_bot_token"])
     return res["backup_path"]
