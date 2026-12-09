@@ -468,7 +468,10 @@ def unlink_reparse_or_clear_readonly(path: Path) -> None:
             except OSError:
                 os.rmdir(path)
         elif path.exists():
-            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+            if os.name != "nt" and path.is_dir():
+                os.chmod(path, stat.S_IRWXU)
+            else:
+                os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
     except OSError:
         pass
 
@@ -490,7 +493,10 @@ def rmtree_resilient(path: Path) -> bool:
                 if is_reparse_or_symlink(p):
                     unlink_reparse_or_clear_readonly(p)
                 else:
-                    os.chmod(failed_path, stat.S_IWRITE | stat.S_IREAD)
+                    if os.name != "nt" and p.is_dir():
+                        os.chmod(failed_path, stat.S_IRWXU)
+                    else:
+                        os.chmod(failed_path, stat.S_IWRITE | stat.S_IREAD)
                     func(failed_path)
             except OSError:
                 pass
@@ -712,6 +718,9 @@ def _sync_agent_workspace_from_main(
             skill_src = Path(entry.path)
             try:
                 if not entry.is_dir(follow_symlinks=True):
+                    if is_reparse_or_symlink(skill_src):
+                        if entry.name not in skipped_skills:
+                            skipped_skills.append(entry.name)
                     continue
                 if not (skill_src / "SKILL.md").is_file():
                     if entry.name not in skipped_skills:
