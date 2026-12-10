@@ -159,7 +159,25 @@ def ensure_env_placeholder(target: Path) -> Path:
     target.mkdir(parents=True, exist_ok=True)
     if not env_file.is_file():
         env_file.write_text(
-            "# Cấu hình API Key & Base URL cho Đăng Bài Tự Động (Em Trợ Lý)\n",
+            "# Chỉ điền nhóm key của nền tảng sẽ dùng; kênh không dùng để trống.\n"
+            "\n# Facebook\n"
+            "META_APP_ID=\n"
+            "META_APP_SECRET=\n"
+            "\n# Google Sheet & YouTube\n"
+            "GOOGLE_OAUTH_CLIENT_ID=\n"
+            "GOOGLE_OAUTH_CLIENT_SECRET=\n"
+            "\n# TikTok\n"
+            "TIKTOK_CLIENT_KEY=\n"
+            "TIKTOK_CLIENT_SECRET=\n"
+            "\n# Các biến dưới đây do wizard tự cập nhật sau khi kết nối.\n"
+            "META_ACCESS_TOKEN=\n"
+            "META_PAGE_ID=\n"
+            "GOOGLE_OAUTH_REFRESH_TOKEN=\n"
+            "GOOGLE_SHEET_ID=\n"
+            "YOUTUBE_CHANNEL_ID=\n"
+            "TIKTOK_ACCESS_TOKEN=\n"
+            "TIKTOK_REFRESH_TOKEN=\n"
+            "TIKTOK_OPEN_ID=\n",
             encoding="utf-8",
         )
         try:
@@ -167,6 +185,23 @@ def ensure_env_placeholder(target: Path) -> Path:
         except OSError:
             pass
     return env_file
+
+
+def install_channel_connector(target: Path) -> tuple[Path, Path]:
+    """Copy the OAuth wizard and launcher beside the installed application."""
+    source_installer = Path(__file__).resolve().parent
+    source_module = source_installer.parent
+    target_installer = target / "installer"
+    target_installer.mkdir(parents=True, exist_ok=True)
+
+    connector_source = source_installer / "connect_channels.py"
+    connector_target = target_installer / "connect_channels.py"
+    shutil.copy2(connector_source, connector_target)
+
+    launcher_source = source_module / "launch-channel-connector.ps1"
+    launcher_target = target / "launch-channel-connector.ps1"
+    shutil.copy2(launcher_source, launcher_target)
+    return connector_target, launcher_target
 
 
 def sync_instance_skills_and_policy(oc_root: Path, target: Path, env_file: Path) -> list[str]:
@@ -334,6 +369,7 @@ def main() -> int:
     target = app_root()
     print(f"Đang chuẩn bị không gian lưu trữ Đăng Bài Tự Động tại {target}...", flush=True)
     env_file = ensure_env_placeholder(target)
+    connector_path, launcher_path = install_channel_connector(target)
     queue_db = target / "queue.sqlite3"
     init_sqlite_queue(queue_db)
 
@@ -367,6 +403,8 @@ def main() -> int:
                 "updated_at": datetime.now(timezone.utc).isoformat(),
                 "queue_db": str(queue_db),
                 "env_path": str(env_file),
+                "channel_connector": str(connector_path),
+                "channel_launcher": str(launcher_path),
                 "skills": synced_skills,
                 "openclaw_roots": [str(r) for r in roots],
             },
