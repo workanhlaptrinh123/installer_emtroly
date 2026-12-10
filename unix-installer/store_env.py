@@ -14,6 +14,7 @@ URL_SLOT_META_PREFIX = "# emtroly-url-slots:"
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 ENV_ASSIGN_RE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 SAFE_APP_ID_RE = re.compile(r"[^A-Za-z0-9_-]+")
+PINNED_CATALOG_SLOT_APP_IDS = {"social-auto-publisher"}
 
 
 def data_root(home: Path | None = None) -> Path:
@@ -75,6 +76,12 @@ def normalize_app_api_key_specs(app_item: dict | str | None) -> list[dict[str, s
 
 def normalize_app_base_url_specs(app_item: dict | str | None) -> list[dict[str, str]]:
     return _normalize_slot_specs(app_item, "base_urls", "BASE_URL", "Base URL")
+
+
+def _app_id(app_item: dict | str | None) -> str:
+    if isinstance(app_item, dict):
+        return str(app_item.get("id") or "").strip()
+    return str(app_item or "").strip()
 
 
 def resolve_app_env_paths(
@@ -330,12 +337,17 @@ def _build_slots_list(
     meta_names: list[str],
     parsed_vals: dict[str, str],
     used_names: set[str],
+    prefer_catalog_names: bool = False,
 ) -> tuple[list[dict[str, str | int]], list[str]]:
     slots: list[dict[str, str | int]] = []
     loaded_names: list[str] = []
     for idx in range(SLOT_COUNT):
         spec = specs[idx]
-        candidate = meta_names[idx] if idx < len(meta_names) and ENV_KEY_RE.fullmatch(meta_names[idx]) else spec["env_key"]
+        candidate = (
+            meta_names[idx]
+            if not prefer_catalog_names and idx < len(meta_names) and ENV_KEY_RE.fullmatch(meta_names[idx])
+            else spec["env_key"]
+        )
         if candidate.upper() in used_names:
             candidate = spec["env_key"]
         used_names.add(candidate.upper())
@@ -381,9 +393,22 @@ def read_app_env_state(
         if not url_slot_meta and fb_doc["url_slot_meta"]:
             url_slot_meta = fb_doc["url_slot_meta"]
 
+    prefer_catalog_names = _app_id(app_or_id) in PINNED_CATALOG_SLOT_APP_IDS
     used_names: set[str] = set()
-    slots, loaded_names = _build_slots_list(key_specs, slot_meta, parsed_vals, used_names)
-    url_slots, loaded_url_names = _build_slots_list(url_specs, url_slot_meta, parsed_vals, used_names)
+    slots, loaded_names = _build_slots_list(
+        key_specs,
+        slot_meta,
+        parsed_vals,
+        used_names,
+        prefer_catalog_names=prefer_catalog_names,
+    )
+    url_slots, loaded_url_names = _build_slots_list(
+        url_specs,
+        url_slot_meta,
+        parsed_vals,
+        used_names,
+        prefer_catalog_names=prefer_catalog_names,
+    )
 
     managed_upper = {s["key_name"].upper() for s in slots + url_slots}
     other_vars = {k: v for k, v in parsed_vals.items() if k.upper() not in managed_upper}
@@ -490,7 +515,9 @@ def save_app_env_slots(
     new_url_names = [p[0] for p in norm_urls]
     new_all_names = set(new_key_names + new_url_names)
 
-    tracked_old = set(existing_doc["slot_meta"]) | set(existing_doc["url_slot_meta"])
+    tracked_old = set(existing_doc["url_slot_meta"])
+    if _app_id(app_or_id) not in PINNED_CATALOG_SLOT_APP_IDS:
+        tracked_old.update(existing_doc["slot_meta"])
     for prev_list in (previous_slot_names, prev_url_names):
         if prev_list:
             tracked_old.update(str(n).strip() for n in prev_list if str(n or "").strip())

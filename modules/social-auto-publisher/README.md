@@ -12,6 +12,11 @@ dùng, không bắt buộc điền đủ cả ba nhóm.
 - **Google/YouTube:** `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`.
 - **TikTok:** `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`.
 
+Sáu ô trong Kho ứng dụng luôn dùng đúng tên biến cố định ở trên để nhãn và
+giá trị không bị lệch trên Windows, macOS hay Linux. Các token, Page ID,
+Sheet ID và Channel ID bên dưới do wizard tự tạo/cập nhật sau khi kết nối;
+người dùng không cần nhập thủ công và dữ liệu cũ vẫn được giữ nguyên.
+
 Sau khi kết nối, wizard chỉ tự cập nhật token và ID của nền tảng tương ứng:
 
 - Facebook: `META_ACCESS_TOKEN`, `META_PAGE_ID`, `META_PAGE_NAME`.

@@ -2932,13 +2932,16 @@ function Build-EmTroLyAppSlotList {
     [array]$Specs,
     [string[]]$MetaNames,
     [System.Collections.IDictionary]$ParsedValues,
-    [hashtable]$UsedUpper
+    [hashtable]$UsedUpper,
+    [switch]$UseSpecNames
   )
   $slots = @()
   $loadedNames = @()
   for ($i = 0; $i -lt 6; $i++) {
     $spec = $Specs[$i]
-    $cand = if ($i -lt $MetaNames.Count -and $MetaNames[$i] -cmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+    $cand = if ($UseSpecNames) {
+      $spec.EnvKey
+    } elseif ($i -lt $MetaNames.Count -and $MetaNames[$i] -cmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
       $MetaNames[$i]
     } else {
       $spec.EnvKey
@@ -2962,6 +2965,16 @@ function Build-EmTroLyAppSlotList {
 
 function Get-EmTroLyAppEnvState {
   param($AppOrId)
+  $appId = if ($AppOrId -is [string]) {
+    $AppOrId.Trim()
+  } elseif ($AppOrId -and $AppOrId.PSObject.Properties['Id']) {
+    ([string]$AppOrId.Id).Trim()
+  } elseif ($AppOrId -and $AppOrId.PSObject.Properties['id']) {
+    ([string]$AppOrId.id).Trim()
+  } else {
+    ''
+  }
+  $pinCatalogSlotNames = ($appId -eq 'social-auto-publisher')
   $keySpecs = @(Resolve-EmTroLyAppApiKeySpecs -App $AppOrId)
   $urlSpecs = @(Resolve-EmTroLyAppBaseUrlSpecs -App $AppOrId)
   $paths = Resolve-EmTroLyAppEnvPaths -AppOrId $AppOrId
@@ -2999,8 +3012,8 @@ function Get-EmTroLyAppEnvState {
   }
 
   $usedUpper = @{}
-  $builtKeys = Build-EmTroLyAppSlotList -Specs $keySpecs -MetaNames $parsed.SlotMeta -ParsedValues $parsed.Values -UsedUpper $usedUpper
-  $builtUrls = Build-EmTroLyAppSlotList -Specs $urlSpecs -MetaNames $parsed.UrlSlotMeta -ParsedValues $parsed.Values -UsedUpper $usedUpper
+  $builtKeys = Build-EmTroLyAppSlotList -Specs $keySpecs -MetaNames $parsed.SlotMeta -ParsedValues $parsed.Values -UsedUpper $usedUpper -UseSpecNames:$pinCatalogSlotNames
+  $builtUrls = Build-EmTroLyAppSlotList -Specs $urlSpecs -MetaNames $parsed.UrlSlotMeta -ParsedValues $parsed.Values -UsedUpper $usedUpper -UseSpecNames:$pinCatalogSlotNames
 
   $otherVars = [ordered]@{}
   $managedUpper = @{}
@@ -3100,6 +3113,16 @@ function Save-EmTroLyAppEnvSlots {
     [array]$UrlSlots = $null,
     [string[]]$PreviousUrlSlotNames = @()
   )
+  $appId = if ($AppOrId -is [string]) {
+    $AppOrId.Trim()
+  } elseif ($AppOrId -and $AppOrId.PSObject.Properties['Id']) {
+    ([string]$AppOrId.Id).Trim()
+  } elseif ($AppOrId -and $AppOrId.PSObject.Properties['id']) {
+    ([string]$AppOrId.id).Trim()
+  } else {
+    ''
+  }
+  $pinCatalogSlotNames = ($appId -eq 'social-auto-publisher')
   $keySpecs = @(Resolve-EmTroLyAppApiKeySpecs -App $AppOrId)
   $urlSpecs = @(Resolve-EmTroLyAppBaseUrlSpecs -App $AppOrId)
   $paths = Resolve-EmTroLyAppEnvPaths -AppOrId $AppOrId
@@ -3131,7 +3154,11 @@ function Save-EmTroLyAppEnvSlots {
   foreach ($nn in @($newKeyNames + $newUrlNames)) { $newAllMap[$nn] = $true }
 
   $trackedOld = @{}
-  foreach ($om in @($existingParsed.SlotMeta + $existingParsed.UrlSlotMeta + $PreviousSlotNames + $effectivePrevUrls)) {
+  $trackedSources = @($existingParsed.UrlSlotMeta) + @($PreviousSlotNames) + @($effectivePrevUrls)
+  if (-not $pinCatalogSlotNames) {
+    $trackedSources += @($existingParsed.SlotMeta)
+  }
+  foreach ($om in $trackedSources) {
     if (-not [string]::IsNullOrWhiteSpace($om)) { $trackedOld[$om.Trim()] = $true }
   }
 

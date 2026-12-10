@@ -75,6 +75,10 @@ class StoreEnvTests(unittest.TestCase):
                 if os.name == "posix":
                     self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
 
+                if app["id"] in store_env.PINNED_CATALOG_SLOT_APP_IDS:
+                    # Pinned connector apps use their catalog schema; their migration is covered below.
+                    continue
+
                 # Verify value update AND key rename remove old key/url while preserving unrelated entries
                 env_file.write_text(env_text + "UNRELATED_SECRET=keep-me-forever\n", encoding="utf-8")
                 old_slot0 = saved1["slots"][0]["key_name"]
@@ -119,6 +123,59 @@ class StoreEnvTests(unittest.TestCase):
                 self.assertEqual(reloaded["slots"][1]["key_value"], "")
                 self.assertEqual(reloaded["slots"][2]["key_value"], "third-secret-abc")
                 self.assertEqual(reloaded["url_slots"][2]["key_value"], "")
+
+    def test_social_oauth_form_uses_catalog_names_without_losing_runtime_credentials(self):
+        catalog = json.loads((ROOT / "profiles" / "apps-catalog.json").read_text(encoding="utf-8"))
+        app = next(item for item in catalog["apps"] if item["id"] == "social-auto-publisher")
+        with tempfile.TemporaryDirectory(prefix="emtroly-social-env-") as td:
+            fake_home = Path(td)
+            read_path, write_path = store_env.resolve_app_env_paths(app, home=fake_home)
+            self.assertEqual(read_path, write_path)
+            write_path.parent.mkdir(parents=True, exist_ok=True)
+            write_path.write_text(
+                "# emtroly-slots: META_ACCESS_TOKEN,GOOGLE_OAUTH_REFRESH_TOKEN,TIKTOK_ACCESS_TOKEN,SOCIAL_PUBLISHER_API_KEY_4,SOCIAL_PUBLISHER_API_KEY_5,SOCIAL_PUBLISHER_API_KEY_6\n"
+                "# emtroly-url-slots: META_GRAPH_BASE_URL,GOOGLE_SHEETS_BASE_URL,TIKTOK_API_BASE_URL,SOCIAL_PUBLISHER_BASE_URL_4,SOCIAL_PUBLISHER_BASE_URL_5,SOCIAL_PUBLISHER_BASE_URL_6\n"
+                "META_ACCESS_TOKEN=runtime-page-token\n"
+                "META_PAGE_ID=runtime-page-id\n"
+                "GOOGLE_OAUTH_CLIENT_ID=oauth-client-id\n"
+                "GOOGLE_OAUTH_CLIENT_SECRET=oauth-client-secret\n"
+                "GOOGLE_OAUTH_REFRESH_TOKEN=runtime-google-refresh\n"
+                "GOOGLE_SHEET_ID=runtime-sheet-id\n"
+                "YOUTUBE_CHANNEL_ID=runtime-youtube-id\n"
+                "TIKTOK_ACCESS_TOKEN=runtime-tiktok-token\n"
+                "META_GRAPH_BASE_URL=https://graph.facebook.com\n",
+                encoding="utf-8",
+            )
+
+            state = store_env.read_app_env_state(app, home=fake_home)
+            expected_keys = [item["env_key"] for item in app["api_keys"]]
+            self.assertEqual([slot["key_name"] for slot in state["slots"]], expected_keys)
+            self.assertEqual([slot["label"] for slot in state["slots"]], [item["label"] for item in app["api_keys"]])
+            self.assertEqual(state["slots"][2]["key_value"], "oauth-client-id")
+            self.assertEqual(state["slots"][3]["key_value"], "oauth-client-secret")
+            self.assertEqual(state["other_vars"]["META_ACCESS_TOKEN"], "runtime-page-token")
+            self.assertEqual(state["other_vars"]["GOOGLE_OAUTH_REFRESH_TOKEN"], "runtime-google-refresh")
+
+            saved = store_env.save_app_env_slots(
+                app,
+                state["slots"],
+                previous_slot_names=state["loaded_slot_names"],
+                url_slots=state["url_slots"],
+                previous_url_slot_names=state["loaded_url_slot_names"],
+                home=fake_home,
+            )
+            values = store_env.load_app_env_dict(app, home=fake_home)
+            self.assertEqual(saved["loaded_slot_names"], expected_keys)
+            self.assertEqual(values["META_ACCESS_TOKEN"], "runtime-page-token")
+            self.assertEqual(values["META_PAGE_ID"], "runtime-page-id")
+            self.assertEqual(values["GOOGLE_OAUTH_REFRESH_TOKEN"], "runtime-google-refresh")
+            self.assertEqual(values["GOOGLE_SHEET_ID"], "runtime-sheet-id")
+            self.assertEqual(values["YOUTUBE_CHANNEL_ID"], "runtime-youtube-id")
+            self.assertEqual(values["TIKTOK_ACCESS_TOKEN"], "runtime-tiktok-token")
+            self.assertEqual(values["GOOGLE_OAUTH_CLIENT_ID"], "oauth-client-id")
+            self.assertEqual(values["GOOGLE_OAUTH_CLIENT_SECRET"], "oauth-client-secret")
+            doc = store_env.parse_env_document(read_path.read_text(encoding="utf-8"))
+            self.assertEqual(doc["slot_meta"], expected_keys)
 
     def test_validation_rejects_bad_names_duplicates_and_newlines(self):
         with tempfile.TemporaryDirectory(prefix="emtroly-store-val-") as td:
