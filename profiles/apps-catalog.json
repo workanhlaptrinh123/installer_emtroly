@@ -49,17 +49,27 @@
       "open_view": "store-env",
       "note": "Kết nối một Google Sheet, bật từng kênh trong mỗi dòng và xem trước trước khi đăng. Facebook, YouTube và TikTok có trạng thái riêng.",
       "api_keys": [
-        { "env_key": "META_ACCESS_TOKEN", "label": "Kết nối Fanpage Facebook" },
-        { "env_key": "GOOGLE_OAUTH_REFRESH_TOKEN", "label": "Kết nối Google Sheet và YouTube" },
-        { "env_key": "TIKTOK_ACCESS_TOKEN", "label": "Kết nối TikTok" },
+        { "env_key": "META_ACCESS_TOKEN", "label": "Meta Access Token · tự lấy tên Page từ META_PAGE_ID" },
+        { "env_key": "GOOGLE_OAUTH_REFRESH_TOKEN", "label": "Google OAuth Refresh Token · tự lấy Sheet và kênh YouTube" },
+        { "env_key": "TIKTOK_ACCESS_TOKEN", "label": "TikTok Access Token · tự lấy hồ sơ kênh" },
         { "env_key": "SOCIAL_PUBLISHER_API_KEY_4", "label": "API Key 4 (Dịch vụ mở rộng)" },
         { "env_key": "SOCIAL_PUBLISHER_API_KEY_5", "label": "API Key 5 (Dịch vụ mở rộng)" },
         { "env_key": "SOCIAL_PUBLISHER_API_KEY_6", "label": "API Key 6 (Dịch vụ mở rộng)" }
       ],
+      "connection_fields": [
+        { "env_key": "META_PAGE_ID", "label": "Facebook Page ID", "type": "text", "auto_from": "META_ACCESS_TOKEN" },
+        { "env_key": "META_PAGE_NAME", "label": "Tên Fanpage", "type": "text", "readonly": true, "auto_from": "META_PAGE_ID" },
+        { "env_key": "GOOGLE_OAUTH_CLIENT_ID", "label": "Google OAuth Client ID", "type": "text" },
+        { "env_key": "GOOGLE_OAUTH_CLIENT_SECRET", "label": "Google OAuth Client Secret", "type": "secret" },
+        { "env_key": "GOOGLE_SHEET_ID", "label": "Google Sheet ID", "type": "text", "auto_from": "GOOGLE_SHEET_URL" },
+        { "env_key": "GOOGLE_SHEET_URL", "label": "Google Sheet URL", "type": "url", "auto_from": "GOOGLE_SHEET_ID" },
+        { "env_key": "YOUTUBE_CHANNEL_ID", "label": "YouTube Channel ID", "type": "text", "auto_from": "GOOGLE_OAUTH_REFRESH_TOKEN" },
+        { "env_key": "YOUTUBE_CHANNEL_NAME", "label": "Tên kênh YouTube", "type": "text", "readonly": true, "auto_from": "YOUTUBE_CHANNEL_ID" }
+      ],
       "base_urls": [
-        { "env_key": "META_GRAPH_BASE_URL", "label": "Base URL 1 (Meta Graph API)" },
-        { "env_key": "GOOGLE_SHEETS_BASE_URL", "label": "Base URL 2 (Google Sheets API)" },
-        { "env_key": "TIKTOK_API_BASE_URL", "label": "Base URL 3 (TikTok API)" },
+        { "env_key": "META_GRAPH_BASE_URL", "label": "Meta Graph API · mặc định https://graph.facebook.com" },
+        { "env_key": "GOOGLE_SHEETS_BASE_URL", "label": "Google Sheets API · tự điền theo Google Sheet" },
+        { "env_key": "TIKTOK_API_BASE_URL", "label": "TikTok API · mặc định theo API TikTok" },
         { "env_key": "SOCIAL_PUBLISHER_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
         { "env_key": "SOCIAL_PUBLISHER_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
         { "env_key": "SOCIAL_PUBLISHER_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
