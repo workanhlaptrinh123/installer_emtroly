@@ -1,22 +1,50 @@
-# Đăng Bài Tự Động
+# Đăng Bài Đa Kênh
 
-Ứng dụng đọc lịch nội dung từ Google Sheet, đưa vào hàng đợi SQLite và đăng độc
-lập lên Facebook Fanpage, YouTube và TikTok. Người dùng chỉ cần bật kênh trong
-từng dòng, đặt trạng thái `DUYỆT` và theo dõi kết quả ngay trong Sheet.
+Ứng dụng dùng OAuth để kết nối Facebook Fanpage, Google Sheet, YouTube và
+TikTok. Mỗi nền tảng hoạt động độc lập: chỉ cần điền nhóm key của nền tảng sẽ
+dùng, không bắt buộc điền đủ cả ba nhóm.
 
-## Mẫu Sheet
+## Key cần điền
 
-| Cột | Ý nghĩa |
-|---|---|
-| Tiêu đề | Tiêu đề video/bài đăng |
-| Mô tả | Nội dung mô tả |
-| File video | Đường dẫn hoặc URL file đã được cấp quyền |
-| Ngày đăng / Giờ đăng | Lịch theo múi giờ Asia/Ho_Chi_Minh |
-| Trạng thái | `NHÁP`, `DUYỆT`, `TẠM DỪNG` |
-| Facebook / YouTube / TikTok | `BẬT` hoặc `TẮT` |
-| `<Kênh> trạng thái` | Kết quả riêng của từng kênh |
-| `<Kênh> URL` | Liên kết bài đã đăng |
-| `<Kênh> mã lỗi` | Mã lỗi an toàn để hỗ trợ |
+- **Facebook qua OAuth:** `META_APP_ID`, `META_APP_SECRET`.
+- **Facebook dùng token có sẵn:** `META_ACCESS_TOKEN`, `META_PAGE_ID`; không
+  bắt buộc Meta App ID/Secret để đăng Fanpage.
+- **Google/YouTube:** `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`.
+- **TikTok:** `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`.
 
-Mặc định là xem trước. Ứng dụng không đăng thật nếu chưa kết nối OAuth, chưa
-có quyền kênh hoặc chưa được bật chế độ tự động đăng.
+Sau khi kết nối, wizard chỉ tự cập nhật token và ID của nền tảng tương ứng:
+
+- Facebook: `META_ACCESS_TOKEN`, `META_PAGE_ID`, `META_PAGE_NAME`.
+- Google/YouTube: `GOOGLE_OAUTH_REFRESH_TOKEN`, `GOOGLE_SHEET_ID`, `YOUTUBE_CHANNEL_ID`.
+- TikTok: `TIKTOK_ACCESS_TOKEN`, `TIKTOK_REFRESH_TOKEN`, `TIKTOK_OPEN_ID`.
+
+Các biến Base URL không bắt buộc khi dùng API mặc định.
+
+## Redirect URI cần khai báo
+
+Facebook và TikTok dùng chung một trang HTTPS chuyển tiếp về máy khách:
+
+```text
+https://workanhlaptrinh123.github.io/openclaw-video-factory/oauth-callback.html
+```
+
+Google dùng callback cục bộ:
+
+```text
+http://127.0.0.1:18765/callback
+```
+
+## Quyền cần xin duyệt
+
+- Facebook: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`.
+- Google: Sheets, YouTube readonly và YouTube upload. Không xin `drive.file`;
+  scope `spreadsheets` đủ để đọc và cập nhật Sheet người dùng đã chọn.
+- TikTok: `user.info.basic`, `video.publish`, `video.upload`; ứng dụng TikTok
+  phải được duyệt Content Posting API trước khi đăng công khai.
+
+Wizard tự tạo Google Sheet **Lịch Đăng Bài Đa Kênh - Em Trợ Lý**. Dữ liệu bí
+mật được ghi vào `.env` và `channel-connections.json` trong thư mục ứng dụng,
+với quyền truy cập giới hạn cho tài khoản Windows đang cài.
+
+Không có quy trình nào tự tạo tài khoản hoặc tự đăng nhập thay khách hàng.
+Khách hàng luôn đăng nhập và xác nhận quyền trên trang chính thức của nền tảng.
