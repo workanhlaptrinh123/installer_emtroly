@@ -177,7 +177,14 @@ def ensure_env_placeholder(target: Path) -> Path:
             "YOUTUBE_CHANNEL_ID=\n"
             "TIKTOK_ACCESS_TOKEN=\n"
             "TIKTOK_REFRESH_TOKEN=\n"
-            "TIKTOK_OPEN_ID=\n",
+            "TIKTOK_OPEN_ID=\n"
+            "\n# Worker an toàn: xem trước/tạm dừng cho đến khi chủ tài khoản bật rõ ràng.\n"
+            "DRY_RUN=true\n"
+            "PAUSED=true\n"
+            "POLL_INTERVAL_SECONDS=300\n"
+            "GOOGLE_SHEET_TAB=Lịch đăng\n"
+            "PUBLISH_TIMEZONE=Asia/Ho_Chi_Minh\n"
+            "MEDIA_DIR=media\n",
             encoding="utf-8",
         )
         try:
@@ -202,6 +209,62 @@ def install_channel_connector(target: Path) -> tuple[Path, Path]:
     launcher_target = target / "launch-channel-connector.ps1"
     shutil.copy2(launcher_source, launcher_target)
     return connector_target, launcher_target
+
+
+def install_runtime(target: Path) -> dict[str, Path]:
+    """Install the real worker and its platform process wrappers.
+
+    Keep user state (``.env``, SQLite queue, logs and media) intact on update;
+    only source/runtime files are replaced.
+    """
+    source_module = Path(__file__).resolve().parent.parent
+    source_app = source_module / "app"
+    if not (source_app / "cli.py").is_file():
+        raise RuntimeError("Thiếu runtime app/cli.py của Đăng Bài Tự Động.")
+    target_app = target / "app"
+    if target_app.exists():
+        shutil.rmtree(target_app)
+    shutil.copytree(
+        source_app,
+        target_app,
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+    paths: dict[str, Path] = {"app": target_app}
+    for name in ("manage.sh", "setup_and_start.sh", "manage.ps1", "setup_and_start.ps1"):
+        src = source_module / name
+        if not src.is_file():
+            raise RuntimeError(f"Thiếu tệp runtime {name}.")
+        dst = target / name
+        shutil.copy2(src, dst)
+        paths[name] = dst
+        if name.endswith(".sh"):
+            try:
+                os.chmod(dst, 0o750)
+            except OSError:
+                pass
+    return paths
+
+
+def register_worker(target: Path) -> bool:
+    """Register a dormant-by-default background worker for this user."""
+    try:
+        if os.name == "nt":
+            ps = shutil.which("powershell.exe") or shutil.which("pwsh.exe")
+            script = target / "setup_and_start.ps1"
+            if ps and script.is_file():
+                result = subprocess.run(
+                    [ps, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                    cwd=str(target), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                return result.returncode == 0
+        script = target / "setup_and_start.sh"
+        if script.is_file() and os.name != "nt":
+            result = subprocess.run(["bash", str(script)], cwd=str(target), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)
+            return result.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return False
 
 
 def sync_instance_skills_and_policy(oc_root: Path, target: Path, env_file: Path) -> list[str]:
@@ -370,6 +433,8 @@ def main() -> int:
     print(f"Đang chuẩn bị không gian lưu trữ Đăng Bài Tự Động tại {target}...", flush=True)
     env_file = ensure_env_placeholder(target)
     connector_path, launcher_path = install_channel_connector(target)
+    runtime_paths = install_runtime(target)
+    worker_registered = register_worker(target)
     queue_db = target / "queue.sqlite3"
     init_sqlite_queue(queue_db)
 
@@ -405,6 +470,9 @@ def main() -> int:
                 "env_path": str(env_file),
                 "channel_connector": str(connector_path),
                 "channel_launcher": str(launcher_path),
+                "runtime": {key: str(value) for key, value in runtime_paths.items()},
+                "worker": str(target / "app" / "cli.py"),
+                "worker_registered": worker_registered,
                 "skills": synced_skills,
                 "openclaw_roots": [str(r) for r in roots],
             },

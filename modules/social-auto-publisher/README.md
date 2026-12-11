@@ -62,3 +62,35 @@ với quyền truy cập giới hạn cho tài khoản Windows đang cài.
 
 Không có quy trình nào tự tạo tài khoản hoặc tự đăng nhập thay khách hàng.
 Khách hàng luôn đăng nhập và xác nhận quyền trên trang chính thức của nền tảng.
+
+## Worker đăng bài thật
+
+Bộ cài triển khai runtime ngay trong thư mục ứng dụng, không chỉ tạo queue:
+
+- `app/cli.py` đọc tab `Lịch đăng`, lấy các dòng `Trạng thái = DUYỆT` và kênh
+  `BẬT`, ghi vào SQLite với khóa chống đăng trùng, rồi xử lý từng kênh độc lập.
+- Facebook dùng Graph API (bài chữ, ảnh hoặc video), YouTube dùng resumable
+  upload, TikTok dùng Content Posting API và upload video.
+- Kết quả mỗi kênh được ghi về các cột trạng thái, URL và mã lỗi tương ứng;
+  lỗi một kênh không làm mất kết quả kênh khác.
+- `manage.sh`/`manage.ps1` cung cấp `status`, `check`, `sheet-sync`, `run-once`,
+  `list`, `show`, `retry`, `pause`, `resume`, `dry-run` và `live`.
+
+Mặc định sau khi cài là `DRY_RUN=true` và `PAUSED=true`. Xem trước hàng đợi:
+
+```bash
+./manage.sh sheet-sync --dry-run
+./manage.sh run-once --dry-run
+```
+
+Sau khi kiểm tra nội dung và muốn đăng thật, bật rõ ràng:
+
+```bash
+./manage.sh live
+./manage.sh resume
+```
+
+`setup_and_start.sh` tạo user systemd service trên Linux có systemd; trên Windows,
+`setup_and_start.ps1` đăng ký Scheduled Task **EmTroLy Social Auto Publisher**.
+Worker vẫn tạm dừng cho tới khi chạy `resume`. File media tương đối được tìm
+trong thư mục `media/` của ứng dụng (hoặc dùng đường dẫn tuyệt đối trong Sheet).
