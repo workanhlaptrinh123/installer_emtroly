@@ -7,10 +7,17 @@ description: Operate, configure, install, verify, pause, resume, or repair the s
 
 ## Resolve The Project
 
-Read the project path from:
+The bundled worker is deployed by the installer. Read the project path from:
 
 ```text
 ~/.config/facebook-youtube-auto-publisher/project_path
+```
+
+The installer also writes `social-auto-publisher.runtime.json` in its state
+directory. If the legacy marker is absent, use the `app_root` value there or:
+
+```text
+~/.local/share/installer_emtroly/apps/social-auto-publisher
 ```
 
 If the marker is missing, check:
@@ -20,7 +27,7 @@ If the marker is missing, check:
 ./facebook_youtube_auto_publisher
 ```
 
-Require `manage.sh`, `.env.example`, and `app/cli.py`. Never print or return `.env` contents.
+Require `manage.sh`, `.env`, and `app/cli.py`. Never print or return `.env` contents.
 
 ## Preflight
 
@@ -39,19 +46,22 @@ If installation is requested:
 bash setup_and_start.sh
 ```
 
-The installer creates the venv, verifies API connections, installs this skill, creates the systemd service, and leaves the scheduler paused. If `OPENCLAW_WORKSPACE` is blank, it installs the skill into every standard OpenClaw workspace already present.
+The installer copies the runtime, verifies API connections, installs this skill,
+registers the systemd/Scheduled Task worker, and leaves the scheduler paused.
 
 ## Read The Source Sheet
 
-Use the original five-column schema:
+The wizard creates this approval schema:
 
 | Column | Header | Meaning |
 |---|---|---|
-| A | `Tiêu Đề` | Facebook text first line and YouTube title |
-| B | `Ebook` or `Nội Dung` | Text appended after the title |
-| C | `Hình ảnh Hoặc Video` | Filename in `media/` or absolute VPS path |
-| D | `Status` | `PD` requests Facebook |
-| E | `Youtube status` | `PD` requests YouTube |
+| A | `Tiêu đề` | Facebook text first line and YouTube title |
+| B | `Mô tả` | Caption/description |
+| C | `File video` | Filename in `media/` or absolute path |
+| D–E | `Ngày đăng`, `Giờ đăng` | Optional schedule in `Asia/Ho_Chi_Minh` |
+| F | `Trạng thái` | `DUYỆT` (or legacy `PD`) approves the row |
+| G–I | `Facebook`, `YouTube`, `TikTok` | `BẬT` selects each channel |
+| J–R | Per-channel status, URL and error | Written by the worker |
 
 Use `PD` only for platforms the user wants to publish. Facebook accepts text, image, or video. YouTube requires a supported video.
 
@@ -61,7 +71,7 @@ When the user says to publish the next Sheet item, do not ask for title, caption
 ./manage.sh sheet-sync
 ```
 
-The default import limit is one source row per Sheet sync. The background service also syncs automatically while `DRY_RUN=false` and the scheduler is not paused.
+The background service syncs all due approved rows while `DRY_RUN=false` and the scheduler is not paused.
 
 `run-once` respects `PAUSED=true` and processes the oldest due SQLite job, which may be older than the row just imported. Before a one-shot request, inspect `list` and the job ID returned by `sheet-sync`; preserve FIFO order and never claim that the newly imported row was posted unless its own job status changed. Do not pause immediately before `run-once`. If the scheduler was already paused, resume only after explicit real-post authorization and restore the prior pause state after the requested work.
 
@@ -79,7 +89,7 @@ Treat `DRY_RUN=true` or `PAUSED=true` as a safety stop. Do not edit `.env`, chan
 When real posting is authorized and `.env` is configured:
 
 ```bash
-systemctl restart facebook-youtube-auto-publisher
+systemctl --user restart social-auto-publisher
 ./manage.sh resume
 ```
 
@@ -116,7 +126,7 @@ Do not reset `PROCESSING` automatically. First inspect the platform manually, th
 ./manage.sh status
 ./manage.sh pause
 ./manage.sh resume
-systemctl status facebook-youtube-auto-publisher --no-pager
+systemctl --user status social-auto-publisher --no-pager
 ```
 
 Use `cancel JOB_ID` only for pending or failed work:
@@ -129,11 +139,12 @@ Manual `./manage.sh add` remains available only when the user explicitly wants a
 
 ## OAuth And Inputs
 
-- Set `GOOGLE_SHEETS_SPREADSHEET_ID` and `GOOGLE_SHEETS_WORKSHEET_NAME` in `.env`.
+- Set `GOOGLE_SHEET_ID` and `GOOGLE_SHEET_TAB` (or
+  `GOOGLE_SHEETS_WORKSHEET_NAME`) in `.env`; the wizard fills the first two.
 - Reuse the YouTube OAuth Client and Refresh Token by leaving `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `GOOGLE_OAUTH_REFRESH_TOKEN` blank.
 - Require the Refresh Token scopes `youtube.upload`, `youtube.readonly`, and `spreadsheets`.
 - Store media in `media/` or use an absolute path in Sheet column C.
-- Keep queue data in `data/publish_queue.db` and redacted logs in `logs/publisher.log`.
+- Keep queue data in `queue.sqlite3` and redacted logs in `logs/publisher.log`.
 
 ## Safety
 
