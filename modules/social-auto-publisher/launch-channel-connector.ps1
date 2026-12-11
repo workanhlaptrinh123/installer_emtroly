@@ -1,4 +1,4 @@
-# Mở wizard kết nối kênh cho Đăng Bài Đa Kênh
+﻿# Mở wizard kết nối kênh cho Đăng Bài Đa Kênh
 param(
   [string]$AppRoot = ''
 )
