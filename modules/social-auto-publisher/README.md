@@ -6,10 +6,18 @@ dùng, không bắt buộc điền đủ cả ba nhóm.
 
 ## Key cần điền
 
+Trên Windows, bốn ô dùng để tạo Google Sheet và kết nối Fanpage, YouTube nằm
+ngay trên nút **Lưu và kết nối kênh**. Nút lưu các giá trị đã nhập rồi mở cửa
+sổ để cấp quyền Facebook và Google riêng. Sau khi lưu Sheet, bấm **Mở Google
+Sheet duyệt bài** để mở bảng lịch đăng. Khóa TikTok và các Base URL nằm trong
+mục **Mở rộng**.
+
 - **Facebook qua OAuth:** `META_APP_ID`, `META_APP_SECRET`.
 - **Facebook dùng token có sẵn:** `META_ACCESS_TOKEN`, `META_PAGE_ID`; không
   bắt buộc Meta App ID/Secret để đăng Fanpage.
 - **Google/YouTube:** `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`.
+  Bật **Google Sheets API** và **YouTube Data API v3** trong dự án Google Cloud
+  chứa OAuth client. Sheet ID và URL được lưu tự động, không cần nhập để tạo Sheet.
 - **TikTok:** `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`.
 
 Sáu ô trong Kho ứng dụng luôn dùng đúng tên biến cố định ở trên để nhãn và
@@ -47,7 +55,8 @@ http://127.0.0.1:18765/callback
 - TikTok: `user.info.basic`, `video.publish`, `video.upload`; ứng dụng TikTok
   phải được duyệt Content Posting API trước khi đăng công khai.
 
-Wizard tự tạo Google Sheet **Lịch Đăng Bài Đa Kênh - Em Trợ Lý**. Dữ liệu bí
+Wizard dùng Sheet đã lưu nếu truy cập được, hoặc tạo Google Sheet
+**Lịch Đăng Bài Đa Kênh - Em Trợ Lý**. Dữ liệu bí
 mật được ghi vào `.env` và `channel-connections.json` trong thư mục ứng dụng,
 với quyền truy cập giới hạn cho tài khoản Windows đang cài.
 

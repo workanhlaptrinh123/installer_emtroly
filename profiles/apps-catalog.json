@@ -49,12 +49,12 @@
       "open_view": "store-env",
       "note": "Kết nối một Google Sheet, bật từng kênh trong mỗi dòng và xem trước trước khi đăng. Facebook, YouTube và TikTok có trạng thái riêng.",
       "api_keys": [
-        { "env_key": "META_APP_ID", "label": "[Facebook] Meta App ID — bắt buộc nếu dùng Facebook" },
-        { "env_key": "META_APP_SECRET", "label": "[Facebook] Meta App Secret — bắt buộc nếu dùng Facebook" },
-        { "env_key": "GOOGLE_OAUTH_CLIENT_ID", "label": "[Google/YouTube] OAuth Client ID — bắt buộc nếu dùng Sheet/YouTube" },
-        { "env_key": "GOOGLE_OAUTH_CLIENT_SECRET", "label": "[Google/YouTube] OAuth Client Secret — bắt buộc nếu dùng Sheet/YouTube" },
-        { "env_key": "TIKTOK_CLIENT_KEY", "label": "[TikTok] Client Key — bắt buộc nếu dùng TikTok" },
-        { "env_key": "TIKTOK_CLIENT_SECRET", "label": "[TikTok] Client Secret — bắt buộc nếu dùng TikTok" }
+        { "env_key": "META_APP_ID", "label": "Meta App ID · Kết nối Fanpage bằng Facebook" },
+        { "env_key": "META_APP_SECRET", "label": "Meta App Secret · Kết nối Fanpage bằng Facebook" },
+        { "env_key": "GOOGLE_OAUTH_CLIENT_ID", "label": "Google OAuth Client ID · Tạo Google Sheet và kết nối YouTube" },
+        { "env_key": "GOOGLE_OAUTH_CLIENT_SECRET", "label": "Google OAuth Client Secret · Tạo Google Sheet và kết nối YouTube" },
+        { "env_key": "TIKTOK_CLIENT_KEY", "label": "TikTok Client Key · Chỉ khi dùng TikTok" },
+        { "env_key": "TIKTOK_CLIENT_SECRET", "label": "TikTok Client Secret · Chỉ khi dùng TikTok" }
       ],
       "connection_fields": [
         { "env_key": "META_PAGE_ID", "label": "Facebook Page ID", "type": "text", "auto_from": "META_ACCESS_TOKEN" },
@@ -68,7 +68,7 @@
       ],
       "base_urls": [
         { "env_key": "META_GRAPH_BASE_URL", "label": "Meta Graph API · mặc định https://graph.facebook.com" },
-        { "env_key": "GOOGLE_SHEETS_BASE_URL", "label": "Google Sheets API · tự điền theo Google Sheet" },
+        { "env_key": "GOOGLE_SHEETS_BASE_URL", "label": "Google Sheets API · tùy chọn, có thể để trống" },
         { "env_key": "TIKTOK_API_BASE_URL", "label": "TikTok API · mặc định theo API TikTok" },
         { "env_key": "SOCIAL_PUBLISHER_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
         { "env_key": "SOCIAL_PUBLISHER_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },

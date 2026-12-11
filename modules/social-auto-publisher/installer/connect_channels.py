@@ -939,8 +939,10 @@ class ConnectWizard:
             names = [str(page.get("name") or "") for page in facebook["pages"] if isinstance(page, dict)]
             status_text["facebook"] = "Đã kết nối · " + ", ".join(name for name in names if name)
         google = channels.get("google") if isinstance(channels.get("google"), dict) else {}
-        if google.get("sheet") or google.get("channels"):
+        if google.get("sheet") and google.get("channels"):
             status_text["google"] = "Đã kết nối · Google Sheet & YouTube"
+        elif google.get("sheet"):
+            status_text["google"] = "Đã kết nối Sheet · chưa lưu kênh YouTube"
         tiktok = channels.get("tiktok") if isinstance(channels.get("tiktok"), dict) else {}
         if tiktok.get("access_token"):
             creator = tiktok.get("creator") if isinstance(tiktok.get("creator"), dict) else {}
