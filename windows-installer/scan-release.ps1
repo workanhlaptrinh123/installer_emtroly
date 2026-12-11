@@ -1,4 +1,4 @@
-﻿param(
+param(
   [Parameter(Mandatory = $true)]
   [string]$FilePath
 )
@@ -11,7 +11,19 @@ if (-not $status.AntivirusEnabled -or -not $status.AMServiceEnabled -or -not $st
   throw 'Microsoft Defender Antivirus is unavailable; refusing to publish an unscanned installer.'
 }
 
-Update-MpSignature -ErrorAction Stop
+$signatureUpdated = $false
+for ($attempt = 1; $attempt -le 3; $attempt++) {
+  try {
+    Update-MpSignature -ErrorAction Stop
+    $signatureUpdated = $true
+    break
+  } catch {
+    if ($attempt -eq 3) { throw }
+    Write-Warning "Defender signature refresh attempt $attempt failed; retrying before scan. $($_.Exception.Message)"
+    Start-Sleep -Seconds 20
+  }
+}
+if (-not $signatureUpdated) { throw 'Microsoft Defender signatures could not be refreshed.' }
 $preferences = Get-MpPreference -ErrorAction Stop
 if ($preferences.DisableArchiveScanning -or $preferences.DisableScriptScanning -or $preferences.DisableIOAVProtection) {
   throw 'Required Defender scanning features are disabled.'
