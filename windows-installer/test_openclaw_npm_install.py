@@ -483,6 +483,18 @@ sys.exit(99)
             str(p) for p in ROOT.rglob("*.ps1") if ".git" not in p.parts
         )
         self.assertGreater(len(ps_files), 15)
+        missing_bom = [
+            path
+            for path in ps_files
+            if any(byte >= 0x80 for byte in Path(path).read_bytes())
+            and not Path(path).read_bytes().startswith(b"\xef\xbb\xbf")
+        ]
+        self.assertEqual(
+            missing_bom,
+            [],
+            "Windows PowerShell 5.1 requires UTF-8 BOM for scripts containing non-ASCII text: "
+            + ", ".join(missing_bom),
+        )
         file_list_json = json.dumps(ps_files)
         ps = textwrap.dedent(
             f"""
