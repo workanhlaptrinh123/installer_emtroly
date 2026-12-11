@@ -42,6 +42,22 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+
+def _configure_utf8_stdio() -> None:
+    """Keep the Windows CLI usable when the active console is cp1252/oem."""
+    for stream_name in ("stdout", "stderr"):
+        stream = getattr(sys, stream_name, None)
+        if stream is None or not hasattr(stream, "reconfigure"):
+            continue
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            # Some embedded hosts expose a read-only or already-closed stream.
+            pass
+
+
+_configure_utf8_stdio()
+
 ROOT = Path(__file__).resolve().parent
 OPENCLAW_DIR = ROOT.parent
 WORK_DIR = Path(os.environ.get("VIDEO_FACTORY_WORK_DIR", "") or ROOT).resolve()
@@ -1946,6 +1962,10 @@ def hyperframes_bin() -> list:
 def _hyperframes_env(ffmpeg_bin: str, hf_cmd: list | None = None) -> dict:
     """Build isolated, toolchain-complete environment for HyperFrames CLI on fresh machines."""
     env = dict(os.environ, DO_NOT_TRACK="1", HYPERFRAMES_TELEMETRY_DISABLED="1")
+    # Keep HyperFrames' lock/cache files beside the selected work directory.
+    # The default user cache can be read-only on managed Windows installs.
+    default_cache = Path(tempfile.gettempdir()) / "EmTroLy" / "hyperframes-cache"
+    env.setdefault("HYPERFRAMES_CACHE_DIR", str(default_cache))
     extra_paths: list[str] = []
     if ffmpeg_bin and Path(ffmpeg_bin).parent.is_dir():
         extra_paths.append(str(Path(ffmpeg_bin).parent))
