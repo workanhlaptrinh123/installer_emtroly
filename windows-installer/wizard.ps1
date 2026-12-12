@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
   [Parameter(Mandatory=$true)][string]$PayloadRoot,
   [switch]$CodexMode,
@@ -4239,12 +4239,16 @@ function Start-StoreVideoInstall {
     $quote = { param([string]$v) '"' + $v.Replace('"', '\"') + '"' }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
 
-    if ($appId -in @('mc-video', 'openmontage-video')) {
-      $relPs1 = if ($appId -eq 'mc-video') { 'modules\mc-video\installer\install-mc-video.ps1' } else { 'modules\openmontage-video\installer\install-openmontage-video.ps1' }
+    if ($appId -in @('mc-video', 'openmontage-video', 'blender-video')) {
+      $relPs1 = switch ($appId) {
+        'mc-video' { 'modules\mc-video\installer\install-mc-video.ps1' }
+        'openmontage-video' { 'modules\openmontage-video\installer\install-openmontage-video.ps1' }
+        'blender-video' { 'modules\blender-video\installer\install-blender-video.ps1' }
+      }
       $scriptPs1 = Join-Path $PayloadRoot $relPs1
       if (-not (Test-Path -LiteralPath $scriptPs1 -PathType Leaf)) { throw "Không tìm thấy bộ cài $appTitle ($relPs1)." }
       $psi.FileName = (Join-Path $PSHOME 'powershell.exe')
-      $psArgs = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (& $quote $scriptPs1) + ' -NoOpen -TelegramConfig ' + (& $quote $cfgPath)
+      $psArgs = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (& $quote $scriptPs1) + ' -TelegramConfig ' + (& $quote $cfgPath) + ' -TelegramMode ' + (& $quote $cfg.mode) + ' -BotToken ' + (& $quote $cfg.bot_token) + ' -OwnerIds ' + (& $quote $cfg.owner_ids) + ' -GroupIds ' + (& $quote $cfg.group_ids)
       if ($script:storeConfigForceUpdate) {
         $psArgs += ' -Update'
       } elseif ($script:storeConfigApp -and $script:storeConfigApp.Installed) {
@@ -4299,7 +4303,7 @@ function Start-StoreVideoInstall {
       $script:storeInstallTimer.Add_Tick({ Read-StoreVideoInstallOutput })
     }
     $storeAppConfigProgressBar.Visibility = [System.Windows.Visibility]::Visible
-    $storeAppConfigProgressBar.IsIndeterminate = ($appId -in @('mc-video', 'openmontage-video'))
+    $storeAppConfigProgressBar.IsIndeterminate = ($appId -in @('mc-video', 'openmontage-video', 'blender-video'))
     $storeAppConfigProgressBar.Value = 5
     $storeAppConfigStatusText.Foreground = New-Brush '#2563EB'
     $storeAppConfigStatusText.Text = "Đang khởi động cài đặt / cấu hình $appTitle..."
