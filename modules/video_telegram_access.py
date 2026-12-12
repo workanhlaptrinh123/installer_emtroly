@@ -74,6 +74,17 @@ VIDEO_APP_ALIASES: dict[str, str] = {
     "phongbanai-video": "mc-video",
 }
 
+VIDEO_APP_SPECS["blender-video"] = {
+    "account_id": "trolyblendervideo",
+    "agent_id": "blender-video-creator",
+    "agent_name": "Trợ Lý Blender Video",
+    "token_filename": "telegram-blender-video.token",
+    "workspace_subdir": "workspace-blender-video",
+    "config_rel_path": "blender-video/telegram.json",
+    "backup_tag": "blender-video",
+    "plugin_id": "blender-video",
+}
+
 DEDICATED_VIDEO_ACCOUNTS: frozenset[str] = frozenset(
     str(spec["account_id"]) for spec in VIDEO_APP_SPECS.values() if spec.get("account_id")
 )
@@ -97,6 +108,8 @@ DEFAULT_TELEGRAM_MENU_COMMANDS = [
     {"command": "vdh", "description": "Viết tắt nhanh Video Đồ Họa Studio"},
     {"command": "videongan", "description": "Video Ngắn AI (Reels / TikTok nhân vật AI)"},
     {"command": "vdn", "description": "Viết tắt nhanh Video Ngắn AI"},
+    {"command": "blendervideo", "description": "Dựng video Blender 10 giây"},
+    {"command": "vdblender", "description": "Viết tắt nhanh Blender Video"},
     {"command": "dangbai", "description": "Đăng Bài Đa Kênh (Sheet -> FB/YT/TikTok)"},
     {"command": "ungdung", "description": "Bảng tên viết tắt tất cả ứng dụng"},
     {"command": "zaloqr", "description": "Tạo mã QR đăng nhập Zalo"},
