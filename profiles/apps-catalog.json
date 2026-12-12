@@ -1,12 +1,30 @@
 {
   "schema_version": 1,
   "categories": [
-    { "id": "all", "label": "Tất cả" },
-    { "id": "skills", "label": "Kho Skill" },
-    { "id": "core", "label": "Lập trình AI" },
-    { "id": "automation", "label": "Tự động hóa" },
-    { "id": "media", "label": "Video & Nội dung" },
-    { "id": "installed", "label": "Đã cài" }
+    {
+      "id": "all",
+      "label": "Tất cả"
+    },
+    {
+      "id": "skills",
+      "label": "Kho Skill"
+    },
+    {
+      "id": "core",
+      "label": "Lập trình AI"
+    },
+    {
+      "id": "automation",
+      "label": "Tự động hóa"
+    },
+    {
+      "id": "media",
+      "label": "Video & Nội dung"
+    },
+    {
+      "id": "installed",
+      "label": "Đã cài"
+    }
   ],
   "combos": [
     {
@@ -16,7 +34,11 @@
       "description": "Cài gộp Codex CLI + Antigravity IDE + Codex Extension tự động trong 1 lần bấm (không cần Telegram)",
       "button_label": "Cài trọn gói (3 trong 1)",
       "action_type": "modular",
-      "components": ["codex-cli", "antigravity-ide", "codex-extension"]
+      "components": [
+        "codex-cli",
+        "antigravity-ide",
+        "codex-extension"
+      ]
     },
     {
       "id": "combo-skills-all",
@@ -49,30 +71,106 @@
       "open_view": "store-env",
       "note": "Kết nối một Google Sheet, bật từng kênh trong mỗi dòng và xem trước trước khi đăng. Facebook, YouTube và TikTok có trạng thái riêng.",
       "api_keys": [
-        { "env_key": "META_APP_ID", "label": "Meta App ID · Kết nối Fanpage bằng Facebook" },
-        { "env_key": "META_APP_SECRET", "label": "Meta App Secret · Kết nối Fanpage bằng Facebook" },
-        { "env_key": "GOOGLE_OAUTH_CLIENT_ID", "label": "Google OAuth Client ID · Tạo Google Sheet và kết nối YouTube" },
-        { "env_key": "GOOGLE_OAUTH_CLIENT_SECRET", "label": "Google OAuth Client Secret · Tạo Google Sheet và kết nối YouTube" },
-        { "env_key": "TIKTOK_CLIENT_KEY", "label": "TikTok Client Key · Chỉ khi dùng TikTok" },
-        { "env_key": "TIKTOK_CLIENT_SECRET", "label": "TikTok Client Secret · Chỉ khi dùng TikTok" }
+        {
+          "env_key": "META_APP_ID",
+          "label": "Meta App ID · Kết nối Fanpage bằng Facebook"
+        },
+        {
+          "env_key": "META_APP_SECRET",
+          "label": "Meta App Secret · Kết nối Fanpage bằng Facebook"
+        },
+        {
+          "env_key": "GOOGLE_OAUTH_CLIENT_ID",
+          "label": "Google OAuth Client ID · Tạo Google Sheet và kết nối YouTube"
+        },
+        {
+          "env_key": "GOOGLE_OAUTH_CLIENT_SECRET",
+          "label": "Google OAuth Client Secret · Tạo Google Sheet và kết nối YouTube"
+        },
+        {
+          "env_key": "TIKTOK_CLIENT_KEY",
+          "label": "TikTok Client Key · Chỉ khi dùng TikTok"
+        },
+        {
+          "env_key": "TIKTOK_CLIENT_SECRET",
+          "label": "TikTok Client Secret · Chỉ khi dùng TikTok"
+        }
       ],
       "connection_fields": [
-        { "env_key": "META_PAGE_ID", "label": "Facebook Page ID", "type": "text", "auto_from": "META_ACCESS_TOKEN" },
-        { "env_key": "META_PAGE_NAME", "label": "Tên Fanpage", "type": "text", "readonly": true, "auto_from": "META_PAGE_ID" },
-        { "env_key": "GOOGLE_OAUTH_CLIENT_ID", "label": "Google OAuth Client ID", "type": "text" },
-        { "env_key": "GOOGLE_OAUTH_CLIENT_SECRET", "label": "Google OAuth Client Secret", "type": "secret" },
-        { "env_key": "GOOGLE_SHEET_ID", "label": "Google Sheet ID", "type": "text", "auto_from": "GOOGLE_SHEET_URL" },
-        { "env_key": "GOOGLE_SHEET_URL", "label": "Google Sheet URL", "type": "url", "auto_from": "GOOGLE_SHEET_ID" },
-        { "env_key": "YOUTUBE_CHANNEL_ID", "label": "YouTube Channel ID", "type": "text", "auto_from": "GOOGLE_OAUTH_REFRESH_TOKEN" },
-        { "env_key": "YOUTUBE_CHANNEL_NAME", "label": "Tên kênh YouTube", "type": "text", "readonly": true, "auto_from": "YOUTUBE_CHANNEL_ID" }
+        {
+          "env_key": "META_PAGE_ID",
+          "label": "Facebook Page ID",
+          "type": "text",
+          "auto_from": "META_ACCESS_TOKEN"
+        },
+        {
+          "env_key": "META_PAGE_NAME",
+          "label": "Tên Fanpage",
+          "type": "text",
+          "readonly": true,
+          "auto_from": "META_PAGE_ID"
+        },
+        {
+          "env_key": "GOOGLE_OAUTH_CLIENT_ID",
+          "label": "Google OAuth Client ID",
+          "type": "text"
+        },
+        {
+          "env_key": "GOOGLE_OAUTH_CLIENT_SECRET",
+          "label": "Google OAuth Client Secret",
+          "type": "secret"
+        },
+        {
+          "env_key": "GOOGLE_SHEET_ID",
+          "label": "Google Sheet ID",
+          "type": "text",
+          "auto_from": "GOOGLE_SHEET_URL"
+        },
+        {
+          "env_key": "GOOGLE_SHEET_URL",
+          "label": "Google Sheet URL",
+          "type": "url",
+          "auto_from": "GOOGLE_SHEET_ID"
+        },
+        {
+          "env_key": "YOUTUBE_CHANNEL_ID",
+          "label": "YouTube Channel ID",
+          "type": "text",
+          "auto_from": "GOOGLE_OAUTH_REFRESH_TOKEN"
+        },
+        {
+          "env_key": "YOUTUBE_CHANNEL_NAME",
+          "label": "Tên kênh YouTube",
+          "type": "text",
+          "readonly": true,
+          "auto_from": "YOUTUBE_CHANNEL_ID"
+        }
       ],
       "base_urls": [
-        { "env_key": "META_GRAPH_BASE_URL", "label": "Meta Graph API · mặc định https://graph.facebook.com" },
-        { "env_key": "GOOGLE_SHEETS_BASE_URL", "label": "Google Sheets API · tùy chọn, có thể để trống" },
-        { "env_key": "TIKTOK_API_BASE_URL", "label": "TikTok API · mặc định theo API TikTok" },
-        { "env_key": "SOCIAL_PUBLISHER_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
-        { "env_key": "SOCIAL_PUBLISHER_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
-        { "env_key": "SOCIAL_PUBLISHER_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
+        {
+          "env_key": "META_GRAPH_BASE_URL",
+          "label": "Meta Graph API · mặc định https://graph.facebook.com"
+        },
+        {
+          "env_key": "GOOGLE_SHEETS_BASE_URL",
+          "label": "Google Sheets API · tùy chọn, có thể để trống"
+        },
+        {
+          "env_key": "TIKTOK_API_BASE_URL",
+          "label": "TikTok API · mặc định theo API TikTok"
+        },
+        {
+          "env_key": "SOCIAL_PUBLISHER_BASE_URL_4",
+          "label": "Base URL 4 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "SOCIAL_PUBLISHER_BASE_URL_5",
+          "label": "Base URL 5 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "SOCIAL_PUBLISHER_BASE_URL_6",
+          "label": "Base URL 6 (Dịch vụ mở rộng)"
+        }
       ]
     },
     {
@@ -85,23 +183,61 @@
       "icon_fg": "#2563EB",
       "icon_path": "M 5,7 L 10,11 L 5,15 M 11,15 L 17,15",
       "action_type": "modular",
-      "components": ["codex-cli"],
+      "components": [
+        "codex-cli"
+      ],
       "open_view": "codex",
       "api_keys": [
-        { "env_key": "OPENAI_API_KEY", "label": "API Key 1 (OpenAI / Codex ngoài)" },
-        { "env_key": "EXTERNAL_API_KEY_2", "label": "API Key 2 (Ứng dụng ngoài)" },
-        { "env_key": "EXTERNAL_API_KEY_3", "label": "API Key 3 (Dự phòng / Mở rộng)" },
-        { "env_key": "EXTERNAL_API_KEY_4", "label": "API Key 4 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_API_KEY_5", "label": "API Key 5 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_API_KEY_6", "label": "API Key 6 (Dịch vụ mở rộng)" }
+        {
+          "env_key": "OPENAI_API_KEY",
+          "label": "API Key 1 (OpenAI / Codex ngoài)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_2",
+          "label": "API Key 2 (Ứng dụng ngoài)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_3",
+          "label": "API Key 3 (Dự phòng / Mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_4",
+          "label": "API Key 4 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_5",
+          "label": "API Key 5 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_6",
+          "label": "API Key 6 (Dịch vụ mở rộng)"
+        }
       ],
       "base_urls": [
-        { "env_key": "OPENAI_BASE_URL", "label": "Base URL 1 (OpenAI / Codex ngoài)" },
-        { "env_key": "EXTERNAL_BASE_URL_2", "label": "Base URL 2 (Ứng dụng ngoài)" },
-        { "env_key": "EXTERNAL_BASE_URL_3", "label": "Base URL 3 (Dự phòng / Mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
+        {
+          "env_key": "OPENAI_BASE_URL",
+          "label": "Base URL 1 (OpenAI / Codex ngoài)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_2",
+          "label": "Base URL 2 (Ứng dụng ngoài)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_3",
+          "label": "Base URL 3 (Dự phòng / Mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_4",
+          "label": "Base URL 4 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_5",
+          "label": "Base URL 5 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_6",
+          "label": "Base URL 6 (Dịch vụ mở rộng)"
+        }
       ]
     },
     {
@@ -114,23 +250,62 @@
       "icon_fg": "#4F46E5",
       "icon_path": "M 12,3 L 14.5,9.5 L 21,12 L 14.5,14.5 L 12,21 L 9.5,14.5 L 3,12 L 9.5,9.5 Z",
       "action_type": "modular",
-      "components": ["antigravity-ide", "codex-extension"],
+      "components": [
+        "antigravity-ide",
+        "codex-extension"
+      ],
       "launch_shortcut": "Antigravity IDE.lnk",
       "api_keys": [
-        { "env_key": "GEMINI_API_KEY", "label": "API Key 1 (Gemini / Google AI)" },
-        { "env_key": "OPENAI_API_KEY", "label": "API Key 2 (OpenAI / Codex)" },
-        { "env_key": "EXTERNAL_API_KEY_3", "label": "API Key 3 (Dịch vụ ngoài)" },
-        { "env_key": "EXTERNAL_API_KEY_4", "label": "API Key 4 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_API_KEY_5", "label": "API Key 5 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_API_KEY_6", "label": "API Key 6 (Dịch vụ mở rộng)" }
+        {
+          "env_key": "GEMINI_API_KEY",
+          "label": "API Key 1 (Gemini / Google AI)"
+        },
+        {
+          "env_key": "OPENAI_API_KEY",
+          "label": "API Key 2 (OpenAI / Codex)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_3",
+          "label": "API Key 3 (Dịch vụ ngoài)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_4",
+          "label": "API Key 4 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_5",
+          "label": "API Key 5 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_6",
+          "label": "API Key 6 (Dịch vụ mở rộng)"
+        }
       ],
       "base_urls": [
-        { "env_key": "GEMINI_BASE_URL", "label": "Base URL 1 (Gemini / Google AI)" },
-        { "env_key": "OPENAI_BASE_URL", "label": "Base URL 2 (OpenAI / Codex)" },
-        { "env_key": "EXTERNAL_BASE_URL_3", "label": "Base URL 3 (Dịch vụ ngoài)" },
-        { "env_key": "EXTERNAL_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
+        {
+          "env_key": "GEMINI_BASE_URL",
+          "label": "Base URL 1 (Gemini / Google AI)"
+        },
+        {
+          "env_key": "OPENAI_BASE_URL",
+          "label": "Base URL 2 (OpenAI / Codex)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_3",
+          "label": "Base URL 3 (Dịch vụ ngoài)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_4",
+          "label": "Base URL 4 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_5",
+          "label": "Base URL 5 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_6",
+          "label": "Base URL 6 (Dịch vụ mở rộng)"
+        }
       ]
     },
     {
@@ -144,20 +319,56 @@
       "icon_path": "M 4,6 L 20,6 L 20,16 L 9,16 L 4,20 Z",
       "action_type": "zalo-plugin",
       "api_keys": [
-        { "env_key": "ZALO_WEBHOOK_API_KEY", "label": "API Key 1 (Webhook / Zalo ngoài)" },
-        { "env_key": "CRM_API_KEY", "label": "API Key 2 (CRM / Sheet ngoài)" },
-        { "env_key": "EXTERNAL_API_KEY_3", "label": "API Key 3 (Tích hợp mở rộng)" },
-        { "env_key": "EXTERNAL_API_KEY_4", "label": "API Key 4 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_API_KEY_5", "label": "API Key 5 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_API_KEY_6", "label": "API Key 6 (Dịch vụ mở rộng)" }
+        {
+          "env_key": "ZALO_WEBHOOK_API_KEY",
+          "label": "API Key 1 (Webhook / Zalo ngoài)"
+        },
+        {
+          "env_key": "CRM_API_KEY",
+          "label": "API Key 2 (CRM / Sheet ngoài)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_3",
+          "label": "API Key 3 (Tích hợp mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_4",
+          "label": "API Key 4 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_5",
+          "label": "API Key 5 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_6",
+          "label": "API Key 6 (Dịch vụ mở rộng)"
+        }
       ],
       "base_urls": [
-        { "env_key": "ZALO_WEBHOOK_BASE_URL", "label": "Base URL 1 (Webhook / Zalo ngoài)" },
-        { "env_key": "CRM_BASE_URL", "label": "Base URL 2 (CRM / Sheet ngoài)" },
-        { "env_key": "EXTERNAL_BASE_URL_3", "label": "Base URL 3 (Tích hợp mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
+        {
+          "env_key": "ZALO_WEBHOOK_BASE_URL",
+          "label": "Base URL 1 (Webhook / Zalo ngoài)"
+        },
+        {
+          "env_key": "CRM_BASE_URL",
+          "label": "Base URL 2 (CRM / Sheet ngoài)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_3",
+          "label": "Base URL 3 (Tích hợp mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_4",
+          "label": "Base URL 4 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_5",
+          "label": "Base URL 5 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_6",
+          "label": "Base URL 6 (Dịch vụ mở rộng)"
+        }
       ]
     },
     {
@@ -175,20 +386,56 @@
       "launch_url": "http://127.0.0.1:5678",
       "note": "Để kích hoạt cài đặt thật cho n8n, chỉ cần thêm script cài vào modules/ và đổi action_type thành \"script\" trong profiles/apps-catalog.json.",
       "api_keys": [
-        { "env_key": "N8N_API_KEY", "label": "API Key 1 (n8n REST API Key)" },
-        { "env_key": "WEBHOOK_API_KEY", "label": "API Key 2 (Webhook / Auth Token)" },
-        { "env_key": "EXTERNAL_API_KEY_3", "label": "API Key 3 (Dịch vụ ngoài)" },
-        { "env_key": "EXTERNAL_API_KEY_4", "label": "API Key 4 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_API_KEY_5", "label": "API Key 5 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_API_KEY_6", "label": "API Key 6 (Dịch vụ mở rộng)" }
+        {
+          "env_key": "N8N_API_KEY",
+          "label": "API Key 1 (n8n REST API Key)"
+        },
+        {
+          "env_key": "WEBHOOK_API_KEY",
+          "label": "API Key 2 (Webhook / Auth Token)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_3",
+          "label": "API Key 3 (Dịch vụ ngoài)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_4",
+          "label": "API Key 4 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_5",
+          "label": "API Key 5 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_6",
+          "label": "API Key 6 (Dịch vụ mở rộng)"
+        }
       ],
       "base_urls": [
-        { "env_key": "N8N_BASE_URL", "label": "Base URL 1 (n8n Server / API URL)" },
-        { "env_key": "WEBHOOK_BASE_URL", "label": "Base URL 2 (Webhook Base URL)" },
-        { "env_key": "EXTERNAL_BASE_URL_3", "label": "Base URL 3 (Dịch vụ ngoài)" },
-        { "env_key": "EXTERNAL_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
+        {
+          "env_key": "N8N_BASE_URL",
+          "label": "Base URL 1 (n8n Server / API URL)"
+        },
+        {
+          "env_key": "WEBHOOK_BASE_URL",
+          "label": "Base URL 2 (Webhook Base URL)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_3",
+          "label": "Base URL 3 (Dịch vụ ngoài)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_4",
+          "label": "Base URL 4 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_5",
+          "label": "Base URL 5 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_6",
+          "label": "Base URL 6 (Dịch vụ mở rộng)"
+        }
       ]
     },
     {
@@ -206,20 +453,56 @@
       "unix_detect_path": "~/.openclaw-member-emtroly/video-factory/make_reel.py",
       "note": "Ưu tiên #1 video tự quay gửi vào Telegram (tự chia cảnh nối tiếp, chỉnh màu sắc nét Studio Pro, giữ giọng thật lọc ồn -16 LUFS hoặc lồng tiếng Piper Quang Huy), hoặc tự sinh đa cảnh nhân vật AI đồng nhất.",
       "api_keys": [
-        { "env_key": "PEXELS_API_KEY", "label": "API Key 1 (Pexels Video/Ảnh)" },
-        { "env_key": "PIXABAY_API_KEY", "label": "API Key 2 (Pixabay Media)" },
-        { "env_key": "ELEVENLABS_API_KEY", "label": "API Key 3 (ElevenLabs / TTS ngoài)" },
-        { "env_key": "EXTERNAL_API_KEY_4", "label": "API Key 4 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_API_KEY_5", "label": "API Key 5 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_API_KEY_6", "label": "API Key 6 (Dịch vụ mở rộng)" }
+        {
+          "env_key": "PEXELS_API_KEY",
+          "label": "API Key 1 (Pexels Video/Ảnh)"
+        },
+        {
+          "env_key": "PIXABAY_API_KEY",
+          "label": "API Key 2 (Pixabay Media)"
+        },
+        {
+          "env_key": "ELEVENLABS_API_KEY",
+          "label": "API Key 3 (ElevenLabs / TTS ngoài)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_4",
+          "label": "API Key 4 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_5",
+          "label": "API Key 5 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_6",
+          "label": "API Key 6 (Dịch vụ mở rộng)"
+        }
       ],
       "base_urls": [
-        { "env_key": "OPENAI_BASE_URL", "label": "Base URL 1 (AI / Image / LLM Endpoint)" },
-        { "env_key": "ELEVENLABS_BASE_URL", "label": "Base URL 2 (TTS / Voice API URL)" },
-        { "env_key": "EXTERNAL_BASE_URL_3", "label": "Base URL 3 (Dịch vụ media ngoài)" },
-        { "env_key": "EXTERNAL_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
+        {
+          "env_key": "OPENAI_BASE_URL",
+          "label": "Base URL 1 (AI / Image / LLM Endpoint)"
+        },
+        {
+          "env_key": "ELEVENLABS_BASE_URL",
+          "label": "Base URL 2 (TTS / Voice API URL)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_3",
+          "label": "Base URL 3 (Dịch vụ media ngoài)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_4",
+          "label": "Base URL 4 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_5",
+          "label": "Base URL 5 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_6",
+          "label": "Base URL 6 (Dịch vụ mở rộng)"
+        }
       ]
     },
     {
@@ -239,23 +522,78 @@
       "unix_detect_path": "~/.local/share/installer_emtroly/apps/mc-video/ditto-ready.json",
       "note": "Tự động cài trọn gói cả bộ máy khẩu hình Ditto (ditto-env, inference.py & checkpoints). Ưu tiên #1 video tự quay gửi qua Telegram (lọc ồn Studio -16 LUFS, cắt khoảng lặng, thẻ đồ họa kính mờ, nhạc nền Auto-Ducking & phụ đề Karaoke), hoặc dựng MC ảo nhép môi đồng bộ lời nói với giọng Piper Quang Huy.",
       "api_keys": [
-        { "env_key": "PBAI_CODEX_API_KEY", "label": "API Key 1 (Codex / tạo lời thoại và ảnh)" },
-        { "env_key": "HEYGEN_API_KEY", "label": "API Key 2 (HeyGen Avatar tùy chọn)" },
-        { "env_key": "PEXELS_API_KEY", "label": "API Key 3 (Pexels Video tùy chọn)" },
-        { "env_key": "EXTERNAL_API_KEY_4", "label": "API Key 4 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_API_KEY_5", "label": "API Key 5 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_API_KEY_6", "label": "API Key 6 (Dịch vụ mở rộng)" }
+        {
+          "env_key": "PBAI_CODEX_API_KEY",
+          "label": "API Key 1 (Codex / tạo lời thoại và ảnh)"
+        },
+        {
+          "env_key": "HEYGEN_API_KEY",
+          "label": "API Key 2 (HeyGen Avatar tùy chọn)"
+        },
+        {
+          "env_key": "PEXELS_API_KEY",
+          "label": "API Key 3 (Pexels Video tùy chọn)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_4",
+          "label": "API Key 4 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_5",
+          "label": "API Key 5 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_6",
+          "label": "API Key 6 (Dịch vụ mở rộng)"
+        }
       ],
       "base_urls": [
-        { "env_key": "PBAI_CODEX_BASE_URL", "label": "Base URL 1 (Codex endpoint tùy chọn)" },
-        { "env_key": "HEYGEN_BASE_URL", "label": "Base URL 2 (HeyGen endpoint tùy chọn)" },
-        { "env_key": "MC_VIDEO_BASE_URL_3", "label": "Base URL 3 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
+        {
+          "env_key": "PBAI_CODEX_BASE_URL",
+          "label": "Base URL 1 (Codex endpoint tùy chọn)"
+        },
+        {
+          "env_key": "HEYGEN_BASE_URL",
+          "label": "Base URL 2 (HeyGen endpoint tùy chọn)"
+        },
+        {
+          "env_key": "MC_VIDEO_BASE_URL_3",
+          "label": "Base URL 3 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_4",
+          "label": "Base URL 4 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_5",
+          "label": "Base URL 5 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_6",
+          "label": "Base URL 6 (Dịch vụ mở rộng)"
+        }
       ],
       "update_source_repo": "https://github.com/workanhlaptrinh123/videoai",
       "update_release_prefix": "v"
+    },
+    {
+      "id": "blender-video",
+      "name": "Blender Video",
+      "category": "media",
+      "badge": "MỚI",
+      "description": "Dựng video người thật học lập trình khoảng 10 giây bằng Blender",
+      "version": "1.0.0",
+      "icon_bg": "#ECFDF5",
+      "icon_fg": "#059669",
+      "icon_path": "M 4,5 L 20,5 L 20,19 L 4,19 Z M 8,9 L 16,12 L 8,15 Z",
+      "action_type": "script",
+      "install_script": "modules/blender-video/installer/install-blender-video.ps1",
+      "unix_script": "modules/blender-video/installer/install_blender_video.py",
+      "detect_path": "%LOCALAPPDATA%\\EmTroLy\\Apps\\blender-video\\blender-video.runtime.json",
+      "unix_detect_path": "~/.local/share/installer_emtroly/apps/blender-video/blender-video.runtime.json",
+      "note": "Cần cài Blender LTS. Gửi video người thật kèm /blendervideo hoặc vdblender để dựng MP4 10 giây.",
+      "api_keys": [],
+      "base_urls": []
     },
     {
       "id": "openmontage-video",
@@ -274,20 +612,56 @@
       "unix_detect_path": "~/.local/share/installer_emtroly/apps/openmontage-video/render_demo.py",
       "note": "Studio Motion Graphics & Hậu kỳ AI chuyên nghiệp: 5 phong cách kịch bản động Remotion, B-Roll Pexels HD, ghép nối & tự cắt khoảng lặng/câu vấp cho nhiều video quay sẵn, Brand Kit thương hiệu, SFX & Auto-Ducking tại http://127.0.0.1:4750.",
       "api_keys": [
-        { "env_key": "OPENAI_API_KEY", "label": "API Key 1 (OpenAI / Codex / GPT Image)" },
-        { "env_key": "FAL_KEY", "label": "API Key 2 (fal.ai — Veo / Kling / FLUX)" },
-        { "env_key": "PEXELS_API_KEY", "label": "API Key 3 (Pexels Stock Video miễn phí)" },
-        { "env_key": "PIXABAY_API_KEY", "label": "API Key 4 (Pixabay Media miễn phí)" },
-        { "env_key": "ELEVENLABS_API_KEY", "label": "API Key 5 (ElevenLabs Voice / SFX tùy chọn)" },
-        { "env_key": "GOOGLE_API_KEY", "label": "API Key 6 (Google Gemini / Imagen / Chirp TTS)" }
+        {
+          "env_key": "OPENAI_API_KEY",
+          "label": "API Key 1 (OpenAI / Codex / GPT Image)"
+        },
+        {
+          "env_key": "FAL_KEY",
+          "label": "API Key 2 (fal.ai — Veo / Kling / FLUX)"
+        },
+        {
+          "env_key": "PEXELS_API_KEY",
+          "label": "API Key 3 (Pexels Stock Video miễn phí)"
+        },
+        {
+          "env_key": "PIXABAY_API_KEY",
+          "label": "API Key 4 (Pixabay Media miễn phí)"
+        },
+        {
+          "env_key": "ELEVENLABS_API_KEY",
+          "label": "API Key 5 (ElevenLabs Voice / SFX tùy chọn)"
+        },
+        {
+          "env_key": "GOOGLE_API_KEY",
+          "label": "API Key 6 (Google Gemini / Imagen / Chirp TTS)"
+        }
       ],
       "base_urls": [
-        { "env_key": "OPENAI_BASE_URL", "label": "Base URL 1 (OpenAI / Codex Endpoint tùy chọn)" },
-        { "env_key": "KLING_API_BASE_URL", "label": "Base URL 2 (Kling Direct API Endpoint)" },
-        { "env_key": "COMFYUI_SERVER_URL", "label": "Base URL 3 (ComfyUI Server cục bộ / từ xa)" },
-        { "env_key": "MODAL_LTX2_ENDPOINT_URL", "label": "Base URL 4 (Modal LTX-2 Video Endpoint)" },
-        { "env_key": "OPENMONTAGE_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
-        { "env_key": "OPENMONTAGE_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
+        {
+          "env_key": "OPENAI_BASE_URL",
+          "label": "Base URL 1 (OpenAI / Codex Endpoint tùy chọn)"
+        },
+        {
+          "env_key": "KLING_API_BASE_URL",
+          "label": "Base URL 2 (Kling Direct API Endpoint)"
+        },
+        {
+          "env_key": "COMFYUI_SERVER_URL",
+          "label": "Base URL 3 (ComfyUI Server cục bộ / từ xa)"
+        },
+        {
+          "env_key": "MODAL_LTX2_ENDPOINT_URL",
+          "label": "Base URL 4 (Modal LTX-2 Video Endpoint)"
+        },
+        {
+          "env_key": "OPENMONTAGE_BASE_URL_5",
+          "label": "Base URL 5 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "OPENMONTAGE_BASE_URL_6",
+          "label": "Base URL 6 (Dịch vụ mở rộng)"
+        }
       ],
       "update_source_repo": "https://github.com/OpenMontageInc/OpenMontage"
     },
@@ -304,20 +678,56 @@
       "action_type": "coming_soon",
       "note": "Sẵn sàng tích hợp module chăm sóc Fanpage & báo cáo tự động trong bản cập nhật tiếp theo.",
       "api_keys": [
-        { "env_key": "META_ACCESS_TOKEN", "label": "API Key 1 (Meta / Page Token)" },
-        { "env_key": "AI_REPLY_API_KEY", "label": "API Key 2 (AI Trả lời ngoài)" },
-        { "env_key": "WEBHOOK_API_KEY", "label": "API Key 3 (Webhook / CRM)" },
-        { "env_key": "EXTERNAL_API_KEY_4", "label": "API Key 4 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_API_KEY_5", "label": "API Key 5 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_API_KEY_6", "label": "API Key 6 (Dịch vụ mở rộng)" }
+        {
+          "env_key": "META_ACCESS_TOKEN",
+          "label": "API Key 1 (Meta / Page Token)"
+        },
+        {
+          "env_key": "AI_REPLY_API_KEY",
+          "label": "API Key 2 (AI Trả lời ngoài)"
+        },
+        {
+          "env_key": "WEBHOOK_API_KEY",
+          "label": "API Key 3 (Webhook / CRM)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_4",
+          "label": "API Key 4 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_5",
+          "label": "API Key 5 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_API_KEY_6",
+          "label": "API Key 6 (Dịch vụ mở rộng)"
+        }
       ],
       "base_urls": [
-        { "env_key": "META_GRAPH_BASE_URL", "label": "Base URL 1 (Meta Graph API URL)" },
-        { "env_key": "AI_REPLY_BASE_URL", "label": "Base URL 2 (AI Trả lời Endpoint)" },
-        { "env_key": "WEBHOOK_BASE_URL", "label": "Base URL 3 (Webhook / CRM URL)" },
-        { "env_key": "EXTERNAL_BASE_URL_4", "label": "Base URL 4 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_5", "label": "Base URL 5 (Dịch vụ mở rộng)" },
-        { "env_key": "EXTERNAL_BASE_URL_6", "label": "Base URL 6 (Dịch vụ mở rộng)" }
+        {
+          "env_key": "META_GRAPH_BASE_URL",
+          "label": "Base URL 1 (Meta Graph API URL)"
+        },
+        {
+          "env_key": "AI_REPLY_BASE_URL",
+          "label": "Base URL 2 (AI Trả lời Endpoint)"
+        },
+        {
+          "env_key": "WEBHOOK_BASE_URL",
+          "label": "Base URL 3 (Webhook / CRM URL)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_4",
+          "label": "Base URL 4 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_5",
+          "label": "Base URL 5 (Dịch vụ mở rộng)"
+        },
+        {
+          "env_key": "EXTERNAL_BASE_URL_6",
+          "label": "Base URL 6 (Dịch vụ mở rộng)"
+        }
       ]
     },
     {
@@ -334,20 +744,56 @@
       "skill_pack_id": "skill-pack-all-customer",
       "note": "Bao gồm đầy đủ Bộ Chuẩn Khách Hàng + Văn phòng/Drive + Viết bài/MXH + Video AI + Thiết kế Web + Zalo nâng cao. Không cần mạng khi áp dụng.",
       "api_keys": [
-        { "env_key": "SKILL_ALL_API_KEY_1", "label": "API Key 1 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_ALL_API_KEY_2", "label": "API Key 2 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_ALL_API_KEY_3", "label": "API Key 3 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_ALL_API_KEY_4", "label": "API Key 4 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_ALL_API_KEY_5", "label": "API Key 5 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_ALL_API_KEY_6", "label": "API Key 6 (Tùy chọn mở rộng)" }
+        {
+          "env_key": "SKILL_ALL_API_KEY_1",
+          "label": "API Key 1 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_ALL_API_KEY_2",
+          "label": "API Key 2 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_ALL_API_KEY_3",
+          "label": "API Key 3 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_ALL_API_KEY_4",
+          "label": "API Key 4 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_ALL_API_KEY_5",
+          "label": "API Key 5 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_ALL_API_KEY_6",
+          "label": "API Key 6 (Tùy chọn mở rộng)"
+        }
       ],
       "base_urls": [
-        { "env_key": "SKILL_ALL_BASE_URL_1", "label": "Base URL 1 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_ALL_BASE_URL_2", "label": "Base URL 2 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_ALL_BASE_URL_3", "label": "Base URL 3 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_ALL_BASE_URL_4", "label": "Base URL 4 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_ALL_BASE_URL_5", "label": "Base URL 5 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_ALL_BASE_URL_6", "label": "Base URL 6 (Tùy chọn mở rộng)" }
+        {
+          "env_key": "SKILL_ALL_BASE_URL_1",
+          "label": "Base URL 1 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_ALL_BASE_URL_2",
+          "label": "Base URL 2 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_ALL_BASE_URL_3",
+          "label": "Base URL 3 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_ALL_BASE_URL_4",
+          "label": "Base URL 4 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_ALL_BASE_URL_5",
+          "label": "Base URL 5 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_ALL_BASE_URL_6",
+          "label": "Base URL 6 (Tùy chọn mở rộng)"
+        }
       ]
     },
     {
@@ -364,20 +810,56 @@
       "skill_pack_id": "skill-pack-office-data",
       "note": "Trang bị năng lực xử lý tài liệu văn phòng nâng cao, bóc tách PDF nặng và đồng bộ kho tri thức cá nhân.",
       "api_keys": [
-        { "env_key": "SKILL_OFFICE_API_KEY_1", "label": "API Key 1 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_OFFICE_API_KEY_2", "label": "API Key 2 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_OFFICE_API_KEY_3", "label": "API Key 3 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_OFFICE_API_KEY_4", "label": "API Key 4 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_OFFICE_API_KEY_5", "label": "API Key 5 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_OFFICE_API_KEY_6", "label": "API Key 6 (Tùy chọn mở rộng)" }
+        {
+          "env_key": "SKILL_OFFICE_API_KEY_1",
+          "label": "API Key 1 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_OFFICE_API_KEY_2",
+          "label": "API Key 2 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_OFFICE_API_KEY_3",
+          "label": "API Key 3 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_OFFICE_API_KEY_4",
+          "label": "API Key 4 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_OFFICE_API_KEY_5",
+          "label": "API Key 5 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_OFFICE_API_KEY_6",
+          "label": "API Key 6 (Tùy chọn mở rộng)"
+        }
       ],
       "base_urls": [
-        { "env_key": "SKILL_OFFICE_BASE_URL_1", "label": "Base URL 1 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_OFFICE_BASE_URL_2", "label": "Base URL 2 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_OFFICE_BASE_URL_3", "label": "Base URL 3 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_OFFICE_BASE_URL_4", "label": "Base URL 4 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_OFFICE_BASE_URL_5", "label": "Base URL 5 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_OFFICE_BASE_URL_6", "label": "Base URL 6 (Tùy chọn mở rộng)" }
+        {
+          "env_key": "SKILL_OFFICE_BASE_URL_1",
+          "label": "Base URL 1 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_OFFICE_BASE_URL_2",
+          "label": "Base URL 2 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_OFFICE_BASE_URL_3",
+          "label": "Base URL 3 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_OFFICE_BASE_URL_4",
+          "label": "Base URL 4 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_OFFICE_BASE_URL_5",
+          "label": "Base URL 5 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_OFFICE_BASE_URL_6",
+          "label": "Base URL 6 (Tùy chọn mở rộng)"
+        }
       ]
     },
     {
@@ -394,20 +876,56 @@
       "skill_pack_id": "skill-pack-content-social",
       "note": "Giúp trợ lý viết nội dung tự nhiên tiếng Việt, đóng gói sách Ebook PDF và hỗ trợ quy trình chăm sóc khách hàng.",
       "api_keys": [
-        { "env_key": "SKILL_CONTENT_API_KEY_1", "label": "API Key 1 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_CONTENT_API_KEY_2", "label": "API Key 2 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_CONTENT_API_KEY_3", "label": "API Key 3 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_CONTENT_API_KEY_4", "label": "API Key 4 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_CONTENT_API_KEY_5", "label": "API Key 5 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_CONTENT_API_KEY_6", "label": "API Key 6 (Tùy chọn mở rộng)" }
+        {
+          "env_key": "SKILL_CONTENT_API_KEY_1",
+          "label": "API Key 1 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_CONTENT_API_KEY_2",
+          "label": "API Key 2 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_CONTENT_API_KEY_3",
+          "label": "API Key 3 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_CONTENT_API_KEY_4",
+          "label": "API Key 4 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_CONTENT_API_KEY_5",
+          "label": "API Key 5 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_CONTENT_API_KEY_6",
+          "label": "API Key 6 (Tùy chọn mở rộng)"
+        }
       ],
       "base_urls": [
-        { "env_key": "SKILL_CONTENT_BASE_URL_1", "label": "Base URL 1 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_CONTENT_BASE_URL_2", "label": "Base URL 2 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_CONTENT_BASE_URL_3", "label": "Base URL 3 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_CONTENT_BASE_URL_4", "label": "Base URL 4 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_CONTENT_BASE_URL_5", "label": "Base URL 5 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_CONTENT_BASE_URL_6", "label": "Base URL 6 (Tùy chọn mở rộng)" }
+        {
+          "env_key": "SKILL_CONTENT_BASE_URL_1",
+          "label": "Base URL 1 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_CONTENT_BASE_URL_2",
+          "label": "Base URL 2 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_CONTENT_BASE_URL_3",
+          "label": "Base URL 3 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_CONTENT_BASE_URL_4",
+          "label": "Base URL 4 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_CONTENT_BASE_URL_5",
+          "label": "Base URL 5 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_CONTENT_BASE_URL_6",
+          "label": "Base URL 6 (Tùy chọn mở rộng)"
+        }
       ]
     },
     {
@@ -424,20 +942,56 @@
       "skill_pack_id": "skill-pack-video-media",
       "note": "Kết hợp hoàn hảo với Xưởng Video AI, MC Video và Video Đồ Họa Studio để sản xuất video ngắn từ kịch bản đến thành phẩm.",
       "api_keys": [
-        { "env_key": "SKILL_VIDEO_API_KEY_1", "label": "API Key 1 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_VIDEO_API_KEY_2", "label": "API Key 2 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_VIDEO_API_KEY_3", "label": "API Key 3 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_VIDEO_API_KEY_4", "label": "API Key 4 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_VIDEO_API_KEY_5", "label": "API Key 5 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_VIDEO_API_KEY_6", "label": "API Key 6 (Tùy chọn mở rộng)" }
+        {
+          "env_key": "SKILL_VIDEO_API_KEY_1",
+          "label": "API Key 1 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_API_KEY_2",
+          "label": "API Key 2 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_API_KEY_3",
+          "label": "API Key 3 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_API_KEY_4",
+          "label": "API Key 4 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_API_KEY_5",
+          "label": "API Key 5 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_API_KEY_6",
+          "label": "API Key 6 (Tùy chọn mở rộng)"
+        }
       ],
       "base_urls": [
-        { "env_key": "SKILL_VIDEO_BASE_URL_1", "label": "Base URL 1 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_VIDEO_BASE_URL_2", "label": "Base URL 2 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_VIDEO_BASE_URL_3", "label": "Base URL 3 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_VIDEO_BASE_URL_4", "label": "Base URL 4 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_VIDEO_BASE_URL_5", "label": "Base URL 5 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_VIDEO_BASE_URL_6", "label": "Base URL 6 (Tùy chọn mở rộng)" }
+        {
+          "env_key": "SKILL_VIDEO_BASE_URL_1",
+          "label": "Base URL 1 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_BASE_URL_2",
+          "label": "Base URL 2 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_BASE_URL_3",
+          "label": "Base URL 3 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_BASE_URL_4",
+          "label": "Base URL 4 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_BASE_URL_5",
+          "label": "Base URL 5 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_BASE_URL_6",
+          "label": "Base URL 6 (Tùy chọn mở rộng)"
+        }
       ]
     },
     {
@@ -454,20 +1008,56 @@
       "skill_pack_id": "skill-pack-web-automation",
       "note": "Bổ sung năng lực tra cứu thông tin thời gian thực, thiết kế giao diện website đẹp và giám sát lịch chạy tự động.",
       "api_keys": [
-        { "env_key": "SKILL_WEB_API_KEY_1", "label": "API Key 1 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_WEB_API_KEY_2", "label": "API Key 2 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_WEB_API_KEY_3", "label": "API Key 3 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_WEB_API_KEY_4", "label": "API Key 4 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_WEB_API_KEY_5", "label": "API Key 5 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_WEB_API_KEY_6", "label": "API Key 6 (Tùy chọn mở rộng)" }
+        {
+          "env_key": "SKILL_WEB_API_KEY_1",
+          "label": "API Key 1 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_WEB_API_KEY_2",
+          "label": "API Key 2 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_WEB_API_KEY_3",
+          "label": "API Key 3 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_WEB_API_KEY_4",
+          "label": "API Key 4 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_WEB_API_KEY_5",
+          "label": "API Key 5 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_WEB_API_KEY_6",
+          "label": "API Key 6 (Tùy chọn mở rộng)"
+        }
       ],
       "base_urls": [
-        { "env_key": "SKILL_WEB_BASE_URL_1", "label": "Base URL 1 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_WEB_BASE_URL_2", "label": "Base URL 2 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_WEB_BASE_URL_3", "label": "Base URL 3 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_WEB_BASE_URL_4", "label": "Base URL 4 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_WEB_BASE_URL_5", "label": "Base URL 5 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_WEB_BASE_URL_6", "label": "Base URL 6 (Tùy chọn mở rộng)" }
+        {
+          "env_key": "SKILL_WEB_BASE_URL_1",
+          "label": "Base URL 1 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_WEB_BASE_URL_2",
+          "label": "Base URL 2 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_WEB_BASE_URL_3",
+          "label": "Base URL 3 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_WEB_BASE_URL_4",
+          "label": "Base URL 4 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_WEB_BASE_URL_5",
+          "label": "Base URL 5 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_WEB_BASE_URL_6",
+          "label": "Base URL 6 (Tùy chọn mở rộng)"
+        }
       ]
     },
     {
@@ -484,20 +1074,56 @@
       "skill_pack_id": "skill-pack-dev-zalo",
       "note": "Dành cho khách hàng muốn tự dạy thêm kỹ năng riêng cho trợ lý, kiểm tra bảo mật code và mở rộng tính năng nhóm Zalo.",
       "api_keys": [
-        { "env_key": "SKILL_DEV_API_KEY_1", "label": "API Key 1 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_DEV_API_KEY_2", "label": "API Key 2 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_DEV_API_KEY_3", "label": "API Key 3 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_DEV_API_KEY_4", "label": "API Key 4 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_DEV_API_KEY_5", "label": "API Key 5 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_DEV_API_KEY_6", "label": "API Key 6 (Tùy chọn mở rộng)" }
+        {
+          "env_key": "SKILL_DEV_API_KEY_1",
+          "label": "API Key 1 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_DEV_API_KEY_2",
+          "label": "API Key 2 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_DEV_API_KEY_3",
+          "label": "API Key 3 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_DEV_API_KEY_4",
+          "label": "API Key 4 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_DEV_API_KEY_5",
+          "label": "API Key 5 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_DEV_API_KEY_6",
+          "label": "API Key 6 (Tùy chọn mở rộng)"
+        }
       ],
       "base_urls": [
-        { "env_key": "SKILL_DEV_BASE_URL_1", "label": "Base URL 1 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_DEV_BASE_URL_2", "label": "Base URL 2 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_DEV_BASE_URL_3", "label": "Base URL 3 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_DEV_BASE_URL_4", "label": "Base URL 4 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_DEV_BASE_URL_5", "label": "Base URL 5 (Tùy chọn mở rộng)" },
-        { "env_key": "SKILL_DEV_BASE_URL_6", "label": "Base URL 6 (Tùy chọn mở rộng)" }
+        {
+          "env_key": "SKILL_DEV_BASE_URL_1",
+          "label": "Base URL 1 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_DEV_BASE_URL_2",
+          "label": "Base URL 2 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_DEV_BASE_URL_3",
+          "label": "Base URL 3 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_DEV_BASE_URL_4",
+          "label": "Base URL 4 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_DEV_BASE_URL_5",
+          "label": "Base URL 5 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_DEV_BASE_URL_6",
+          "label": "Base URL 6 (Tùy chọn mở rộng)"
+        }
       ]
     }
   ]

@@ -1,0 +1,14 @@
+{
+  "id": "blender-video",
+  "version": "1.0.0",
+  "description": "Dựng video học lập trình 10 giây bằng Blender, dùng footage người thật và overlay tiếng Việt.",
+  "tier": "optional",
+  "requires": [],
+  "conflicts": [],
+  "platforms": ["windows", "macos", "linux"],
+  "restart": ["openclaw-gateway"],
+  "healthcheck": "blender-video",
+  "requires_external_credentials": false,
+  "runtime": {"state_subdir": "blender-video"},
+  "telegram": {"account_id": "trolyblendervideo", "agent_id": "blender-video-creator", "group_policy": "allowlist"}
+}
