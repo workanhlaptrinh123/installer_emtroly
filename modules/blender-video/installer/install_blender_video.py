@@ -11,6 +11,11 @@ def main():
         if source.is_dir(): shutil.copytree(source,dest,dirs_exist_ok=True)
         else: shutil.copy2(source,dest)
     (root/'blender-video.runtime.json').write_text(json.dumps({'product':'blender-video','version':'1.0.0','entrypoint':str(root/'blender_app'/'cli.py')},ensure_ascii=False,indent=2),encoding='utf-8')
+    if args.bot_token:
+        token_file = root / 'telegram.token'
+        token_file.write_text(args.bot_token.strip() + '\n', encoding='utf-8')
+        try: token_file.chmod(0o600)
+        except OSError: pass
     if any((args.telegram_config, args.telegram_mode, args.bot_token, args.owner_ids, args.group_ids)):
         access = src.parent / 'video_telegram_access.py'
         if access.is_file():
