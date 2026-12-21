@@ -334,6 +334,7 @@ def sync_instance_skills_and_policy(oc_root: Path, target: Path, env_file: Path)
         f"- Thư mục runtime & hàng đợi SQLite: `{target.as_posix()}` (`queue.sqlite3`).\n"
         f"- Tệp khóa kết nối `.env`: `{env_file.as_posix()}` (gồm `META_ACCESS_TOKEN`, `GOOGLE_OAUTH_REFRESH_TOKEN`, `TIKTOK_ACCESS_TOKEN`).\n"
         "- **Hiểu ngữ cảnh tự nhiên bằng AI**: Tự hiểu cách gọi kênh đời thường (*phở bò / page* = Facebook Fanpage, *tóp tóp* = TikTok, *ytb* = YouTube), tự gom ảnh/video vừa gửi trong phiên chat, và nếu người dùng vừa dặn sửa nhẹ nội dung/tiêu đề vừa chốt đăng/lên lịch trong cùng 1 câu (*“sửa tiêu đề gọn lại rồi đăng lên Fanpage lúc 20h luôn nhé”*) thì cập nhật và thực thi liền mạch.\n"
+        "- **Làm video cho bài đăng**: Nếu người dùng yêu cầu tạo video để đăng đa kênh, chỉ dùng Muse Video AI qua `scripts/muse_video_client.py` (model `muse-video-2`). Không dùng HyperFrames, Video Factory, `make_reel.py` hoặc pipeline dựng video cục bộ. Video đã duyệt được ghi vào cột `File video` rồi mới đưa vào lịch đăng.\n"
         "- Mặc định chạy chế độ xem trước an toàn; chỉ đăng thật lên kênh được bật (`BẬT`) khi người dùng xác nhận duyệt tự nhiên hoặc dòng trong Google Sheet có trạng thái `DUYỆT`.\n"
         "<!-- emtroly-social-auto-publisher:end -->\n"
     )
