@@ -11,7 +11,7 @@ Tạo video bằng Muse Video 2 qua Token Codex. Không dùng skill, không dùn
 - Theo dõi: `GET /videos/tasks/{task_id}`
 - Khi `succeeded`, lấy MP4 tại `data.output.url`
 
-Model `muse-video-2`, `720p`, mặc định `15` giây và `9:16`. Thời lượng người dùng chỉ định phải nằm trong `4`–`30` giây. Tỷ lệ được nhận: `16:9`, `9:16`, `1:1`, `21:9`, `4:3`, `3:4`.
+Model `muse-2`, `720p`, mặc định `15` giây và `9:16`. Thời lượng người dùng chỉ định phải nằm trong `4`–`30` giây. Tỷ lệ được nhận: `16:9`, `9:16`, `1:1`, `21:9`, `4:3`, `3:4`.
 
 ```bash
 python scripts/muse_video_client.py quote --duration 15

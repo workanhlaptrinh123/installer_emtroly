@@ -15,7 +15,7 @@
     "api_base": "https://codex.anhlaptrinh.vn/v1",
     "auth": "bearer-env",
     "api_key_env": "TOKEN_CODEX_API_KEY",
-    "default_capability": "model:muse-video-2"
+    "default_capability": "model:muse-2"
   },
   "telegram": {
     "account_id": "trolymusevideo",

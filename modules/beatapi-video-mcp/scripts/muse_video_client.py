@@ -180,7 +180,7 @@ def create_task(
         raise MuseVideoError(str(built.get("error") or "Không tạo được payload Muse."), status="BLOCKED")
     payload = built["payload"]
     if payload.get("model") != MODEL:
-        raise MuseVideoError("Chỉ được gọi model muse-video-2.", status="BLOCKED")
+        raise MuseVideoError("Chỉ được gọi model muse-2.", status="BLOCKED")
     quote = quote_task(payload)
     response = _request("POST", CREATE_PATH, body=payload, idempotency_key=idempotency_key or str(uuid.uuid4()))
     data = response.get("data") if isinstance(response.get("data"), dict) else response
