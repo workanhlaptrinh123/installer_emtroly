@@ -76,7 +76,7 @@ VIDEO_APP_ALIASES: dict[str, str] = {
     "hfvideo": "higgsfield-video-mcp",
     "beatapi": "beatapi-video-mcp",
     "musevideo": "beatapi-video-mcp",
-    "muse-video-2": "beatapi-video-mcp",
+    "muse-2": "beatapi-video-mcp",
     "muse-video": "beatapi-video-mcp",
 }
 

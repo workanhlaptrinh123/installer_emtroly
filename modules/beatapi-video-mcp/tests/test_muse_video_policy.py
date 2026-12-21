@@ -21,7 +21,7 @@ class MuseVideoPolicyTests(unittest.TestCase):
         built = policy.build_create_payload("canh nha mau")
         self.assertTrue(built["ok"])
         payload = built["payload"]
-        self.assertEqual(payload["model"], "muse-video-2")
+        self.assertEqual(payload["model"], "muse-2")
         self.assertEqual(payload["aspect_ratio"], "9:16")
         self.assertEqual(payload["resolution"], "720p")
         self.assertEqual(payload["duration"], 15)
@@ -128,7 +128,7 @@ class MuseVideoPolicyTests(unittest.TestCase):
             "https://codex.anhlaptrinh.vn/v1",
             "POST /videos/tasks",
             "GET /videos/tasks/{task_id}",
-            "muse-video-2",
+            "muse-2",
             "9:16",
             "720p",
             "15",

@@ -37,7 +37,7 @@ class BeatApiMcpTests(unittest.TestCase):
         module = json.loads((ROOT / "modules/beatapi-video-mcp/module.json").read_text(encoding="utf-8"))
         self.assertEqual(module["runtime"]["api_base"], "https://codex.anhlaptrinh.vn/v1")
         self.assertEqual(module["runtime"]["api_key_env"], "TOKEN_CODEX_API_KEY")
-        self.assertEqual(module["runtime"]["default_capability"], "model:muse-video-2")
+        self.assertEqual(module["runtime"]["default_capability"], "model:muse-2")
         self.assertEqual(module["telegram"]["account_id"], "trolymusevideo")
         self.assertEqual(module["telegram"]["agent_id"], "beatapi-video-creator")
         self.assertNotIn("mcp_url", module["runtime"])

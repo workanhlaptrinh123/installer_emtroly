@@ -63,7 +63,7 @@ it may incur image-generation charges. No Python/curl image helper is installed.
 ### Public Zalo chat default — 2026-10-16
 
 Installer releases use the calendar format `YYYY.MM.DD`; the current installer
-release is `2026.12.21.1`. The bundled OpenClaw runtime remains tracked separately
+release is `2026.12.21.2`. The bundled OpenClaw runtime remains tracked separately
 as `2026.12.12` in `MANIFEST.txt`.
 
 New Zalo onboarding sets `dmPolicy=pairing` for direct messages and opens groups
@@ -490,7 +490,7 @@ OpenClaw, tuyệt đối không ghi khóa thô vào `openclaw.json`, log hay Git
 Module tạo agent `beatapi-video-creator` cùng Bot Telegram riêng
 `trolymusevideo`, mặc định kế thừa Owner ID của Em Trợ Lý và chỉ nhận lệnh từ
 owner (không mở group trừ khi khai báo Group ID riêng). Model mặc định là
-`muse-video-2` qua `POST https://codex.anhlaptrinh.vn/v1/videos/tasks` (mặc định 15 giây, 9:16, 720p, kèm âm thanh đồng bộ). Theo dõi bằng `GET /v1/videos/tasks/{task_id}` và lấy MP4 tại `data.output.url`. Lệnh tắt: `musevideo`. Ứng dụng không cài skill Muse; bot chạy `scripts/muse_video_client.py` theo `AGENTS.md`.
+`muse-2` qua `POST https://codex.anhlaptrinh.vn/v1/videos/tasks` (mặc định 15 giây, 9:16, 720p, kèm âm thanh đồng bộ). Theo dõi bằng `GET /v1/videos/tasks/{task_id}` và lấy MP4 tại `data.output.url`. Lệnh tắt: `musevideo`. Ứng dụng không cài skill Muse; bot chạy `scripts/muse_video_client.py` theo `AGENTS.md`.
 # Owner QR update — 2026-10-16
 
 New Zalo installs include `telegram-zalo-owner-login` in the full V6
