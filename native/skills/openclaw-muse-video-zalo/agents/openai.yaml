@@ -1,0 +1,4 @@
+interface:
+  display_name: "Muse Video AI Zalo"
+  short_description: "Cài Muse Video AI mới nhất cho Zalo Personal"
+  default_prompt: "Dùng $openclaw-muse-video-zalo để cài hoặc cập nhật Muse Video AI mới nhất cho Zalo Personal vào OpenClaw hiện có."

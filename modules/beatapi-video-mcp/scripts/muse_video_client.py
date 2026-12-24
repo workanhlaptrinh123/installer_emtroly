@@ -158,6 +158,132 @@ def quote_task(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+
+# cv64-reference-image-support
+REFERENCE_UPLOAD_PATH = "/videos/reference-images"
+MAX_REFERENCE_IMAGES = 5
+MAX_REFERENCE_IMAGE_BYTES = 10 * 1024 * 1024
+REFERENCE_IMAGE_HINT = (
+    "Use the supplied reference image(s) as the exact visual reference for the person/avatar, "
+    "face, logo and brand; keep them faithful to the reference image."
+)
+
+
+def _sniff_image_mime(data: bytes) -> str:
+    if data[:3] == bytes([0xFF, 0xD8, 0xFF]):
+        return "image/jpeg"
+    if data[:8] == bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]):
+        return "image/png"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return ""
+
+
+def upload_reference_image(source: str) -> dict[str, Any]:
+    """Upload a local image file to Token Codex and return the temporary public HTTPS URL."""
+    path = Path(str(source or "").strip()).expanduser()
+    if not path.is_file():
+        raise MuseVideoError(f"Không thấy tệp ảnh tham chiếu: {path}", status="BLOCKED")
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise MuseVideoError(f"Không đọc được tệp ảnh tham chiếu {path}: {exc}", status="BLOCKED") from None
+    if not data:
+        raise MuseVideoError(f"Tệp ảnh tham chiếu trống: {path}", status="BLOCKED")
+    if len(data) > MAX_REFERENCE_IMAGE_BYTES:
+        raise MuseVideoError(f"Ảnh tham chiếu tối đa 10 MB: {path}", status="BLOCKED")
+    mime = _sniff_image_mime(data)
+    if not mime:
+        raise MuseVideoError(f"Ảnh tham chiếu chỉ nhận JPEG, PNG hoặc WebP: {path}", status="BLOCKED")
+    ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}[mime]
+    boundary = "----MuseRef" + uuid.uuid4().hex
+    safe_name = "reference." + ext
+    crlf = chr(13) + chr(10)
+    body = (
+        f"--{boundary}" + crlf
+        + f'Content-Disposition: form-data; name="file"; filename="{safe_name}"' + crlf
+        + f"Content-Type: {mime}" + crlf + crlf
+    ).encode("utf-8") + data + (crlf + f"--{boundary}--" + crlf).encode("utf-8")
+    req = Request(
+        API_BASE + REFERENCE_UPLOAD_PATH,
+        data=body,
+        method="POST",
+        headers={
+            "Accept": "application/json",
+            "Authorization": f"Bearer {read_api_key()}",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        },
+    )
+    try:
+        with urlopen(req, timeout=120) as resp:
+            raw = resp.read().decode("utf-8")
+    except HTTPError as exc:
+        detail = redact_secrets(exc.read().decode("utf-8", errors="replace")[:500])
+        raise MuseVideoError(f"Tải ảnh tham chiếu lên thất bại, HTTP {exc.code}: {detail}", status="BLOCKED") from None
+    except URLError as exc:
+        raise MuseVideoError(f"Không kết nối được Token Codex để tải ảnh: {exc.reason}", status="BLOCKED") from None
+    try:
+        parsed = json.loads(raw) if raw else {}
+    except json.JSONDecodeError:
+        raise MuseVideoError("Token Codex trả về dữ liệu không phải JSON khi tải ảnh.", status="BLOCKED") from None
+    url = str(parsed.get("url") or "") if isinstance(parsed, dict) else ""
+    if not url.startswith("https://"):
+        raise MuseVideoError("Token Codex không trả URL https cho ảnh tham chiếu.", status="BLOCKED")
+    return {
+        "ok": True,
+        "source": str(path),
+        "url": url,
+        "content_type": parsed.get("content_type"),
+        "size_bytes": parsed.get("size_bytes"),
+        "expires_in_seconds": parsed.get("expires_in_seconds"),
+    }
+
+
+def resolve_reference_images(images: list[str] | None) -> list[dict[str, Any]]:
+    items = [str(x or "").strip() for x in (images or []) if str(x or "").strip()]
+    if len(items) > MAX_REFERENCE_IMAGES:
+        raise MuseVideoError(f"Chỉ gửi tối đa {MAX_REFERENCE_IMAGES} ảnh tham chiếu.", status="BLOCKED")
+    resolved = []
+    for item in items:
+        if item.startswith("https://"):
+            resolved.append({"source": item, "url": item, "uploaded": False})
+        elif item.startswith(("http://", "data:", "file://")):
+            raise MuseVideoError(
+                f"Ảnh tham chiếu phải là đường dẫn tệp trên máy hoặc URL https://: {item[:80]}", status="BLOCKED"
+            )
+        else:
+            up = upload_reference_image(item)
+            resolved.append({"source": up["source"], "url": up["url"], "uploaded": True})
+    return resolved
+
+
+def compose_prompt(
+    prompt: str,
+    user_request: str = "",
+    approved_dialogue: str = "",
+    *,
+    has_reference_images: bool = False,
+) -> str:
+    """Keep the caller's --prompt. Only fall back to the generic default visual template when no reference image is used."""
+    prompt = (prompt or "").strip()
+    user_request = (user_request or "").strip()
+    approved_dialogue = (approved_dialogue or "").strip()
+    if not user_request and not approved_dialogue:
+        return prompt
+    from muse_video_policy import mentions_reference_image
+
+    if has_reference_images or mentions_reference_image(" ".join([prompt, user_request])):
+        parts = [prompt] if prompt else []
+        if user_request and user_request not in prompt:
+            parts.append("Yêu cầu của người dùng: " + user_request)
+        if has_reference_images and "reference image" not in prompt.lower() and "ảnh tham chiếu" not in prompt.lower():
+            parts.append(REFERENCE_IMAGE_HINT)
+        if approved_dialogue and approved_dialogue not in prompt:
+            parts.append("Lời thoại: " + approved_dialogue)
+        return " ".join(parts).strip()
+    return default_visual_prompt(user_request or prompt, approved_dialogue)
+
+
 def create_task(
     prompt: str,
     *,
@@ -167,6 +293,7 @@ def create_task(
     aspect_ratio: str | None = None,
     audio_prompt: str | None = None,
     idempotency_key: str | None = None,
+    images: list[str] | None = None,
 ) -> dict[str, Any]:
     built = build_create_payload(
         prompt,
@@ -181,6 +308,9 @@ def create_task(
     payload = built["payload"]
     if payload.get("model") != MODEL:
         raise MuseVideoError("Chỉ được gọi model muse-2.", status="BLOCKED")
+    reference_images = resolve_reference_images(images)
+    if reference_images:
+        payload["images"] = [item["url"] for item in reference_images]
     quote = quote_task(payload)
     response = _request("POST", CREATE_PATH, body=payload, idempotency_key=idempotency_key or str(uuid.uuid4()))
     data = response.get("data") if isinstance(response.get("data"), dict) else response
@@ -191,6 +321,7 @@ def create_task(
         "ok": True,
         "task_id": task_id,
         "payload": payload,
+        "reference_images": reference_images,
         "quote": quote,
         "raw": {"id": task_id, "status": data.get("status"), "poll_after_seconds": data.get("poll_after_seconds")},
     }
@@ -258,6 +389,18 @@ def main(argv: list[str] | None = None) -> int:
     create.add_argument("--voice-seconds", type=int)
     create.add_argument("--audio-prompt")
     create.add_argument("--idempotency-key")
+    create.add_argument(
+        "--image",
+        "--reference-image",
+        dest="images",
+        action="append",
+        default=[],
+        metavar="FILE_OR_HTTPS_URL",
+        help="Reference image (avatar/logo): local file path or https:// URL. Repeat for up to 5 images.",
+    )
+
+    upload = sub.add_parser("upload-image", help="Upload a local reference image and print its temporary public https URL.")
+    upload.add_argument("--file", required=True)
 
     quote = sub.add_parser("quote")
     quote.add_argument("--duration", type=int)
@@ -273,9 +416,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "create":
-            prompt = args.prompt
-            if args.user_request or args.approved_dialogue:
-                prompt = default_visual_prompt(args.user_request or args.prompt, args.approved_dialogue)
+            prompt = compose_prompt(
+                args.prompt,
+                args.user_request,
+                args.approved_dialogue,
+                has_reference_images=bool(args.images),
+            )
             result = create_task(
                 prompt,
                 duration=args.duration,
@@ -284,8 +430,12 @@ def main(argv: list[str] | None = None) -> int:
                 aspect_ratio=args.aspect_ratio or None,
                 audio_prompt=args.audio_prompt,
                 idempotency_key=args.idempotency_key,
+                images=args.images,
             )
             _print(result)
+            return 0
+        if args.command == "upload-image":
+            _print(upload_reference_image(args.file))
             return 0
         if args.command == "quote":
             built = build_create_payload("quote", duration=args.duration, aspect_ratio=args.aspect_ratio or None)

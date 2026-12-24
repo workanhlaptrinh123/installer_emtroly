@@ -22,8 +22,8 @@ DEFAULT_DURATION = 15
 MIN_DURATION = 4
 MAX_DURATION = 30
 SUPPORTED_ASPECTS = ("16:9", "9:16", "1:1", "21:9", "4:3", "3:4")
-TRACK_FIRST_CHECK_SECONDS = 600
-TRACK_INTERVAL_SECONDS = 600
+TRACK_FIRST_CHECK_SECONDS = 60
+TRACK_INTERVAL_SECONDS = 60
 MAX_RENDER_ATTEMPTS = 4
 SCHEDULE_NO_TASK_CLOSE_SECONDS = 1200
 SHEET_TITLE = "Phòng Ban AI - Duyệt Video"
@@ -142,6 +142,30 @@ def default_visual_prompt(user_request: str, approved_dialogue: str = "") -> str
         parts.append("Giữ nguyên lời thoại đã duyệt: " + approved_dialogue)
     return " ".join(parts)
 
+
+
+# cv64-reference-image-support
+REFERENCE_IMAGE_KEYWORDS = (
+    "avatar",
+    "anh tham chieu",
+    "hinh tham chieu",
+    "anh goc",
+    "reference image",
+    "anh gui",
+    "hinh gui",
+    "logo",
+    "thuong hieu",
+    "giong hinh",
+    "nhu trong hinh",
+    "giong anh",
+    "nhu anh",
+)
+
+
+def mentions_reference_image(text: str) -> bool:
+    """True when the request asks to use an avatar/logo/reference image supplied by the user."""
+    folded = fold_vi(text or "")
+    return any(keyword in folded for keyword in REFERENCE_IMAGE_KEYWORDS)
 
 def classify_publish_command(text: str, *, chat_type: str, replied_to_mp4: bool = False, has_group_screenshot: bool = False) -> dict[str, Any]:
     raw = (text or "").strip()

@@ -27,6 +27,21 @@ DEFAULT_CAPABILITY = "model:muse-2"
 LEGACY_API_KEY_ENV = "BEATAPI_API_KEY"
 LEGACY_MCP_URL_ENV = "BEATAPI_MCP_URL"
 TOKEN_FILENAME = "telegram-beatapi-video.token"
+POLL_60_LINE = "- Kiểm tra task mỗi 60 giây (`sleep 60`), tải và gửi ngay khi video hoàn tất."
+POLL_10MIN_RE = re.compile(r"(?m)^[ \t]*[-*]\s*Kiểm tra task sau 10 phút[^\n]*$")
+TRACK_SECONDS_RE = re.compile(r"(?m)^(TRACK_(?:FIRST_CHECK|INTERVAL)_SECONDS\s*=\s*)\d+")
+PRIORITY_START = "<!-- muse-video-telegram-delivery:start -->"
+PRIORITY_END = "<!-- muse-video-telegram-delivery:end -->"
+PRIORITY_BLOCK = f"""{PRIORITY_START}
+## Gửi video qua Telegram và báo kết quả việc nền (ƯU TIÊN)
+
+1. Sau khi người dùng duyệt, gửi ngay một câu tiếng Việt báo bắt đầu. Theo dõi đúng `task_id` mỗi 60 giây (`sleep 60`), không dùng 10 phút.
+2. Gửi MP4 bằng `message(action=\"send\", channel=\"telegram\")` với đúng account, chat/group và topic/thread hiện tại. Bắt buộc truyền `media=\"<đường dẫn tuyệt đối>\"`, `filename` và caption tiếng Việt. Không đoán target từ owner mặc định.
+3. Chỉ báo đã gửi khi có `messageId` thật, `deliveryStatus: \"sent\"` nếu có, receipt media nếu có và đúng chat cùng topic/thread.
+4. Khi lượt được đánh thức vì việc nền/subagent hoàn tất, gọi `message(action=\"send\")` trong chính lượt đó để gửi file hoặc báo lỗi bằng tiếng Việt.
+5. Khi tải hoặc gửi lỗi, báo ngay việc đã xong hay chưa và lý do. Báo cáo worker/subagent phải viết bằng tiếng Việt.
+{PRIORITY_END}
+"""
 ENV_ASSIGN_RE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 
 
@@ -299,6 +314,43 @@ def _remove_tree(path: Path) -> None:
         shutil.rmtree(path)
 
 
+def patch_policy_polling(path: Path) -> None:
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8")
+    text = TRACK_SECONDS_RE.sub(lambda m: m.group(1) + "60", text)
+    text = POLL_10MIN_RE.sub(POLL_60_LINE, text)
+    path.write_text(text, encoding="utf-8")
+
+
+def place_priority_block(text: str) -> str:
+    if PRIORITY_START in text and PRIORITY_END in text:
+        before, rest = text.split(PRIORITY_START, 1)
+        _, after = rest.split(PRIORITY_END, 1)
+        text = before.rstrip() + "\n\n" + after.lstrip()
+    block = PRIORITY_BLOCK.rstrip() + "\n"
+    lines = text.splitlines(keepends=True)
+    first = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if first is not None and lines[first].lstrip().startswith("#"):
+        head = "".join(lines[: first + 1]).rstrip() + "\n\n"
+        tail = "".join(lines[first + 1 :]).lstrip("\n")
+        return head + block + ("\n" + tail if tail else "")
+    return block + ("\n" + text.lstrip("\n") if text.strip() else "")
+
+
+def patch_reference_images(workspace: Path) -> None:
+    helper = module_root() / "scripts" / "muse_reference_image_patch.py"
+    if not helper.is_file():
+        return
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_muse_reference_image_patch", helper)
+    if spec is None or spec.loader is None:
+        return
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.patch_workspace(workspace)
+
+
 def install_runtime(state_dir: Path, workspace: Path | None = None) -> None:
     source_scripts = module_root() / "scripts"
     source_agents = module_root() / "AGENTS.md"
@@ -318,8 +370,12 @@ def install_runtime(state_dir: Path, workspace: Path | None = None) -> None:
         _remove_tree(resolved / "skills" / APP_ID)
         script_dir = resolved / "scripts"
         script_dir.mkdir(parents=True, exist_ok=True)
-        for name in ("muse_video_client.py", "muse_video_policy.py"):
-            shutil.copy2(source_scripts / name, script_dir / name)
+        for name in ("muse_video_client.py", "muse_video_policy.py", "muse_reference_image_patch.py"):
+            source = source_scripts / name
+            if source.is_file():
+                shutil.copy2(source, script_dir / name)
+        patch_policy_polling(script_dir / "muse_video_policy.py")
+        patch_reference_images(resolved)
         agents_path = resolved / "AGENTS.md"
         block = source_agents.read_text(encoding="utf-8").strip() + "\n"
         existing = agents_path.read_text(encoding="utf-8") if agents_path.is_file() else ""
@@ -332,6 +388,7 @@ def install_runtime(state_dir: Path, workspace: Path | None = None) -> None:
             text = before.rstrip() + "\n\n" + wrapped + after.lstrip()
         else:
             text = (existing.rstrip() + "\n\n" + wrapped) if existing.strip() else wrapped
+        text = place_priority_block(text)
         atomic_write_text(agents_path, text)
 
     _remove_tree(state_dir / "workspace" / "skills" / APP_ID)

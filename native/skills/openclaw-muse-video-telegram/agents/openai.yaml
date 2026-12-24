@@ -1,0 +1,4 @@
+interface:
+  display_name: "Muse Video AI Telegram"
+  short_description: "Cài Muse Video AI mới nhất cho Telegram"
+  default_prompt: "Dùng $openclaw-muse-video-telegram để cài hoặc cập nhật Muse Video AI mới nhất cho Telegram vào OpenClaw hiện có."

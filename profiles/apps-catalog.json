@@ -871,6 +871,72 @@
       ]
     },
     {
+      "id": "skill-pack-musevideo",
+      "name": "Kho Skill: Muse Video AI (Zalo & Telegram)",
+      "category": "skills",
+      "badge": "MUSEVIDEO",
+      "description": "Tạo video Muse Video 2 qua Zalo hoặc Telegram, hỗ trợ ảnh tham chiếu và gửi MP4 đúng cuộc trò chuyện.",
+      "version": "2 Skills",
+      "icon_bg": "#FFF1F2",
+      "icon_fg": "#E11D48",
+      "icon_path": "M 4,6 L 15,6 L 15,18 L 4,18 Z M 15,10 L 20,7 L 20,17 L 15,14",
+      "action_type": "skill-pack",
+      "skill_pack_id": "skill-pack-musevideo",
+      "note": "Gồm openclaw-muse-video-zalo và openclaw-muse-video-telegram. Hỗ trợ ảnh tham chiếu, theo dõi task 60 giây và giao file đúng chat/topic.",
+      "api_keys": [
+        {
+          "env_key": "SKILL_VIDEO_API_KEY_1",
+          "label": "API Key 1 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_API_KEY_2",
+          "label": "API Key 2 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_API_KEY_3",
+          "label": "API Key 3 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_API_KEY_4",
+          "label": "API Key 4 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_API_KEY_5",
+          "label": "API Key 5 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_API_KEY_6",
+          "label": "API Key 6 (Tùy chọn mở rộng)"
+        }
+      ],
+      "base_urls": [
+        {
+          "env_key": "SKILL_VIDEO_BASE_URL_1",
+          "label": "Base URL 1 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_BASE_URL_2",
+          "label": "Base URL 2 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_BASE_URL_3",
+          "label": "Base URL 3 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_BASE_URL_4",
+          "label": "Base URL 4 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_BASE_URL_5",
+          "label": "Base URL 5 (Tùy chọn mở rộng)"
+        },
+        {
+          "env_key": "SKILL_VIDEO_BASE_URL_6",
+          "label": "Base URL 6 (Tùy chọn mở rộng)"
+        }
+      ]
+    },
+    {
       "id": "skill-pack-web-automation",
       "name": "Kho Skill: Thiết Kế Web, Tìm Kiếm AI & Tự Động Hóa",
       "category": "skills",
