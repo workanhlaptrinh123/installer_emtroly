@@ -135,15 +135,7 @@
         "skill-newstrendit-creator",
         "pexels-stock-video",
         "core-audio-voice",
-        "text-file-to-mp3-messenger"
-      ]
-    },
-    {
-      "id": "skill-pack-musevideo",
-      "name": "Kho Skill: Muse Video AI (Zalo & Telegram)",
-      "tier": "optional",
-      "description": "Tạo video Muse Video 2 qua Zalo hoặc Telegram, hỗ trợ ảnh tham chiếu, theo dõi tác vụ và gửi MP4 đúng cuộc trò chuyện.",
-      "skills": [
+        "text-file-to-mp3-messenger",
         "openclaw-muse-video-zalo",
         "openclaw-muse-video-telegram"
       ]
@@ -219,7 +211,6 @@
         "skill-pack-office-data",
         "skill-pack-content-social",
         "skill-pack-video-media",
-        "skill-pack-musevideo",
         "skill-pack-web-automation",
         "skill-pack-dev-zalo"
       ],

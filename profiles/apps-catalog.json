@@ -43,9 +43,9 @@
     {
       "id": "combo-skills-all",
       "category": "skills",
-      "name": "Kho Skill 1 Chạm: Trọn Bộ 93 Kỹ Năng Khách Hàng",
+      "name": "Kho Skill 1 Chạm: Trọn Bộ 99 Kỹ Năng Khách Hàng",
       "badge": "1 CHẠM",
-      "description": "Áp dụng tức thì toàn bộ 98 kỹ năng sạch (Văn phòng, Viết bài, Muse Video AI, Thiết kế Web, Tự động hóa & Zalo) vào cả Em Trợ Lý, Codex CLI và Antigravity IDE",
+      "description": "Áp dụng tức thì toàn bộ 99 kỹ năng sạch (Văn phòng, Viết bài, Muse Video AI, Thiết kế Web, Tự động hóa & Zalo) vào cả Em Trợ Lý, Codex CLI và Antigravity IDE",
       "button_label": "⚡ Áp dụng trọn bộ Skill",
       "action_type": "skill-pack",
       "skill_pack_id": "skill-pack-all-customer",
@@ -611,14 +611,14 @@
       "name": "Trọn Bộ Kho Skill Khách Hàng (1 chạm)",
       "category": "skills",
       "badge": "1 CHẠM",
-      "description": "Áp dụng toàn bộ 98 kỹ năng sạch cho Em Trợ Lý (Telegram/Zalo), Codex CLI và Antigravity IDE chỉ bằng 1 lần bấm (< 2 giây)",
-      "version": "98 Skills",
+      "description": "Áp dụng toàn bộ 99 kỹ năng sạch cho Em Trợ Lý (Telegram/Zalo), Codex CLI và Antigravity IDE chỉ bằng 1 lần bấm (< 2 giây)",
+      "version": "99 Skills",
       "icon_bg": "#EFF6FF",
       "icon_fg": "#2563EB",
       "icon_path": "M 13,2 L 4,14 L 11,14 L 10,22 L 20,10 L 13,10 Z",
       "action_type": "skill-pack",
       "skill_pack_id": "skill-pack-all-customer",
-      "note": "Bao gồm đầy đủ Bộ Chuẩn Khách Hàng + Văn phòng/Drive + Viết bài/MXH + Muse Video AI + Thiết kế Web + Zalo nâng cao. Không cần mạng khi áp dụng.",
+      "note": "Bao gồm đầy đủ Bộ Chuẩn Khách Hàng + Văn phòng/Drive + Viết bài/MXH + Muse Video AI (Zalo & Telegram) + Thiết kế Web + Zalo nâng cao. Không cần mạng khi áp dụng.",
       "api_keys": [
         {
           "env_key": "SKILL_ALL_API_KEY_1",
@@ -744,7 +744,7 @@
       "category": "skills",
       "badge": "KỸ NĂNG",
       "description": "Biên tập bài đăng MXH, Việt hóa thông báo, xuất Ebook PDF đẹp, hộp thư CSKH tự nhường quyền cho nhân sự & đăng đa kênh",
-      "version": "12 Skills",
+      "version": "13 Skills",
       "icon_bg": "#FDF2F8",
       "icon_fg": "#DB2777",
       "icon_path": "M 4,19 L 9,18 L 19,8 L 15,4 L 5,14 Z M 13,6 L 17,10",
@@ -809,80 +809,14 @@
       "name": "Kho Skill: Muse Video AI & Âm Thanh",
       "category": "skills",
       "badge": "KỸ NĂNG",
-      "description": "Tạo video bằng Muse Video AI, bóc phụ đề Facebook/YouTube, lấy B-Roll Pexels và lồng tiếng MP3",
-      "version": "9 Skills",
+      "description": "Tạo video bằng Muse Video AI qua Zalo/Telegram, bóc phụ đề Facebook/YouTube, lấy B-Roll Pexels và lồng tiếng MP3",
+      "version": "10 Skills",
       "icon_bg": "#FFF1F2",
       "icon_fg": "#E11D48",
       "icon_path": "M 4,6 L 15,6 L 15,18 L 4,18 Z M 15,10 L 20,7 L 20,17 L 15,14",
       "action_type": "skill-pack",
       "skill_pack_id": "skill-pack-video-media",
-      "note": "Dùng cùng ứng dụng Muse Video AI trong Kho. Gồm skill musevideo, bóc phụ đề, Pexels và giọng đọc.",
-      "api_keys": [
-        {
-          "env_key": "SKILL_VIDEO_API_KEY_1",
-          "label": "API Key 1 (Tùy chọn mở rộng)"
-        },
-        {
-          "env_key": "SKILL_VIDEO_API_KEY_2",
-          "label": "API Key 2 (Tùy chọn mở rộng)"
-        },
-        {
-          "env_key": "SKILL_VIDEO_API_KEY_3",
-          "label": "API Key 3 (Tùy chọn mở rộng)"
-        },
-        {
-          "env_key": "SKILL_VIDEO_API_KEY_4",
-          "label": "API Key 4 (Tùy chọn mở rộng)"
-        },
-        {
-          "env_key": "SKILL_VIDEO_API_KEY_5",
-          "label": "API Key 5 (Tùy chọn mở rộng)"
-        },
-        {
-          "env_key": "SKILL_VIDEO_API_KEY_6",
-          "label": "API Key 6 (Tùy chọn mở rộng)"
-        }
-      ],
-      "base_urls": [
-        {
-          "env_key": "SKILL_VIDEO_BASE_URL_1",
-          "label": "Base URL 1 (Tùy chọn mở rộng)"
-        },
-        {
-          "env_key": "SKILL_VIDEO_BASE_URL_2",
-          "label": "Base URL 2 (Tùy chọn mở rộng)"
-        },
-        {
-          "env_key": "SKILL_VIDEO_BASE_URL_3",
-          "label": "Base URL 3 (Tùy chọn mở rộng)"
-        },
-        {
-          "env_key": "SKILL_VIDEO_BASE_URL_4",
-          "label": "Base URL 4 (Tùy chọn mở rộng)"
-        },
-        {
-          "env_key": "SKILL_VIDEO_BASE_URL_5",
-          "label": "Base URL 5 (Tùy chọn mở rộng)"
-        },
-        {
-          "env_key": "SKILL_VIDEO_BASE_URL_6",
-          "label": "Base URL 6 (Tùy chọn mở rộng)"
-        }
-      ]
-    },
-    {
-      "id": "skill-pack-musevideo",
-      "name": "Kho Skill: Muse Video AI (Zalo & Telegram)",
-      "category": "skills",
-      "badge": "MUSEVIDEO",
-      "description": "Tạo video Muse Video 2 qua Zalo hoặc Telegram, hỗ trợ ảnh tham chiếu và gửi MP4 đúng cuộc trò chuyện.",
-      "version": "2 Skills",
-      "icon_bg": "#FFF1F2",
-      "icon_fg": "#E11D48",
-      "icon_path": "M 4,6 L 15,6 L 15,18 L 4,18 Z M 15,10 L 20,7 L 20,17 L 15,14",
-      "action_type": "skill-pack",
-      "skill_pack_id": "skill-pack-musevideo",
-      "note": "Gồm openclaw-muse-video-zalo và openclaw-muse-video-telegram. Hỗ trợ ảnh tham chiếu, theo dõi task 60 giây và giao file đúng chat/topic.",
+      "note": "Gồm Muse Video AI cho Zalo & Telegram, bóc phụ đề, Pexels và giọng đọc. Hỗ trợ ảnh tham chiếu, theo dõi task và gửi MP4 đúng cuộc trò chuyện/topic.",
       "api_keys": [
         {
           "env_key": "SKILL_VIDEO_API_KEY_1",
@@ -1008,7 +942,7 @@
       "category": "skills",
       "badge": "KỸ NĂNG",
       "description": "Tự tạo Skill & Plugin mới cho trợ lý, quét khử lộ API Key trước khi chia sẻ code, review code & trọn bộ kỹ năng Zalo nâng cao",
-      "version": "24 Skills",
+      "version": "31 Skills",
       "icon_bg": "#EEF2FF",
       "icon_fg": "#4F46E5",
       "icon_path": "M 12,3 L 19,6 L 19,12 C 19,16.5 15.8,19.8 12,21 C 8.2,19.8 5,16.5 5,12 L 5,6 Z M 9,12 L 11,14 L 15,10",

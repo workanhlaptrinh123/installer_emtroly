@@ -8662,7 +8662,7 @@ $zaloSkillCatalogBtn.Add_Click({
   $syncGhZaloItem.Add_Click({ Sync-EmTroLySkillsFromGitHubUi })
   [void]$menu.Items.Add($syncGhZaloItem)
   $openSkillStoreItem = New-Object System.Windows.Controls.MenuItem
-  $openSkillStoreItem.Header = 'Mở Kho Skill Khách Hàng (98 kỹ năng)...'
+  $openSkillStoreItem.Header = 'Mở Kho Skill Khách Hàng (99 kỹ năng)...'
   $openSkillStoreItem.Add_Click({ Set-NavActive 'skills' })
   [void]$menu.Items.Add($openSkillStoreItem)
   [void]$menu.Items.Add((New-Object System.Windows.Controls.Separator))
