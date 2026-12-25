@@ -3912,7 +3912,7 @@ function Get-EmTroLyAppUpdateInfo {
   param(
     [string]$PayloadRoot = '',
     [string]$CurrentVersion = '',
-    [string]$Repo = 'nhuanlaptrinh/installer_emtroly',
+    [string]$Repo = 'workanhlaptrinh123/installer_emtroly',
     [string]$ApiBaseUrl = ''
   )
   Set-EmTroLyTlsSecurityProtocol
@@ -4229,11 +4229,22 @@ function Start-EmTroLyUpdatedInstallerHandoff {
   if (-not (Test-Path -LiteralPath $InstallerExePath -PathType Leaf)) {
     throw 'Không tìm thấy tệp bộ cài mới để khởi chạy.'
   }
-  $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $workDir = Split-Path -Parent ([IO.Path]::GetFullPath($InstallerExePath))
+  $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $marker = Join-Path ([IO.Path]::GetTempPath()) ('emtroly-update-launch-' + [guid]::NewGuid().ToString('N') + '.txt')
   $escapedExe = $InstallerExePath.Replace("'", "''")
   $escapedDir = $workDir.Replace("'", "''")
-  $cmdScript = "if ($WaitParentPid -gt 0) { try { Wait-Process -Id $WaitParentPid -Timeout 12 -ErrorAction SilentlyContinue } catch {} }; Start-Sleep -Milliseconds 250; Start-Process -FilePath '$escapedExe' -WorkingDirectory '$escapedDir'"
+  $escapedMarker = $marker.Replace("'", "''")
+  $cmdScript = @"
+try {
+  if ($WaitParentPid -gt 0) { try { Wait-Process -Id $WaitParentPid -Timeout 20 -ErrorAction SilentlyContinue } catch {} }
+  Start-Sleep -Milliseconds 250
+  `$p = Start-Process -FilePath '$escapedExe' -WorkingDirectory '$escapedDir' -PassThru -ErrorAction Stop
+  [IO.File]::WriteAllText('$escapedMarker', ('OK|' + `$p.Id))
+} catch {
+  [IO.File]::WriteAllText('$escapedMarker', ('ERROR|' + `$_.Exception.Message))
+}
+"@
   $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($cmdScript))
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $psExe
@@ -4241,8 +4252,21 @@ function Start-EmTroLyUpdatedInstallerHandoff {
   $psi.WorkingDirectory = $workDir
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true
-  $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
   [void][System.Diagnostics.Process]::Start($psi)
+  try {
+    $deadline = [DateTime]::UtcNow.AddSeconds(25)
+    do {
+      if (Test-Path -LiteralPath $marker -PathType Leaf) {
+        $result = [IO.File]::ReadAllText($marker)
+        if ($result -like 'OK|*') { return $result.Substring(3) }
+        throw "Không thể khởi chạy bản cập nhật: $($result.Substring(6))"
+      }
+      Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw 'Không nhận được xác nhận khởi chạy bản cập nhật trong thời gian chờ.'
+  } finally {
+    Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
+  }
 }
 
 function Sync-EmTroLyInstalledUiIfNewer {
