@@ -50,7 +50,6 @@ public static class EmTroLySingleInstanceFocus {
       uint pid;
       GetWindowThreadProcessId(hWnd, out pid);
       if (pid == currentPid || pid == 0) return true;
-      if (!IsWindowVisible(hWnd) && !IsIconic(hWnd)) return true;
       var sb = new StringBuilder(256);
       if (GetWindowText(hWnd, sb, sb.Capacity) > 0) {
         string title = sb.ToString();
@@ -70,7 +69,14 @@ public static class EmTroLySingleInstanceFocus {
 }
 "@ -ErrorAction Stop
       }
-      $activatedExisting = [EmTroLySingleInstanceFocus]::ActivateExistingWindow([uint32]$PID)
+      # The existing WPF window can be hidden/minimized during startup or while
+      # handing off an update. Search by title even when it is not currently
+      # visible, then restore it instead of reporting a misleading "already
+      # running" dialog with nothing on screen.
+      for ($focusTry = 0; $focusTry -lt 10 -and -not $activatedExisting; $focusTry++) {
+        $activatedExisting = [EmTroLySingleInstanceFocus]::ActivateExistingWindow([uint32]$PID)
+        if (-not $activatedExisting) { Start-Sleep -Milliseconds 150 }
+      }
     } catch { }
     if (-not $activatedExisting -and $env:EMTROLY_SUPPRESS_SINGLE_INSTANCE_MSGBOX -ne '1') {
       [void][System.Windows.MessageBox]::Show(
@@ -8596,7 +8602,7 @@ if ($appUpdateNotesBtn) {
     $url = if ($script:latestUpdateInfo -and $script:latestUpdateInfo.ReleasePageUrl) {
       [string]$script:latestUpdateInfo.ReleasePageUrl
     } else {
-      'https://github.com/nhuanlaptrinh/installer_emtroly/releases/latest'
+      'https://github.com/workanhlaptrinh123/installer_emtroly/releases/latest'
     }
     if (Test-EmTroLyTrustedGitHubUrl -Url $url -AllowLoopback $false) {
       try { Start-Process -FilePath $url | Out-Null } catch { }
